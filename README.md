@@ -22,6 +22,8 @@ Every page talks to a matrix engine over a WebSocket-shaped connection. `src/loc
 - On `*.github.io` or `file:` — the **local engine**: `src/local/` runs the matrix in a SharedWorker (`worker.ts`, or in the page when SharedWorker is missing), with state in the browser's IndexedDB (`store.ts`).
 - Anywhere else it probes `GET /api/state`: a JSON answer or a 403 means the Python engine (`mcommatrix`, in the private microcom archive; HTTP + WebSocket on 127.0.0.1:8048) is serving the page, and the page connects to its `/ws`. Otherwise it runs locally.
 
+- In the [Ward-Beck Audio Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap) (the XTM's INTERCOM tab) — the same engine ported to Rust, in this repo's `rust/` (crate `wbs-microcom`, `/api/microcom`: the WebSocket carried over HTTP, open / send / poll / close). The Tap mounts this repo as `modules/Microcom-Simulator/` and builds `rust/` in its workspace; `rust/tests/parity.rs` replays the local engine's trace (`rust/tests/fixtures/`) so the two stay one engine.
+
 On the static site nothing leaves your browser: the emulator's drive C: and the matrix setup live in IndexedDB.
 
 ## Build and test
