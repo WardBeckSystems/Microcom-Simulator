@@ -1,4 +1,4 @@
-// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (1@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! MICROCOM: the MicroCOM intercom matrix engine running behind the scenes in the Tap, the same engine
 //! the MicroCOM simulator runs in the browser (2048 ports in 32 productions of 64: panels, IFB/Mic,
 //! remotes, utility; keys, groups, call and camera arrays, ISOs, conferences, EPC pegboard events,
