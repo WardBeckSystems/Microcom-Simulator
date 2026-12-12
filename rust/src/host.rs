@@ -301,11 +301,33 @@ impl Host {
         self.conns.remove(&id).is_some()
     }
 
+    /// The matrix as a device (GET /api/plugins): its ports, productions, routes and clients.
+    pub fn device(&self) -> wbs_plugin::Device {
+        let (routes, active) = counts(&self.engine);
+        wbs_plugin::Device {
+            on: true,
+            extra: json!({"ports": self.engine.profile.ports, "productions": self.engine.profile.facilities, "clients": self.conns.len(),
+                "routes": routes, "active": active}),
+            ..idle_device()
+        }
+    }
+
     pub fn status(&self) -> Value {
         let (routes, active) = counts(&self.engine);
         json!({"ok": true, "ports": self.engine.profile.ports, "productions": self.engine.profile.facilities,
             "slice": self.engine.profile.slice, "clients": self.conns.len(), "routes": routes, "active": active,
             "proto": PROTOCOL})
+    }
+}
+
+/// The MicroCOM III matrix engine, not running yet.
+pub fn idle_device() -> wbs_plugin::Device {
+    wbs_plugin::Device {
+        id: "microcom".into(),
+        label: "MICROCOM III".into(),
+        kind: "intercom-matrix".into(),
+        endpoints: vec!["/api/microcom".into(), "/api/microcom/open".into()],
+        ..Default::default()
     }
 }
 
@@ -315,6 +337,14 @@ mod tests {
 
     fn host() -> Host {
         Host::new(None)
+    }
+
+    #[test]
+    fn device_the_one_matrix() {
+        let d = host().device();
+        assert_eq!((d.id.as_str(), d.kind.as_str(), d.on), ("microcom", "intercom-matrix", true));
+        assert_eq!(d.extra["ports"], 2048);
+        assert_eq!(idle_device().id, "microcom");
     }
 
     #[test]

@@ -41,10 +41,19 @@ pub fn store_path() -> PathBuf {
     wbs_log::log_path().with_file_name("microcom.json")
 }
 
+static HOST: OnceLock<Mutex<Host>> = OnceLock::new();
+
+/// The engine as a device (GET /api/plugins). Cheap: never loads it; before it is up it is listed idle.
+pub fn devices() -> Vec<wbs_plugin::Device> {
+    match HOST.get() {
+        Some(h) => vec![h.lock().unwrap_or_else(|e| e.into_inner()).device()],
+        None => vec![host::idle_device()],
+    }
+}
+
 /// The one engine of this Tap (loaded, or demo-programmed, on first use).
 pub fn host() -> MutexGuard<'static, Host> {
-    static H: OnceLock<Mutex<Host>> = OnceLock::new();
-    H.get_or_init(|| Mutex::new(Host::new(Some(store_path())))).lock().unwrap_or_else(|e| e.into_inner())
+    HOST.get_or_init(|| Mutex::new(Host::new(Some(store_path())))).lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Start the engine and its ticker.

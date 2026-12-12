@@ -25,8 +25,12 @@ fn id_of(v: Option<&Value>) -> Option<u64> {
 }
 
 impl Plugin for Microcom {
+    wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "microcom"
+    }
+    fn devices(&self) -> Vec<wbs_plugin::Device> {
+        crate::devices()
     }
     fn start(&self) {
         crate::start();

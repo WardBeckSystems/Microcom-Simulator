@@ -14,3 +14,6 @@ name = "wbs_microcom"
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 wbs-log.workspace = true
 wbs-plugin.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true
