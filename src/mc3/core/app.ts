@@ -62,8 +62,16 @@ export class App {
     s.put(6, 21, 0x70, LOGO[2]);
     s.put(8, 20, 0x74, 'C O M M U N I C A T I O N S  S Y S T E M');
     s.put(9, 35, 0x70, 'Release 4.0');
-    s.put(11, 19, 0x78, '2048 Port Virtual Matrix - 32 Productions');
+    this.drawMatrixLine();
     drawStatusPanel(this.ctx);
+  }
+
+  /** The title's matrix line, as the engine reports it (the venues': 9600 ports, 150 productions; classic 2048, 32). */
+  drawMatrixLine() {
+    const pr = this.eng.profile;
+    const what = pr ? `${pr.ports} Port Virtual Matrix - ${pr.facilities} Productions` : 'Virtual Matrix';
+    this.rt.screen.put(11, 0, 0x70, ' '.repeat(80));
+    this.rt.screen.put(11, Math.floor((80 - what.length) / 2), 0x78, what);
   }
 
   /** About box (Alt-V, 1000:0b50). */
@@ -167,7 +175,7 @@ export class App {
     rt.onKey(K.ALT_V, async () => this.about());
     rt.screen.hideCursor();
     this.drawTitle();
-    this.eng.on(() => { if (this.inMenu) refreshStatus(this.ctx); });
+    this.eng.on(() => { if (this.inMenu) { this.drawMatrixLine(); refreshStatus(this.ctx); } });
     this.eng.connect();
     while (!this.quit) {
       refreshStatus(this.ctx);
