@@ -165,6 +165,33 @@ impl Engine {
             "talent": self.talent_json(), "meta": self.meta_json(), "facMeta": self.fac_meta_json()})
     }
 
+    /// talent mic / cough from a saved state (the venues' patch carries them)
+    pub fn set_talent_state(&mut self, t: Option<&Value>) {
+        self.talent = int_map(t, |v| {
+            let o = v.as_object()?;
+            let b = |k: &str| o.get(k).map(crate::js::truthy);
+            Some(Talent { mic: b("mic").unwrap_or(true), cough: b("cough").unwrap_or(false) })
+        });
+    }
+
+    /// MASTER CONTROL's panel onto production `f` (the venues' matrix): its extended keys re-aimed, facMeta.controls.
+    pub fn set_mcr_venue(&mut self, f: i64) -> Result<(), String> {
+        let mc = crate::venues::master_control().filter(|&m| m < self.facilities.len()).ok_or("no MASTER CONTROL production")?;
+        if !(0..self.facilities.len() as i64).contains(&f) {
+            return Err(format!("production {f} out of range 0..{}", self.facilities.len() - 1));
+        }
+        let mcr = self.profile.gid(mc as i64, 1).ok_or("no MASTER CONTROL panel")?;
+        let keys = crate::demo::mcr_keys(&self.profile, &self.facilities, f as usize);
+        self.set_ext_keys(mcr, keys)?;
+        let mut cur = self.fac_meta.get(&(mc as i64)).cloned().unwrap_or_default();
+        cur.insert("controls".into(), json!(f));
+        self.fac_meta.insert(mc as i64, cur.clone());
+        self.publish(json!({"t": "facmeta", "facility": mc, "meta": cur}));
+        self.log("config", &format!("MASTER CONTROL controls {}", self.fac_meta.get(&f).and_then(|m| m.get("name")).and_then(|n| n.as_str()).unwrap_or("?")), Some(mc as i64));
+        self.save_soon();
+        Ok(())
+    }
+
     pub fn configured(&self, f: usize) -> bool {
         let c = &self.facilities[f];
         c.size != 0 || !c.keys.is_empty() || !c.epc.is_empty()

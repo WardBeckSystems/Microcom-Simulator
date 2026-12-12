@@ -1,0 +1,48 @@
+// The venues' matrix (src/local/venues.ts, demo.ts buildVenues; rust/src/host.rs tests the same): 150 productions,
+// production n venue n, SUB MIC and AUX in each routed nowhere, MASTER CONTROL picks its venue, only changes saved.
+import { describe, expect, it } from 'vitest';
+import { Access } from '../src/local/access';
+import { BASE, Host } from '../src/local/host';
+import { Profile } from '../src/local/profile';
+import { VENUES, masterControl } from '../src/local/venues';
+
+const make = async (state: unknown = null, saves: unknown[] = []) => {
+  const profile = new Profile();
+  return new Host(await Access.create(new Uint8Array(32).fill(1), profile.ports), profile, { save: s => { saves.push(s); } }, state, false);
+};
+
+describe('the venues matrix', () => {
+  it('is 150 productions, each a venue, named and keyed from its intercom show', async () => {
+    const h = await make();
+    const e = h.engine;
+    expect(e.profile.ports).toBe(9600);
+    expect(e.facilities.length).toBe(150);
+    expect(VENUES.length).toBeGreaterThan(100);
+    expect(e.facMeta[0].name).toBe(VENUES[0].name);
+    expect(e.facilities[0].mnemonic[1].trim()).toBe(VENUES[0].ports[0][0]);
+    expect(e.facMeta[149].name).toBe('SPARE 150');
+    for (let f = 0; f < VENUES.length; f++) {
+      expect(e.facilities[f].mnemonic[33].trim()).toBe('SUBM');
+      expect(e.facilities[f].mnemonic[34].trim()).toBe('AUX');
+      expect(e.meta[f * 64 + 33].source).toBe('SWEEP DN');
+    }
+    expect(e.snapshot().routes).toEqual([]);
+    expect(h.saved()).toEqual({ base: BASE, patch: {} });
+  });
+
+  it('lets MASTER CONTROL pick the venue it controls, and saves only that', async () => {
+    const saves: unknown[] = [];
+    const h = await make(null, saves);
+    const mc = masterControl()!;
+    const mcr = mc * 64 + 1;
+    expect(h.engine.extKeys[mcr][0].targets).toEqual([1]);
+    expect(h.handle({ admin: true, gid: null }, { t: 'mcrvenue', facility: 3 })).toBeNull();
+    expect(h.engine.extKeys[mcr][0].targets).toEqual([3 * 64 + 1]);
+    expect(h.engine.facMeta[mc].controls).toBe(3);
+    const saved = h.saved();
+    expect(JSON.stringify(saved).length).toBeLessThan(4000);
+    const again = await make(saved);
+    expect(again.engine.extKeys[mcr][0].targets).toEqual([3 * 64 + 1]);
+    expect(again.engine.facMeta[mc].controls).toBe(3);
+  });
+});

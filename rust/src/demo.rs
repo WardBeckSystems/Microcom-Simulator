@@ -7,6 +7,7 @@ use crate::config::{key_labels, Epc, FacilityConfig};
 use crate::js::num;
 use crate::profile::{pad2, pad3, Profile};
 use crate::routing::ExtKey;
+use crate::venues::{self, AUX, SUB_MIC};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -27,6 +28,9 @@ fn ext(label: String, targets: Vec<i64>, listen: bool) -> ExtKey {
 }
 
 pub fn build(profile: &Profile) -> Demo {
+    if profile.venues {
+        return build_venues(profile);
+    }
     let mut facs = Vec::new();
     let slice = profile.slice as usize;
     for f in 0..profile.facilities {
@@ -342,5 +346,146 @@ pub fn build_meta(profile: &Profile, facs: &[FacilityConfig]) -> (Meta, Meta) {
             );
         }
     }
+    if profile.venues {
+        let vs = venues::all();
+        let mc = venues::master_control();
+        for f in 0..profile.facilities {
+            let fm = fac_meta.entry(f as i64).or_default();
+            match vs.get(f) {
+                Some(v) => {
+                    fm.insert("name".into(), json!(v.name));
+                    fm.insert("venue".into(), json!(v.key));
+                    fm.insert("rack".into(), json!(v.rack));
+                }
+                None => {
+                    fm.insert("name".into(), json!(format!("SPARE {}", f + 1)));
+                }
+            }
+            if Some(f) == mc {
+                fm.insert("controls".into(), json!(0));
+            }
+            let Some(v) = vs.get(f) else { continue };
+            for b in 1..=SUB_MIC.max(AUX) {
+                let Some(g) = profile.gid(f as i64, b) else { continue };
+                let (role, source) = match b {
+                    1..=32 => (v.ports[(b - 1) as usize].1.clone(), None),
+                    SUB_MIC => ("Sub Mic".to_string(), Some(venues::INPUT_SOURCE)),
+                    _ => ("Aux".to_string(), Some(venues::INPUT_SOURCE)),
+                };
+                if let Some(m) = meta.get_mut(&g) {
+                    if !role.is_empty() {
+                        m.insert("role".into(), json!(role));
+                    }
+                    if let Some(src) = source {
+                        m.insert("name".into(), json!(format!("{} {}", v.name, role.to_uppercase())));
+                        m.insert("source".into(), json!(src));
+                        m.insert("emoji".into(), json!(if b == SUB_MIC { "\u{1f50a}" } else { "\u{1f50c}" }));
+                    }
+                }
+            }
+        }
+    }
+    if profile.venues {
+        // people and places only where a venue has them: its panels, talent, SUB MIC and AUX (a spare production,
+        // remotes past AUX and utility ports have none; the snapshot every operator gets stays about half the size)
+        let n = venues::all().len() as i64;
+        meta.retain(|g, _| profile.port(*g).map(|p| (p.facility as i64) < n && p.local <= AUX).unwrap_or(false));
+    }
     (meta, fac_meta)
+}
+
+// ---- the venues' matrix (profile.venues) ---------------------------------------------------------------
+/// Production n is venue n (venues.rs): ports 1-24 its panels, 25-32 its talent (IFB/Mic), named and keyed from the
+/// venue's intercom show; 33 SUB MIC and 34 AUX its two default inputs (routed nowhere); 35-48 remotes, 49-64
+/// utility. Past the last venue the productions are spares, named but not keyed. Nothing carries audio by itself: no
+/// EPC permanent routes, no IFB program, no relays (user, 2026-12-12: "no audio should be routed to any venue at this
+/// time"). MASTER CONTROL's panel 1 is a 64-key M7864 whose extended keys reach the venue it controls.
+pub fn build_venues(profile: &Profile) -> Demo {
+    let vs = venues::all();
+    let slice = profile.slice as usize;
+    let types: [(i64, &str); 8] = [(1, "6"), (2, "4"), (3, "2"), (4, "8"), (13, "3"), (14, "9"), (15, "7"), (16, "5")];
+    let mut facs = Vec::new();
+    for f in 0..profile.facilities {
+        let v = vs.get(f);
+        let mut c = FacilityConfig { size: profile.mcom_size.min(96), ..Default::default() };
+        let mut bus_of: BTreeMap<String, i64> = BTreeMap::new();
+        for p in &profile.port_list[f * slice..(f + 1) * slice] {
+            let b = p.local;
+            let (mn, desc) = match (v, b) {
+                (Some(v), 1..=32) => {
+                    let (mn, role) = &v.ports[(b - 1) as usize];
+                    (mn.clone(), format!("{} {}", v.name, if role.is_empty() { mn } else { role }))
+                }
+                (Some(v), SUB_MIC) => ("SUBM".into(), format!("{} SUB MIC", v.name)),
+                (Some(v), AUX) => ("AUX".into(), format!("{} AUX", v.name)),
+                _ => {
+                    let mn = match p.kind {
+                        "panel" => format!("P{}", pad3(b)),
+                        "ifb" => format!("IF{}", pad2(b - 24)),
+                        "remote" => format!("R{}", pad2(b - 32)),
+                        "util" => format!("U{}", pad2(b - 48)),
+                        _ => format!("${}", pad3(b)),
+                    };
+                    let name = v.map(|v| v.name.clone()).unwrap_or_else(|| format!("SPARE {}", f + 1));
+                    let what = format!("{} {}", name, p.kind);
+                    (mn, what)
+                }
+            };
+            bus_of.entry(mn.trim().to_string()).or_insert(b);
+            c.mnemonic.insert(b, ljust4(&mn));
+            c.attr.insert(b, TL | if p.kind == "ifb" { 0x02 } else { 0 });
+            c.desc.insert(b, desc);
+            c.term.insert(b, "0".into());
+        }
+        let Some(v) = v else {
+            facs.push(c);
+            continue;
+        };
+        for b in 1..=24i64 {
+            let t = types.iter().find(|(n, _)| *n == b).map(|(_, t)| *t).unwrap_or("1");
+            c.term.insert(b, t.into());
+            let mn = &v.ports[(b - 1) as usize].0;
+            let targets: Vec<i64> = v.keys.get(mn).map(|ts| ts.iter().filter_map(|t| bus_of.get(t).copied()).collect()).unwrap_or_default();
+            let labels = key_labels(t).unwrap_or_default();
+            let slots: Vec<usize> = labels.iter().enumerate().filter(|(_, l)| !l.is_empty()).map(|(i, _)| i).collect();
+            let mut keys = vec![[0i64, 0i64]; 40];
+            for (slot, bus) in slots.iter().zip(targets.iter()) {
+                keys[*slot] = [*bus, TL];
+            }
+            c.keys.insert(b, keys);
+        }
+        let cams: Vec<i64> = (1..=24i64).filter(|b| v.ports[(*b - 1) as usize].0.starts_with("CAM")).take(8).collect();
+        for (i, b) in cams.iter().enumerate() {
+            c.cam[i] = *b;
+            c.iso[i] = *b;
+        }
+        for i in 0..8 {
+            c.ifb_bus[i] = 25 + i as i64; // IFB n -> its talent's bus; no program fed (no audio routed)
+        }
+        c.ifb_mode = 1;
+        c.pgm_limit = 48;
+        c.keypad = ["$0..", "$1..", "$2.."].iter().map(|s| s.to_string()).collect();
+        c.keypad.extend(std::iter::repeat_n("    ".to_string(), 12));
+        c.keypad.extend(["IF..", "    ", "    "].iter().map(|s| s.to_string()));
+        facs.push(c);
+    }
+    let mut ext_keys: BTreeMap<i64, Vec<ExtKey>> = BTreeMap::new();
+    let mut models: BTreeMap<i64, String> = BTreeMap::new();
+    if let Some(mc) = venues::master_control().filter(|&m| m < profile.facilities) {
+        let mcr = profile.gid(mc as i64, 1).expect("panel 1");
+        models.insert(mcr, "M7864".into());
+        ext_keys.insert(mcr, mcr_keys(profile, &facs, 0));
+    }
+    (facs, ext_keys, models)
+}
+
+/// MASTER CONTROL's extended keys onto production `f`: one a port 1-32 (its panels and talent), by mnemonic.
+pub fn mcr_keys(profile: &Profile, facs: &[FacilityConfig], f: usize) -> Vec<ExtKey> {
+    (1..=32i64)
+        .filter_map(|b| {
+            let g = profile.gid(f as i64, b)?;
+            let mn = facs.get(f).and_then(|c| c.mnemonic.get(&b)).map(|m| m.trim().to_string()).unwrap_or_default();
+            Some(ext(if mn.is_empty() { format!("P{}", pad2(b)) } else { mn }, vec![g], true))
+        })
+        .collect()
 }

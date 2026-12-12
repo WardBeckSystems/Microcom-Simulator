@@ -1,6 +1,6 @@
 [package]
 name = "wbs-microcom"
-description = "MICROCOM: the MicroCOM intercom matrix engine (2048 ports, 32 productions), sessions over HTTP"
+description = "MICROCOM: the MicroCOM intercom matrix engine (9600 ports, 150 productions, one a venue), sessions over HTTP"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true

@@ -15,7 +15,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { Access, ADMIN } from '../src/local/access';
 import { FacilityConfig, type Pending } from '../src/local/config';
 import { Host, stationView, viewScope } from '../src/local/host';
-import { Profile } from '../src/local/profile';
+import { CLASSIC_PROFILE, Profile } from '../src/local/profile';
 import type { Msg } from '../src/local/engine';
 
 const TUI = resolve(import.meta.dirname, '../../mcom-tui');
@@ -113,7 +113,7 @@ const strip = (evs: { kind: string; text: string; facility: number | null }[]) =
 const norm = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
 async function runTs(blocks: ReturnType<typeof blockSet>) {
-  const profile = new Profile();
+  const profile = new Profile(CLASSIC_PROFILE);
   const access = await Access.create(new Uint8Array(32), profile.ports);
   const host = new Host(access, profile, null, null);
   const engine = host.engine;

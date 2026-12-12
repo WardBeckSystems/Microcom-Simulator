@@ -6,13 +6,13 @@ import { FRAME } from '../src/local/audio';
 import { Host } from '../src/local/host';
 import { ACK, CR, ENQ, SOH, SYN, checksum } from '../src/local/link';
 import { panelRoutePath } from '../src/local/mode';
-import { Profile } from '../src/local/profile';
+import { CLASSIC_PROFILE, Profile } from '../src/local/profile';
 import { PROTOCOL } from '../src/matrix/types';
 import { resolvePanel } from '../src/panel/route';
 import type { Msg } from '../src/local/engine';
 
 async function newHost() {
-  const profile = new Profile();
+  const profile = new Profile(CLASSIC_PROFILE);
   return new Host(await Access.create(new Uint8Array(32).fill(1), profile.ports), profile, null, null);
 }
 
@@ -149,7 +149,7 @@ describe('connections and audio', () => {
 });
 
 describe('static-site panel routes', () => {
-  const ports = new Profile().portList.map(p => ({ gid: p.gid, facility: p.facility, local: p.local, kind: p.kind, label: p.label, mnemonic: '', overlay: '', termType: '', hasKeys: false }));
+  const ports = new Profile(CLASSIC_PROFILE).portList.map(p => ({ gid: p.gid, facility: p.facility, local: p.local, kind: p.kind, label: p.label, mnemonic: '', overlay: '', termType: '', hasKeys: false }));
   const loc = (pathname: string, search = '', hash = '') => ({ pathname, search, hash });
   it('maps panel.html?p=… and #… onto server paths', () => {
     expect(panelRoutePath(loc('/sim/panel.html', '?p=PROD01/PNL02&k=x'))).toBe('/panel/PROD01/PNL02');

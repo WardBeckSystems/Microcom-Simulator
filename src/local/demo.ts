@@ -5,6 +5,7 @@ import { FacilityConfig, KEY_LABELS } from './config';
 import type { Profile } from './profile';
 import type { ExtKey } from './routing';
 import { pad2, pad3 } from './profile';
+import { AUX, INPUT_SOURCE, SUB_MIC, VENUES, masterControl } from './venues';
 
 const ROLES = ['DIR', 'PRD', 'TD', 'AUD', 'CAM1', 'CAM2', 'CAM3', 'CAM4', 'CAM5', 'CAM6', 'CAM7', 'CAM8',
   'FM1', 'FM2', 'GFX', 'VTR', 'LD', 'EVS', 'SHD', 'TX', 'ENG', 'RF', 'CAP', 'STG'];
@@ -12,6 +13,7 @@ const TL = 0xc0;
 const ljust4 = (s: string) => s.padEnd(4).slice(0, 4);
 
 export function build(profile: Profile): [FacilityConfig[], Record<number, ExtKey[]>, Record<number, string>] {
+  if (profile.venues) return buildVenues(profile);
   const facs: FacilityConfig[] = [];
   for (let f = 0; f < profile.facilities; f++) {
     const c = new FacilityConfig();
@@ -174,5 +176,102 @@ export function buildMeta(profile: Profile, facs: FacilityConfig[]): [Record<num
       meta[p.gid] = { name: person, role, emoji, location: loc };
     }
   }
+  if (profile.venues) {
+    const mc = masterControl();
+    for (let f = 0; f < profile.facilities; f++) {
+      const v = VENUES[f];
+      facMeta[f] = v ? { ...facMeta[f], name: v.name, venue: v.key, rack: v.rack } : { ...facMeta[f], name: `SPARE ${f + 1}` };
+      if (f === mc) facMeta[f].controls = 0;
+      if (!v) continue;
+      for (let b = 1; b <= Math.max(SUB_MIC, AUX); b++) {
+        const g = profile.gid(f, b);
+        if (g === null || !meta[g]) continue;
+        const role = b <= 32 ? v.ports[b - 1][1] : b === SUB_MIC ? 'Sub Mic' : 'Aux';
+        if (role) meta[g].role = role;
+        if (b > 32) {
+          meta[g].name = `${v.name} ${role.toUpperCase()}`;
+          meta[g].source = INPUT_SOURCE;
+          meta[g].emoji = b === SUB_MIC ? '\u{1f50a}' : '\u{1f50c}';
+        }
+      }
+    }
+    // people and places only where a venue has them: its panels, talent, SUB MIC and AUX
+    const kept: Record<number, Meta> = {};
+    for (const [g, m] of Object.entries(meta)) {
+      const p = profile.port(Number(g));
+      if (p.facility < VENUES.length && p.local <= AUX) kept[Number(g)] = m;
+    }
+    return [kept, facMeta];
+  }
   return [meta, facMeta];
+}
+
+// ---- the venues' matrix (profile.venues; rust/src/demo.rs build_venues, the same) ---------------------------
+/** Production n is venue n: ports 1-24 its panels, 25-32 its talent, named and keyed from the venue's intercom show;
+ *  33 SUB MIC and 34 AUX its two default inputs (routed nowhere); spares past the last venue named, not keyed. Nothing
+ *  carries audio by itself (no EPC routes, IFB program or relays). MASTER CONTROL's panel 1 is a 64-key M7864 whose
+ *  extended keys reach the venue it controls. */
+export function buildVenues(profile: Profile): [FacilityConfig[], Record<number, ExtKey[]>, Record<number, string>] {
+  const types: Record<number, string> = { 1: '6', 2: '4', 3: '2', 4: '8', 13: '3', 14: '9', 15: '7', 16: '5' };
+  const facs: FacilityConfig[] = [];
+  for (let f = 0; f < profile.facilities; f++) {
+    const v = VENUES[f];
+    const c = new FacilityConfig();
+    c.size = Math.min(profile.mcomSize, 96);
+    const busOf = new Map<string, number>();
+    for (const p of profile.portList.slice(f * profile.slice, (f + 1) * profile.slice)) {
+      const b = p.local;
+      let mn: string, desc: string;
+      if (v && b <= 32) { const [m, role] = v.ports[b - 1]; mn = m; desc = `${v.name} ${role || m}`; }
+      else if (v && b === SUB_MIC) { mn = 'SUBM'; desc = `${v.name} SUB MIC`; }
+      else if (v && b === AUX) { mn = 'AUX'; desc = `${v.name} AUX`; }
+      else {
+        if (p.kind === 'panel') mn = `P${pad3(b)}`;
+        else if (p.kind === 'ifb') mn = `IF${pad2(b - 24)}`;
+        else if (p.kind === 'remote') mn = `R${pad2(b - 32)}`;
+        else if (p.kind === 'util') mn = `U${pad2(b - 48)}`;
+        else mn = `$${pad3(b)}`;
+        desc = `${v ? v.name : `SPARE ${f + 1}`} ${p.kind}`;
+      }
+      if (!busOf.has(mn.trim())) busOf.set(mn.trim(), b);
+      c.mnemonic[b] = ljust4(mn);
+      c.attr[b] = TL | (p.kind === 'ifb' ? 0x02 : 0);
+      c.desc[b] = desc;
+      c.term[b] = '0';
+    }
+    if (!v) { facs.push(c); continue; }
+    for (let b = 1; b <= 24; b++) {
+      const t = types[b] ?? '1';
+      c.term[b] = t;
+      const targets = (v.keys[v.ports[b - 1][0]] ?? []).map(m => busOf.get(m)).filter((x): x is number => x !== undefined);
+      const slots = KEY_LABELS[t].map((l, i) => (l ? i : -1)).filter(i => i >= 0);
+      const keys = Array.from({ length: 40 }, () => [0, 0]);
+      for (let i = 0; i < Math.min(slots.length, targets.length); i++) keys[slots[i]] = [targets[i], TL];
+      c.keys[b] = keys;
+    }
+    const cams = range(1, 25).filter(b => v.ports[b - 1][0].startsWith('CAM')).slice(0, 8);
+    cams.forEach((b, i) => { c.cam[i] = b; c.iso[i] = b; });
+    for (let i = 0; i < 8; i++) c.ifb_bus[i] = 25 + i; // IFB n -> its talent's bus; no program fed (no audio routed)
+    c.ifb_mode = 1;
+    c.pgm_limit = 48;
+    c.keypad = ['$0..', '$1..', '$2..', ...Array(12).fill('    '), 'IF..', '    ', '    '];
+    facs.push(c);
+  }
+  const ext: Record<number, ExtKey[]> = {};
+  const models: Record<number, string> = {};
+  const mc = masterControl();
+  if (mc !== null && mc < profile.facilities) {
+    const mcr = profile.gid(mc, 1)!;
+    models[mcr] = 'M7864';
+    ext[mcr] = mcrKeys(profile, facs, 0);
+  }
+  return [facs, ext, models];
+}
+
+/** MASTER CONTROL's extended keys onto production `f`: one a port 1-32, by mnemonic. */
+export function mcrKeys(profile: Profile, facs: FacilityConfig[], f: number): ExtKey[] {
+  return range(1, 33).map(b => {
+    const mn = (facs[f]?.mnemonic[b] ?? '').trim();
+    return { label: mn || `P${pad2(b)}`, targets: [profile.gid(f, b)!], talk: true, listen: true };
+  });
 }

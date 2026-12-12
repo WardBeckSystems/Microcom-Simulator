@@ -5,6 +5,7 @@
 // program tone so IFB/program feeds are audible without a second person.
 import type { Engine } from './engine';
 import type { History } from './history';
+import { AUX, SUB_MIC } from './venues';
 
 export const RATE = 16000;
 export const FRAME = 320;
@@ -20,6 +21,7 @@ export class AudioHub {
   listeners = new Map<number, Set<Send>>();
   t = 0;
   levels = new Map<number, number>();
+  private sweepPhase: Record<number, number> = {};
   private nextT = 0;
 
   constructor(private engine: Engine, private tones = true, private history: History | null = null) {}
@@ -57,6 +59,17 @@ export class AudioHub {
   /** A soft two-tone 'program' bed, pitch distinct per port. */
   tone(gid: number): Float32Array {
     const out = new Float32Array(FRAME);
+    const port = this.engine.profile.venues ? this.engine.profile.port(gid) : null;
+    if (port && (port.local === SUB_MIC || port.local === AUX)) {
+      // a venue's SUB MIC / AUX: the Bit Spitter's descending sweep (SWEEP DN), 7 kHz down to 70 Hz every 10 s
+      for (let i = 0; i < FRAME; i++) {
+        const n = this.t + i;
+        const x = (n / RATE) % 10 / 10;
+        this.sweepPhase[gid] = ((this.sweepPhase[gid] ?? 0) + 2 * Math.PI * 7000 * Math.pow(0.01, x) / RATE) % (2 * Math.PI);
+        out[i] = 0.05 * Math.sin(this.sweepPhase[gid]);
+      }
+      return out;
+    }
     const f = 220.0 * 2 ** ((gid % 12) / 12);
     for (let i = 0; i < FRAME; i++) {
       const n = this.t + i;

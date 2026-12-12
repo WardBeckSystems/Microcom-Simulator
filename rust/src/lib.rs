@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! MICROCOM: the MicroCOM intercom matrix engine running behind the scenes in the Tap, the same engine
-//! the MicroCOM simulator runs in the browser (2048 ports in 32 productions of 64: panels, IFB/Mic,
+//! the MicroCOM simulator runs in the browser (9600 ports in 150 productions of 64, one a venue: panels, IFB/Mic,
 //! remotes, utility; keys, groups, call and camera arrays, ISOs, conferences, EPC pegboard events,
 //! extended cross-production keys, relays, talent mics, people and places). The XTM's MicroCOM III
 //! screen talks to it with the simulator's WebSocket messages, carried over HTTP:
@@ -14,10 +14,11 @@
 //! A connection neither polled nor sent to for 150 s is dropped (404 after that: open a new one).
 //! Not carried here (answered {"t": "error", "message": "not in the Tap engine"}): intercom audio,
 //! proximity, said-history and clips, the serial FacilityLink (MCOM.EXE), MCOM setup import, panel links.
-//! Kept in microcom.json beside the log; a first start loads the demo programming.
+//! Kept in microcom.json beside the log: only what was changed from the venues' programming, built at every start.
 
 pub mod config;
 pub mod demo;
+pub mod diff;
 pub mod engine;
 pub mod host;
 pub mod js;
@@ -25,6 +26,7 @@ pub mod omap;
 pub mod plugin;
 pub mod profile;
 pub mod routing;
+pub mod venues;
 
 pub use plugin::plug;
 

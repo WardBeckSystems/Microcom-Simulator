@@ -1,5 +1,7 @@
 // Matrix engine: facility configs, live key state, routes, relays, event log, persistence, pub/sub.
 // Port of mcommatrix/engine.py; runs in the browser (SharedWorker) instead of the Python server.
+import { mcrKeys } from './demo';
+import { masterControl } from './venues';
 import { FacilityConfig, KEY_LABELS, TERMINALS, phantomName, type FacilityJson, type McomFiles, type Pending } from './config';
 import { Profile } from './profile';
 import { akey, compute, routeJson, unkey, type Active, type ExtKey, type Route } from './routing';
@@ -170,6 +172,29 @@ export class Engine {
     const p = this.profile.port(gid);
     this.log('config', `${p.label}: panel ${model || 'from MCOM terminal type'}`, p.facility);
     this.changed('config');
+    this.saveDue = now() + 1.0;
+  }
+
+  /** talent mic / cough from a saved state (the venues' patch carries them) */
+  setTalentState(t: unknown) {
+    this.talent = {};
+    for (const [g, v] of Object.entries((t as Record<string, Partial<Talent>>) ?? {})) {
+      this.talent[Number(g)] = { mic: v?.mic ?? true, cough: v?.cough ?? false };
+    }
+  }
+
+  /** MASTER CONTROL's panel onto production `f` (the venues' matrix; user, 2026-12-12: "the operator should be able
+   *  to change venues for control"): its extended keys re-aimed, facMeta.controls. */
+  setMcrVenue(f: number) {
+    const mc = masterControl();
+    if (mc === null || mc >= this.facilities.length) throw new Error('no MASTER CONTROL production');
+    if (!(f >= 0 && f < this.facilities.length)) throw new Error(`production ${f} out of range 0..${this.facilities.length - 1}`);
+    const mcr = this.profile.gid(mc, 1)!;
+    this.setExtKeys(mcr, mcrKeys(this.profile, this.facilities, f));
+    const cur = { ...(this.facMeta[mc] ?? {}), controls: f };
+    this.facMeta[mc] = cur;
+    this.publish({ t: 'facmeta', facility: mc, meta: cur });
+    this.log('config', `MASTER CONTROL controls ${(this.facMeta[f]?.name as string) ?? '?'}`, mc);
     this.saveDue = now() + 1.0;
   }
 

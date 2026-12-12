@@ -24,7 +24,7 @@ fn snap(h: &Host) -> Value {
 }
 
 fn run(steps: &[Value]) -> (Value, Vec<Value>, Value) {
-    let mut h = Host::new(None);
+    let mut h = Host::with_profile(None, wbs_microcom::profile::Profile::classic());
     h.engine.events.clear();
     h.engine.outbox.clear();
     let initial = snap(&h);

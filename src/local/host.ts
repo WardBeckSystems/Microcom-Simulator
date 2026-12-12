@@ -1,6 +1,7 @@
 // The front door of the in-browser engine: what mcommatrix/server.py does for WebSocket clients
 // (hello, snapshot, per-role views, request handling, intercom audio), plus the frame links and the
 // engine's timers. Transport-agnostic: worker.ts carries it over MessagePorts.
+import { apply, diff, facilitiesKeyed, facilitiesListed } from './diff';
 import { Access, mayOperate, type Role } from './access';
 import { AudioHub, type Send } from './audio';
 import * as demo from './demo';
@@ -58,6 +59,9 @@ export function stationView(msg: Msg, gid: number, scope: Set<number>): Msg | nu
 export interface Out { json(m: Msg): void; binary(b: ArrayBuffer): void }
 export interface Conn { message(data: string | ArrayBuffer): void; close(): void }
 
+/** what the saved patch is against: the venues' programming, this version of it (rust/src/host.rs BASE) */
+export const BASE = 'venues-1';
+
 const STATION_OPS = new Set(['key', 'station', 'panellink', 'talent', 'meta', 'history', 'heard', 'near']);
 const num = (x: unknown) => {
   const n = typeof x === 'string' && /^\s*[+-]?\d+\s*$/.test(x) ? parseInt(x, 10) : x;
@@ -75,13 +79,33 @@ export class Host {
   private timers: ReturnType<typeof setTimeout>[] = [];
 
   constructor(readonly access: Access, profile: Profile, store: StateStore | null, state: unknown, tones = true) {
-    this.engine = new Engine(profile, store, state);
-    if (!state) {
+    if (profile.venues) {
+      // the venues' programming, built again at every start, with what was changed on it (rust/src/host.rs):
+      // the store keeps {base, patch} (diff.ts), an older whole state is left behind
+      const saver: StateStore | null = store ? { save: s => store.save(this.saved(s as Record<string, unknown>)) } : null;
+      this.engine = new Engine(profile, saver, null);
       [this.engine.facilities, this.engine.extKeys, this.engine.panelModels] = demo.build(profile);
       [this.engine.meta, this.engine.facMeta] = demo.buildMeta(profile, this.engine.facilities);
-      this.engine.log('config', 'demo programming loaded for all facilities');
+      this.base = facilitiesKeyed(this.engine.state());
+      const s = state as { base?: string; patch?: unknown } | null;
+      if (s && s.base === BASE) {
+        const st = facilitiesListed(apply(this.base, s.patch ?? {}) as Record<string, unknown>, profile.facilities);
+        this.engine.load(st);
+        this.engine.setTalentState(st.talent);
+      } else {
+        this.engine.log('config', 'venue programming loaded for every production');
+      }
       this.engine.recompute(false);
-      this.engine.save();
+      if (!(s && s.base === BASE)) this.engine.save();
+    } else {
+      this.engine = new Engine(profile, store, state);
+      if (!state) {
+        [this.engine.facilities, this.engine.extKeys, this.engine.panelModels] = demo.build(profile);
+        [this.engine.meta, this.engine.facMeta] = demo.buildMeta(profile, this.engine.facilities);
+        this.engine.log('config', 'demo programming loaded for all facilities');
+        this.engine.recompute(false);
+        this.engine.save();
+      }
     }
     this.history = new History(this.engine);
     this.audio = new AudioHub(this.engine, tones, this.history);
@@ -94,6 +118,14 @@ export class Host {
     const p = profile;
     this.engine.log('system', `matrix up: ${p.ports} ports, ${p.facilities} facilities x ${p.slice}; ` +
       'running in this browser (local engine), serial links in-browser');
+  }
+
+  /** the venues' programming as built, facilities keyed (what the saved patch is against) */
+  private base: Record<string, unknown> = {};
+
+  /** What was changed from the venues' programming: {base, patch}. */
+  saved(state: Record<string, unknown> = this.engine.state()) {
+    return { base: BASE, patch: diff(facilitiesKeyed(state), this.base) ?? {} };
   }
 
   static profileFrom(raw?: Partial<ProfileRaw>) { return new Profile(raw); }
@@ -201,6 +233,7 @@ export class Host {
       case 'xt': engine.setXt(num(need('facility')), num(need('n')), !!need('on')); break;
       case 'clear': engine.clear(); break;
       case 'extkeys': engine.setExtKeys(num(need('gid')), need('keys') as never); break;
+      case 'mcrvenue': engine.setMcrVenue(num(need('facility'))); break;
       case 'panelmodel': engine.setPanelModel(num(need('gid')), (msg.model as string) || null); break;
       case 'fault': {
         const link = this.links.get(num(need('facility')));

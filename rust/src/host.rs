@@ -4,6 +4,7 @@
 //! poll / close), each with its own queue of broadcasts.
 
 use crate::demo;
+use crate::diff;
 use crate::engine::{counts, Engine};
 use crate::js::{host_num, truthy};
 use crate::profile::Profile;
@@ -94,39 +95,69 @@ pub struct Host {
     store: Option<PathBuf>,
     conns: BTreeMap<u64, Conn>,
     next_id: u64,
+    /// the venues' programming as built, facilities keyed (what microcom.json patches)
+    base: Value,
 }
+
+/// What microcom.json's patch is against: the venues' programming, this version of it.
+pub const BASE: &str = "venues-1";
 
 fn err(message: impl Into<String>) -> Value {
     json!({"t": "error", "message": message.into()})
 }
 
 impl Host {
-    /// The engine from `store` (saved state), or the demo programming on a first start (saved at once).
+    /// The engine: the venues' programming (built again every start), with what was changed on it from `store`
+    /// (microcom.json: {"base": BASE, "patch": …}, diff.rs). A file of the older whole state (32 productions, the
+    /// classic demo) is set aside as microcom.classic.json and the venues start clean.
     pub fn new(store: Option<PathBuf>) -> Host {
-        let state: Option<Value> = store
+        Self::with_profile(store, Profile::new())
+    }
+
+    pub fn with_profile(store: Option<PathBuf>, profile: Profile) -> Host {
+        let saved: Option<Value> = store
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|t| serde_json::from_str(&t).ok())
             .filter(|v: &Value| v.is_object());
-        let mut engine = Engine::new(Profile::new(), state.as_ref());
-        if state.is_none() {
-            let (facs, ext, models) = demo::build(&engine.profile);
-            engine.facilities = facs;
-            engine.ext_keys = ext;
-            engine.panel_models = models;
-            let (meta, fac_meta) = demo::build_meta(&engine.profile, &engine.facilities);
-            engine.meta = meta;
-            engine.fac_meta = fac_meta;
-            engine.log("config", "demo programming loaded for all facilities", None);
-            engine.recompute(false);
+        let mut engine = Engine::new(profile, None);
+        let (facs, ext, models) = demo::build(&engine.profile);
+        engine.facilities = facs;
+        engine.ext_keys = ext;
+        engine.panel_models = models;
+        let (meta, fac_meta) = demo::build_meta(&engine.profile, &engine.facilities);
+        engine.meta = meta;
+        engine.fac_meta = fac_meta;
+        let base = diff::facilities_keyed(&engine.state());
+        let n = engine.facilities.len();
+        let mut fresh = true;
+        match saved {
+            Some(s) if s.get("base").and_then(|b| b.as_str()) == Some(BASE) => {
+                let patch = s.get("patch").cloned().unwrap_or(json!({}));
+                let state = diff::facilities_listed(&diff::apply(&base, &patch), n);
+                engine.load(&state);
+                engine.set_talent_state(state.get("talent"));
+                fresh = false;
+            }
+            Some(s) => {
+                if let Some(p) = &store {
+                    let _ = std::fs::write(p.with_file_name("microcom.classic.json"), s.to_string());
+                }
+                engine.log("config", "an older whole microcom.json set aside as microcom.classic.json", None);
+            }
+            None => {}
         }
-        let mut host = Host { engine, store, conns: BTreeMap::new(), next_id: 1 };
-        if state.is_none() {
+        if fresh {
+            engine.log("config", "venue programming loaded for every production", None);
+        }
+        engine.recompute(false);
+        let mut host = Host { engine, store, conns: BTreeMap::new(), next_id: 1, base };
+        if fresh {
             host.save();
         }
         let p = &host.engine.profile;
         let text = format!(
-            "matrix up: {} ports, {} facilities x {}; running in the Ward-Beck Audio Tap",
+            "matrix up: {} ports, {} productions x {}; running in the Ward-Beck Audio Tap",
             p.ports, p.facilities, p.slice
         );
         host.engine.log("system", &text, None);
@@ -134,14 +165,21 @@ impl Host {
         host
     }
 
-    /// Save the engine state (microcom.json), written whole then renamed into place.
+    /// What was changed from the venues' programming (microcom.json, the .WBS): {"base", "patch"}.
+    pub fn saved(&self) -> Value {
+        let now = diff::facilities_keyed(&self.engine.state());
+        let patch = diff::diff(&now, &self.base).unwrap_or(json!({}));
+        json!({"base": BASE, "patch": patch})
+    }
+
+    /// Save what was changed (microcom.json), written whole then renamed into place.
     pub fn save(&self) {
         let Some(path) = &self.store else { return };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         let tmp = path.with_extension("json.tmp");
-        let text = serde_json::to_string(&self.engine.state()).unwrap_or_default();
+        let text = serde_json::to_string(&self.saved()).unwrap_or_default();
         if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)) {
             wbs_log::warn("microcom", &format!("could not save {}: {e}", path.display()));
         }
@@ -202,6 +240,12 @@ impl Host {
                 let gid = num("gid")?;
                 let keys = crate::engine::ext_keys_of(need("keys")?, e.profile.ports)?;
                 e.set_ext_keys(gid, keys)?;
+            }
+            "mcrvenue" => {
+                // MASTER CONTROL picks the venue it controls (user, 2026-12-12: "the operator should be able to change
+                // venues for control"): its panel's extended keys go to that production's panels and talent
+                let f = num("facility")?;
+                e.set_mcr_venue(f)?;
             }
             "panelmodel" => {
                 let gid = num("gid")?;
@@ -343,7 +387,7 @@ mod tests {
     fn device_the_one_matrix() {
         let d = host().device();
         assert_eq!((d.id.as_str(), d.kind.as_str(), d.on), ("microcom", "intercom-matrix", true));
-        assert_eq!(d.extra["ports"], 2048);
+        assert_eq!(d.extra["ports"], 9600);
         assert_eq!(idle_device().id, "microcom");
     }
 
@@ -353,8 +397,8 @@ mod tests {
         let (id, msgs) = h.open();
         assert_eq!(msgs[0], json!({"t": "hello", "admin": true, "gid": null, "proto": 1}));
         assert_eq!(msgs[1]["t"], "snapshot");
-        assert_eq!(msgs[1]["state"]["ports"].as_array().unwrap().len(), 2048);
-        assert_eq!(msgs[1]["state"]["facilities"].as_array().unwrap().len(), 32);
+        assert_eq!(msgs[1]["state"]["ports"].as_array().unwrap().len(), 9600);
+        assert_eq!(msgs[1]["state"]["facilities"].as_array().unwrap().len(), 150);
         assert_eq!(h.poll(id).unwrap(), Vec::<Value>::new());
         assert_eq!(h.status()["clients"], 1);
     }
@@ -422,6 +466,40 @@ mod tests {
         assert!(h.poll(old).is_none());
         assert!(h.poll(live).is_some());
         assert_eq!(h.status()["clients"], 1);
+    }
+
+    #[test]
+    fn productions_are_the_venues() {
+        let h = host();
+        let e = &h.engine;
+        let vs = crate::venues::all();
+        assert!(vs.len() > 100 && vs.len() <= 150, "{} venues", vs.len());
+        assert_eq!(e.fac_meta[&0]["name"], json!(vs[0].name));
+        assert_eq!(e.facilities[0].mnemonic[&1].trim(), vs[0].ports[0].0);
+        assert_eq!(e.fac_meta[&149]["name"], "SPARE 150");
+        // SUB MIC and AUX: in every venue, sourced from the descending sweep, routed nowhere
+        for f in 0..vs.len() as i64 {
+            assert_eq!(e.facilities[f as usize].mnemonic[&33].trim(), "SUBM");
+            assert_eq!(e.facilities[f as usize].mnemonic[&34].trim(), "AUX");
+            assert_eq!(e.meta[&(f * 64 + 33)]["source"], "SWEEP DN");
+        }
+        assert!(e.routes.is_empty(), "no audio routed to any venue");
+        // the saved file is only what changed: nothing yet
+        assert_eq!(h.saved(), json!({"base": BASE, "patch": {}}));
+    }
+
+    #[test]
+    fn master_control_picks_its_venue() {
+        let mut h = host();
+        let mc = crate::venues::master_control().unwrap() as i64;
+        let mcr = mc * 64 + 1;
+        assert_eq!(h.engine.ext_keys[&mcr][0].targets, vec![1]);
+        h.request(&json!({"t": "mcrvenue", "facility": 3}));
+        assert_eq!(h.engine.ext_keys[&mcr][0].targets, vec![3 * 64 + 1]);
+        assert_eq!(h.engine.fac_meta[&mc]["controls"], 3);
+        let saved = h.saved().to_string();
+        assert!(saved.len() < 4000, "the patch is small: {saved}");
+        assert!(h.request(&json!({"t": "mcrvenue", "facility": 150})).is_some());
     }
 
     #[test]

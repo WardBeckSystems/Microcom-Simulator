@@ -1,6 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! How the 2048-port matrix is sliced into virtual productions (facilities): 32 slices of 64,
-//! each 24 panels, 8 IFB/Mic, 16 remotes and 16 utility ports.
+//! How the matrix is sliced into virtual productions (facilities), each 64 ports: 24 panels, 8 IFB/Mic, 16 remotes
+//! and 16 utility ports. The default is the venues' matrix: 150 productions (9600 ports), production n venue n
+//! (venues.rs; user, 2026-12-12: "call it a nice 150 places"); `classic` is MicroCOM II's 2048 ports in 32.
 
 use serde_json::{json, Value};
 
@@ -28,8 +29,13 @@ pub struct Profile {
     pub sections: Vec<Section>,
     pub mcom_size: i64,
     pub tcp_base: i64,
+    /// the productions are the venues (venues.rs), else the classic demo's PROD01 …
+    pub venues: bool,
     pub port_list: Vec<Port>,
 }
+
+/// productions in the venues' matrix
+pub const VENUE_PRODUCTIONS: i64 = 150;
 
 pub fn pad2(n: i64) -> String {
     format!("{n:02}")
@@ -46,17 +52,26 @@ impl Default for Profile {
 }
 
 impl Profile {
-    /// The default profile ('WBS virtual MicroCOM II').
+    /// The default profile: the venues' matrix, 150 productions of 64.
     pub fn new() -> Self {
+        Self::build("WBS virtual MicroCOM II venues", VENUE_PRODUCTIONS * 64, true)
+    }
+
+    /// MicroCOM II's own: 2048 ports in 32 productions (the classic demo; the parity traces).
+    pub fn classic() -> Self {
+        Self::build("WBS virtual MicroCOM II", 2048, false)
+    }
+
+    fn build(name: &'static str, ports: i64, venues: bool) -> Self {
         let sections = vec![
             Section { kind: "panel", count: 24, label: "PNL" },
             Section { kind: "ifb", count: 8, label: "IFB" },
             Section { kind: "remote", count: 16, label: "RMT" },
             Section { kind: "util", count: 16, label: "UTL" },
         ];
-        let (ports, slice) = (2048i64, 64i64);
+        let slice = 64i64;
         let mut p = Profile {
-            name: "WBS virtual MicroCOM II",
+            name,
             prefix: "PROD",
             ports,
             slice,
@@ -64,6 +79,7 @@ impl Profile {
             sections,
             mcom_size: 96,
             tcp_base: 7000,
+            venues,
             port_list: Vec::new(),
         };
         let used: i64 = p.sections.iter().map(|s| s.count).sum();
@@ -109,7 +125,11 @@ impl Profile {
     pub fn describe(&self) -> Value {
         let sections: Vec<Value> =
             self.sections.iter().map(|s| json!({"kind": s.kind, "count": s.count, "label": s.label})).collect();
-        json!({"name": self.name, "facilityPrefix": self.prefix, "ports": self.ports, "slice": self.slice,
-            "facilities": self.facilities, "sections": sections, "mcomSize": self.mcom_size, "tcpBase": self.tcp_base})
+        let mut d = json!({"name": self.name, "facilityPrefix": self.prefix, "ports": self.ports, "slice": self.slice,
+            "facilities": self.facilities, "sections": sections, "mcomSize": self.mcom_size, "tcpBase": self.tcp_base});
+        if self.venues {
+            d["venues"] = json!(true); // the classic profile describes itself as it always did
+        }
+        d
     }
 }
