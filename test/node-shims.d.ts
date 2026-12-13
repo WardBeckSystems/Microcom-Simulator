@@ -1,4 +1,8 @@
-// The few Node APIs the parity test uses (the project has no @types/node; vitest runs tests in Node).
+/**
+ * The few Node APIs that the parity test uses (the project has no @types/node; vitest runs the tests in Node).
+ *
+ * Why a separate file: TypeScript reads it for the types of the tests.
+ */
 declare module 'node:child_process' {
   export function execFileSync(file: string, args: string[], opts?: { maxBuffer?: number }): { toString(): string };
 }
@@ -18,4 +22,5 @@ declare module 'node:path' {
   export function join(...p: string[]): string;
   export function resolve(...p: string[]): string;
 }
+/** Adds import.meta.dirname. Why: the tests find their fixtures with it. */
 interface ImportMeta { readonly dirname: string }

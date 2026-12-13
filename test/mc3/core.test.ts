@@ -1,3 +1,9 @@
+/**
+ * Tests the core of MicroCOM III without the app: CP437, the screen, the box lines, the input fields, the pick list,
+ * the terminal front end and the browser keys.
+ *
+ * Why a separate file: these parts are tested alone.
+ */
 import { describe, expect, it } from 'vitest';
 import { incomplete, parseInput, AnsiRenderer } from '../../src/mc3/ansi';
 import { arms, glyph, merge } from '../../src/mc3/core/boxes';
@@ -86,6 +92,7 @@ describe('box lines', () => {
   });
 });
 
+/** Pushes a key script, then awaits the promise. Why: the TCXL tests type into a field or a list. */
 const run = async <T>(rt: Runtime, p: Promise<T>, script: string): Promise<T> => {
   for (const k of parseKeys(script)) rt.push(k);
   return p;

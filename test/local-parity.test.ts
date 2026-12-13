@@ -1,11 +1,18 @@
-// The browser engine (src/local) against the Python engine (mcom-tui/mcommatrix): the same request
-// script through both, every reply and broadcast compared.
-// With mcom-tui/.venv present the Python engine runs live; without it (CI, the public microcom-sim repo)
-// the comparison is against the Python engine's recorded trace, test/fixtures/local-parity.trace.json:
-// one sha256 of canonical JSON per part (initial, every step, final, blocks), so the fixture stays a few KB.
-// A recorded mismatch names the step; run with the venv for the full diff.
-// Re-record after changing the script or the Python engine:  PARITY_RECORD=1 npx vitest run test/local-parity.test.ts
-// The recorded trace never carries the MCOM sample-setup import (that reads the original MCOMFILE.*).
+/**
+ * Tests the browser engine (src/local) against the Python engine (mcom-tui/mcommatrix). The same request script goes
+ * through both, and the test compares each reply and each broadcast.
+ *
+ * - With mcom-tui/.venv, the Python engine runs live.
+ * - Without it (CI, the public microcom-sim repo), the test compares with the recorded trace of the Python engine,
+ *   test/fixtures/local-parity.trace.json. The trace has one sha256 of canonical JSON for each part (initial, each
+ *   step, final, blocks), so that the fixture stays a few KB.
+ * - A recorded mismatch names the step. Run with the venv for the full diff.
+ * - Record again after a change of the script or of the Python engine: PARITY_RECORD=1 npx vitest run
+ *   test/local-parity.test.ts
+ * - The recorded trace never holds the import of the MCOM sample setup (that import reads the original MCOMFILE.*).
+ *
+ * Why a separate file: this test keeps the two engines the same.
+ */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -18,15 +25,26 @@ import { Host, stationView, viewScope } from '../src/local/host';
 import { CLASSIC_PROFILE, Profile } from '../src/local/profile';
 import type { Msg } from '../src/local/engine';
 
+/** The mcom-tui folder. Why: the live Python engine runs from there. */
 const TUI = resolve(import.meta.dirname, '../../mcom-tui');
+/** The Python of mcom-tui. Why: the test runs live when it is there. */
 const PY = join(TUI, '.venv/bin/python');
+/** The folder with the original MCOMFILE.* files. Why: the live run imports the sample setup. */
 const ORIGINAL = resolve(TUI, '..');
+/** The recorded trace. Why: the test uses it when the Python engine is not there. */
 const TRACE = resolve(import.meta.dirname, 'fixtures/local-parity.trace.json');
+/** True when the Python engine can run. Why: live or recorded. */
 const LIVE = existsSync(PY);
+/** The talk-and-listen attribute. Why: the script makes TL keys. */
 const TL = 0xc0;
 
+/**
+ * One step of the script: a message, the role that sends it, a flush or a view. Why: the same steps go to both
+ * engines.
+ */
 type Step = { msg?: Record<string, unknown>; role?: number | null; flush?: boolean; view?: number };
 
+/** The request script. Why: it touches each message type of /ws. */
 const steps: Step[] = [
   ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(slot => ({ msg: { t: 'key', gid: 1, slot, action: 'toggle' } })),
   { msg: { t: 'station', gid: 1 } },
@@ -84,8 +102,11 @@ const steps: Step[] = [
   { msg: { t: 'clear' } },
 ];
 
-/** deterministic bytes */
+/** Gives a generator of pseudo-random bytes from a seed. Why: the blocks must be the same at each run. */
 function rng(seed: number) { return () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 8) & 0xff; }
+/**
+ * Gives the frame-link blocks of the script (facility, type, block, data). Why: they test the upload of each table.
+ */
 function blockSet(): [number, number, number, number[]][] {
   const r = rng(7);
   const rnd = (n = 30) => Array.from({ length: n }, r);
@@ -109,9 +130,15 @@ function blockSet(): [number, number, number, number[]][] {
   ];
 }
 
+/**
+ * Keeps only the kind, the text and the facility of each event. Why: the ids and the times differ between the
+ * engines.
+ */
 const strip = (evs: { kind: string; text: string; facility: number | null }[]) => evs.map(e => [e.kind, e.text, e.facility]);
+/** Gives a JSON copy. Why: undefined fields and class instances compare as plain JSON. */
 const norm = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
+/** Runs the script on the browser engine and gives each reply and broadcast. Why: one side of the comparison. */
 async function runTs(blocks: ReturnType<typeof blockSet>) {
   const profile = new Profile(CLASSIC_PROFILE);
   const access = await Access.create(new Uint8Array(32), profile.ports);
@@ -165,15 +192,19 @@ async function runTs(blocks: ReturnType<typeof blockSet>) {
   return out;
 }
 
-/** JSON with sorted keys, so the digest is the same whichever engine built the object */
+/** Gives JSON with sorted keys. Why: the digest must be the same for each engine that made the object. */
 const canon = (x: unknown): string => {
   if (x === null || typeof x !== 'object') return JSON.stringify(x) ?? 'null';
   if (Array.isArray(x)) return `[${x.map(v => (v === undefined ? 'null' : canon(v))).join(',')}]`;
   const o = x as Record<string, unknown>;
   return `{${Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${canon(o[k])}`).join(',')}}`;
 };
+/** Gives the sha256 of the canonical JSON. Why: the recorded trace holds digests. */
 const digest = (x: unknown) => `sha256:${createHash('sha256').update(canon(norm(x))).digest('hex')}`;
-/** live: the Python object itself; recorded: its digest */
+/**
+ * Compares a result with the Python result: the object itself (live) or its digest (recorded). Why: one check for
+ * both modes.
+ */
 const expectSame = (ts: unknown, py: unknown, what: string) =>
   typeof py === 'string' && py.startsWith('sha256:') ? expect(digest(ts), what).toBe(py) : expect(ts).toEqual(py);
 
@@ -182,9 +213,9 @@ describe.skipIf(!LIVE && !existsSync(TRACE))(`local engine = Python engine (${LI
   let py: any;
   let ts: Awaited<ReturnType<typeof runTs>>;
 
-  // in beforeAll, not the describe body: a skipped describe still runs its body while collecting
+  // Do this in beforeAll, not in the describe body. Vitest runs the body of a skipped describe while it collects the tests.
   beforeAll(() => {
-    const script = digest({ steps, blocks });   // a recorded trace answers only the script it was recorded from
+    const script = digest({ steps, blocks });   // A recorded trace is valid only for the script that made it.
     if (!LIVE) {
       const rec = JSON.parse(readFileSync(TRACE, 'utf8'));
       if (rec.script !== script) throw new Error(`${TRACE} was recorded from another script: re-record with PARITY_RECORD=1 (needs mcom-tui/.venv)`);
@@ -196,7 +227,7 @@ describe.skipIf(!LIVE && !existsSync(TRACE))(`local engine = Python engine (${LI
     writeFileSync(scriptPath, JSON.stringify({ steps, blocks, mcomDir: ORIGINAL }));
     py = JSON.parse(execFileSync(PY, [join(TUI, 'harness/engine_trace.py'), scriptPath], { maxBuffer: 1 << 28 }).toString());
     if (process.env.PARITY_RECORD === '1') {
-      // never record what was read from MCOMFILE.* (py.mcom)
+      // Do not record what was read from MCOMFILE.* (py.mcom).
       const trace = { initial: digest(py.initial), steps: (py.steps as unknown[]).map(digest), final: digest(py.final), blocks: digest(py.blocks) };
       writeFileSync(TRACE, JSON.stringify({ script, trace }, null, 1) + '\n');
     }

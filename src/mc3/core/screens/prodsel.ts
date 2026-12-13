@@ -1,5 +1,9 @@
-// Production selector (Alt-P, Terminal Assignments ▸ Select Definition, Utilities ▸ Select Production),
-// Copy Production (MCOM Copy Setup) and Printer Setup.
+/**
+ * The production selector (Alt-P, Terminal Assignments ▸ Select Definition, Utilities ▸ Select Production), Copy
+ * Production (MCOM Copy Setup) and Printer Setup.
+ *
+ * Why a separate file: these Utilities screens act on productions as a whole. app.ts opens them.
+ */
 import { production, refreshStatus, type Ctx } from '../ctx';
 import type { Cfg } from '../engine';
 import { PRINTER_TYPES } from '../printer';
@@ -7,6 +11,7 @@ import { clearMsg, confirm, msg, msgWait, pickList } from '../tcxl';
 import { pickProduction } from './assign';
 import { finishTransfer, openTransferWindow, progress } from './transfer';
 
+/** Lets the user pick the active production and loads it. Why: each editor works on the active production. */
 export async function selectProduction(ctx: Ctx) {
   const { ws } = ctx;
   const prev = ws.current;
@@ -23,9 +28,13 @@ export async function selectProduction(ctx: Ctx) {
   refreshStatus(ctx);
 }
 
+/** The configuration fields that are maps by bus. Why: Copy Production sends their entries one by one. */
 const MAPS = ['mnemonic', 'attr', 'term', 'desc', 'overlay', 'keys', 'groups'];
 
-/** Utilities ▸ Copy Production: copy the active production's configuration onto another one. */
+/**
+ * Runs Utilities ▸ Copy Production: it copies the configuration of the active production to another production. Why:
+ * the operator sets up similar productions fast.
+ */
 export async function copyProduction(ctx: Ctx) {
   const { rt, eng, ws } = ctx;
   const src = await production(ctx);
@@ -76,7 +85,10 @@ export async function copyProduction(ctx: Ctx) {
   }
 }
 
-/** Utilities ▸ Printer Setup (2379:0004): MicroCOM III prints to text files. */
+/**
+ * Runs Utilities ▸ Printer Setup (2379:0004). MicroCOM III prints to text files. Why: the control strings depend on
+ * the printer type.
+ */
 export async function printerSetup(ctx: Ctx) {
   const { rt } = ctx;
   msg(rt, 14, 'Select Printer Type!  Printouts are saved as text files.');

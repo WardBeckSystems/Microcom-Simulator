@@ -1,7 +1,14 @@
+/**
+ * Tests the MicroCOM III screens through the app: the shell, the index table, Assignment Edit, People & Places,
+ * printing, groups, transfers, keypad and overlay.
+ *
+ * Why a separate file: these tests drive the whole app with the fake engine of harness.ts.
+ */
 import { describe, expect, it } from 'vitest';
 import { copyIncrement } from '../../src/mc3/core/screens/indexTable';
 import { screen, settle, startApp, type } from './harness';
 
+/** Gives one row of a screen text. Why: the tests check rows. */
 const row = (t: string, r: number) => t.split('\n')[r] ?? '';
 
 describe('MicroCOM III shell', () => {

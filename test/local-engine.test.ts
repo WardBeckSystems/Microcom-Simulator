@@ -1,5 +1,10 @@
-// Browser engine pieces the parity test cannot reach: the frame link byte protocol, the mixer and
-// 'recently said', proximity, connections with panel-link roles, and static-site panel routes.
+/**
+ * Tests the parts of the browser engine that the parity test cannot reach: the byte protocol of the frame link, the
+ * mixer and 'recently said', the proximity test, the connections with panel-link roles, and the panel routes of the
+ * static site.
+ *
+ * Why a separate file: these tests drive the engine (src/local/) directly, without the Python engine.
+ */
 import { describe, expect, it, vi } from 'vitest';
 import { Access } from '../src/local/access';
 import { FRAME } from '../src/local/audio';
@@ -11,17 +16,25 @@ import { PROTOCOL } from '../src/matrix/types';
 import { resolvePanel } from '../src/panel/route';
 import type { Msg } from '../src/local/engine';
 
+/** Makes a host with the classic profile. Why: each test starts with a new engine. */
 async function newHost() {
   const profile = new Profile(CLASSIC_PROFILE);
   return new Host(await Access.create(new Uint8Array(32).fill(1), profile.ports), profile, null, null);
 }
 
+/**
+ * Makes one frame-link block: SOH, type, block, its complement, 30 data bytes and the checksum. Why: the scripted PC
+ * sends blocks.
+ */
 function block(typ: number, blk: number, data: number[]): Uint8Array {
   const d = Uint8Array.from({ length: 30 }, (_, i) => data[i] ?? 0);
   return Uint8Array.from([SOH, typ, blk, 0xff - blk, ...d, checksum(d)]);
 }
 
-/** A scripted PC on the frame link: answers each ENQ with ACK when it has a block, then sends it on SYN. */
+/**
+ * Makes a scripted PC on the frame link. It answers each ENQ with ACK when it has a block, then sends the block on
+ * SYN. Why: the link tests need the other end.
+ */
 function pc(host: Host, f: number, blocks: Uint8Array[]) {
   const rx: number[] = [];
   const queue = [...blocks];
@@ -103,14 +116,14 @@ describe('connections and audio', () => {
     expect(got.at(-1)).toEqual({ t: 'panellink', gid: 5,
       url: `https://x.github.io/sim/panel.html?p=PROD01/PNL05&k=${encodeURIComponent(host.access.panelToken(5))}` });
     panel.message(JSON.stringify({ t: 'key', gid: 5, slot: 0, action: 'toggle' }));
-    expect(got.some(m => m.t === 'event')).toBe(false);          // the log is operator only
+    expect(got.some(m => m.t === 'event')).toBe(false);          // Only the operator gets the log.
     expect(op.some(m => m.t === 'event')).toBe(true);
   });
 
   it('mixes routed microphones into each listening station and records what was said', async () => {
     const host = await newHost();
     const e = host.engine;
-    e.key(5, 0, 'toggle');                            // CAM1 key 1 talks to DIR (bus 1)
+    e.key(5, 0, 'toggle');                            // Key 1 of CAM1 talks to DIR (bus 1).
     const toDir: ArrayBuffer[] = [], said: Msg[] = [];
     e.subscribers.add(m => { if (m.t === 'said') said.push(m); });
     const dir = host.connect(null, 'http://h/', { json: () => {}, binary: b => toDir.push(b) });
@@ -123,14 +136,14 @@ describe('connections and audio', () => {
     for (let n = 0; n < 40; n++) { cam.message(tone.slice(0)); host.audio.tick(); }
     expect(toDir.length).toBe(40);
     const out = new Int16Array(toDir[5]);
-    expect(Math.max(...out)).toBeGreaterThan(7000);   // CAM1 heard at unity gain
-    for (let n = 0; n < 40; n++) host.audio.tick();   // 0.8 s of quiet closes the segment
+    expect(Math.max(...out)).toBeGreaterThan(7000);   // DIR hears CAM1 at unity gain.
+    for (let n = 0; n < 40; n++) host.audio.tick();   // 0.8 s of silence closes the segment.
     expect(said).toHaveLength(1);
     const item = said[0].item as { id: number; src: number; dsts: number[]; text: null };
-    expect(item).toMatchObject({ src: 5, dsts: [1, 6, 7, 8, 9, 10, 11, 12], text: null });   // DIR + the CMA1 party line
+    expect(item).toMatchObject({ src: 5, dsts: [1, 6, 7, 8, 9, 10, 11, 12], text: null });   // DIR and the CMA1 party line.
     const wav = host.clip(null, item.id)!;
     expect(new TextDecoder().decode(wav.slice(0, 4))).toBe('RIFF');
-    expect(host.clip(host.access.panelToken(20), item.id)).toBeNull();  // not said to PNL20
+    expect(host.clip(host.access.panelToken(20), item.id)).toBeNull();  // It was not said to PNL20.
     expect(host.clip(host.access.panelToken(1), item.id)).not.toBeNull();
   });
 
@@ -138,7 +151,7 @@ describe('connections and audio', () => {
     const host = await newHost();
     for (const g of [20, 21]) host.connect(null, 'http://h/', { json: () => {}, binary: () => {} }).message(JSON.stringify({ t: 'audio', on: true, gid: g }));
     const realNow = Date.now;
-    Date.now = () => realNow() + 60_000;              // both idle for > 10 s
+    Date.now = () => realNow() + 60_000;              // Both are idle for more than 10 s.
     host.proximity.round();
     Date.now = realNow;
     const cur = host.proximity.current!;

@@ -1,6 +1,11 @@
-// Help texts (MCOM.HLP categories 1-3 verbatim, plus MicroCOM III additions). 13 lines x 45 columns per
-// page; "*P" forces a page break.
+/**
+ * The help texts: MCOM.HLP categories 1-3 word for word, and the MicroCOM III additions. A page has 13 lines × 45
+ * columns. "*P" starts a new page.
+ *
+ * Why a separate file: the texts are data. app.ts gives them to the F1 help window.
+ */
 
+/** The help pages of each help category. Why: F1 shows the category of the screen (`rt.helpCat`). */
 export const HELP: Record<number, string[]> = {
   1: [
     '           Global Key Functions',

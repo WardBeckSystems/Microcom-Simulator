@@ -1,6 +1,12 @@
+/**
+ * Tests the Goertzel filter and the blip detection of the proximity test (src/m2026/goertzel.ts).
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import { bandPower, blipFreq, blipSnr, goertzel, measureBlocks, synth } from '../../src/m2026/goertzel';
 
+/** The sample rate and the blip band of the tests. Why: the panels use 48 kHz and 18 … 19.5 kHz. */
 const RATE = 48000, BAND: [number, number] = [18000, 19500];
 
 describe('goertzel', () => {
@@ -22,7 +28,7 @@ describe('goertzel', () => {
 
 describe('blip detection', () => {
   it('reports a high SNR for a quiet blip over noise, timed after a baseline', () => {
-    // 0.6 s of noise, then a 0.25 s 18.75 kHz burst at -32 dBFS, then noise
+    // 0.6 s of noise, then a 0.25 s burst at 18.75 kHz and −32 dBFS, then noise.
     const x = synth(RATE, 1.2, { f: 18750, amp: 0.025, from: 0.6, to: 0.85, noise: 0.02, seed: 7 });
     const blocks = measureBlocks(x, RATE, BAND);
     const snr = blipSnr(blocks, 0.05, 0.55, 0.6, 0.9)!;

@@ -1,8 +1,14 @@
+/**
+ * Tests the layout of the M2026 panel face (src/m2026/face.ts): the parts fit the rack and do not overlap.
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import { layoutM2026, m2026Keys, PAD } from '../../src/m2026/face';
 import { RACK_W, U } from '../../src/matrix/panelSvg';
 import type { Station, StationKey } from '../../src/matrix/types';
 
+/** Makes an M2026 station with `n` bus keys and `ext` extended keys. Why: the layout depends on the key count. */
 function station(n: number, ext = 0): Station {
   const keys: StationKey[] = Array.from({ length: n }, (_, slot) => ({ slot, label: String(slot + 1), kind: 'bus', name: 'CAM1', mode: 'TL', target: 5, on: null }));
   keys.push({ slot: n, label: String(n + 1), kind: 'empty', name: '', on: null });
@@ -11,8 +17,10 @@ function station(n: number, ext = 0): Station {
     overlay: '', keys, groups: [], panelModel: 'M2026' };
 }
 
+/** Tells if a box is inside a W × H area. Why: each part must be on the face. */
 const inside = (a: { x: number; y: number; w: number; h: number }, W: number, H: number) =>
   a.x >= 0 && a.y >= 0 && a.x + a.w <= W && a.y + a.h <= H;
+/** Tells if two boxes overlap. Why: parts must not cover each other. */
 const overlap = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 

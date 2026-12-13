@@ -1,11 +1,20 @@
+/**
+ * Tests the geography of MicroCOM 2026 (src/m2026/geo.ts): great circles, map projections, floor plans and arrow
+ * navigation.
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import {
   bearingDeg, clockDir, compass, distanceKm, equirect, greatCircle, nextInDirection, ortho, packRooms,
   planBearing, planDistance, wrapLon,
 } from '../../src/m2026/geo';
 
+/** A test place. Why: known distances between big cities. */
 const TORONTO = { lat: 43.6426, lon: -79.3871 };
+/** A test place. Why: known distances between big cities. */
 const LONDON = { lat: 51.5094, lon: -0.2264 };
+/** A test place. Why: it is across the date line from Toronto. */
 const SYDNEY = { lat: -33.8688, lon: 151.2093 };
 
 describe('great circle', () => {
@@ -70,7 +79,7 @@ describe('floor plans', () => {
     const rooms = packRooms([{ name: 'CR', pts: [{ x: 1.5, y: 2 }, { x: 6.3, y: 4 }] }, { name: 'ST', pts: [{ x: 4, y: 8 }] }]);
     expect(rooms[0].x).toBe(0);
     expect(rooms[1].x).toBeGreaterThan(rooms[0].x + rooms[0].w);
-    // a member's plan position lies inside its room
+    // The plan position of a member is inside its room.
     const px = rooms[0].ox + 6.3, py = rooms[0].oy + 4;
     expect(px).toBeLessThan(rooms[0].x + rooms[0].w);
     expect(py).toBeLessThan(rooms[0].y + rooms[0].h);

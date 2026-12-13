@@ -1,4 +1,8 @@
-// Define System ▸ IFB/PGM Sound (seg 153b, spec 03 §1).
+/**
+ * Define System ▸ IFB/PGM Sound (seg 153b, spec 03 §1).
+ *
+ * Why a separate file: each Define System editor is its own screen. arrays.ts exports it to app.ts.
+ */
 import { pad3, production, type Ctx } from '../ctx';
 import { K } from '../keys';
 import type { Production } from '../model';
@@ -6,9 +10,13 @@ import { runPrint } from '../printer';
 import { clearMsg, DIGITS, editField, msg, msgWait, wopen, type Win } from '../tcxl';
 import { atoi, commit, valid } from './arrayUtil';
 
+/** The program limits that the user can pick. Why: MCOM offers these values. */
 const LIMITS = [24, 48, 96, 144, 192, 240];
 
-/** Bus whose mnemonic is IFnn for IFB n (engine config.ifb_number_of), else 0. */
+/**
+ * Gives, for each IFB n, the bus whose mnemonic is IFnn (engine config.ifb_number_of), else 0. Why: the IFB rows show
+ * their bus.
+ */
 export function ifbBuses(p: Production): number[] {
   const out = new Array(48).fill(0);
   for (let b = 1; b <= p.N; b++) {
@@ -20,9 +28,13 @@ export function ifbBuses(p: Production): number[] {
   return out;
 }
 
-/** Lowest PGM source for a mode (1, 4, 8, 12, 1 sources for modes 0..4). */
+/**
+ * Gives the lowest PGM source of a mode (1, 4, 8, 12, 1 sources for modes 0 … 4). Why: the PGM field accepts only
+ * sources from there to the limit.
+ */
 export const lowOf = (mode: number, limit: number) => limit - ([0, 3, 7, 11, 0][mode] ?? 0);
 
+/** Runs the IFB/PGM Sound editor until Esc or F10. Why: the operator sets the program source of each IFB. */
 export async function ifbEditor(ctx: Ctx) {
   const { rt } = ctx;
   clearMsg(rt);
@@ -156,6 +168,7 @@ export async function ifbEditor(ctx: Ctx) {
   }
 }
 
+/** Prints the IFB/PGM table (Shift F7). Why: the operator keeps a paper copy of the setup. */
 async function printIfb(ctx: Ctx, p: Production, mode: number, limit: number, bus: number[], pgm: number[]) {
   await runPrint(ctx, 'IFB/PGM Sound Data', 'Printing IFB/PGM Sound Definition Data for current Production!',
     `${ctx.eng.fname(p.f)}-ifb.txt`, pr => {

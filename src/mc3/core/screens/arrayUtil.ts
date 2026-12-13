@@ -1,12 +1,16 @@
-// Helpers shared by the spec-03 array editors (IFB, camera, call, relay, EPC).
+/**
+ * The helpers of the spec-03 array editors (IFB, camera, call, relay, EPC).
+ *
+ * Why a separate file: the five editors share them.
+ */
 import { pad3 } from '../ctx';
 import type { Production } from '../model';
 import type { Printout } from '../printer';
 
-/** Engine "empty" is 0 (MCOM used 0xFF): a bus number is valid if 1..N. */
+/** Tells if a bus number is valid (1 … N). Why: the engine uses 0 for "empty" (MCOM used 0xFF). */
 export const valid = (p: Production, b: number) => Number.isInteger(b) && b >= 1 && b <= p.N;
 
-/** Assign a cfg field only if it changed (so untouched data never shows as pending). */
+/** Sets a cfg field only when it changed. Why: data that the user did not change must not show as Pending. */
 export function commit(p: Production, field: string, value: unknown) {
   const cfg = p.cfg as unknown as Record<string, unknown>;
   if (JSON.stringify(cfg[field]) === JSON.stringify(value)) return;
@@ -14,19 +18,22 @@ export function commit(p: Production, field: string, value: unknown) {
   p.touch(field);
 }
 
-/** atoi of a typed number ("" → 0). */
+/** Gives the number of a typed text ("" → 0), as atoi does. Why: the editors read typed bus numbers. */
 export const atoi = (s: string) => {
   const n = parseInt(s.trim(), 10);
   return Number.isFinite(n) ? n : 0;
 };
 
-/** 2-char number of chars 2..3 of a mnemonic (c2 = '0' if not a digit), as MCOM's atoi(c2 c3). */
+/**
+ * Gives the number in characters 2 … 3 of a mnemonic (c2 = '0' when not a digit), as atoi(c2 c3) in MCOM. Why: the
+ * editors sort by it.
+ */
 export function num23(mn: string): number {
   const c2 = /\d/.test(mn[2] ?? '') ? mn[2] : '0';
   return atoi(c2 + (mn[3] ?? ''));
 }
 
-/** Two-column bus listing line used by the camera and call array printouts. */
+/** Writes one line of a two-column bus list. Why: the camera and call array printouts use it. */
 export function pairLine(pr: Printout, p: Production, left: number, right: number) {
   if (valid(p, left)) pr.w(`        ${pad3(left)}     ${p.mn(left)}     ${p.ovl(left)}`);
   else pr.w(' '.repeat(29));
@@ -34,4 +41,5 @@ export function pairLine(pr: Printout, p: Production, left: number, right: numbe
   else pr.w('\r\n');
 }
 
+/** Gives an underlined blank line of `n` characters. Why: the printouts draw rules with it. */
 export const UL_LINE = (pr: Printout, n: number) => `${pr.UL}${' '.repeat(n)}`;

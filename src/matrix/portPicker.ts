@@ -1,7 +1,19 @@
-// Searchable picker over all 2048 ports (label, mnemonic, overlay or gid).
+/**
+ * A search box with a drop-down list of all ports of the matrix (2048 on the default profile).
+ *
+ * The search finds a port by its label, mnemonic, overlay or gid.
+ *
+ * Why a separate file: the same picker is used in two places. monitor.ts and extkeys.ts use it to pick a port.
+ */
 import { el } from './dom';
 import type { Store } from './store';
 
+/**
+ * A search box that lists the matching ports and gives the gid of the port that the user picks.
+ *
+ * Why: an operator must find one port in 2048 by name. The arrow keys and Enter let the operator pick without the
+ * mouse.
+ */
 export class PortPicker {
   readonly root: HTMLElement;
   readonly input: HTMLInputElement;
@@ -9,6 +21,7 @@ export class PortPicker {
   private items: number[] = [];
   private cursor = 0;
 
+  /** Makes the input and the hidden list. Why: `onPick` gets the gid of each pick. */
   constructor(private store: Store, private onPick: (gid: number) => void, placeholder = 'Find port…') {
     this.input = el('input', { type: 'search', class: 'inp', placeholder, autocomplete: 'off', spellcheck: 'false',
       'aria-label': placeholder });
@@ -25,6 +38,7 @@ export class PortPicker {
     });
   }
 
+  /** Moves the cursor in the list by `d` rows and wraps at the ends. Why: ArrowUp and ArrowDown use it. */
   private move(d: number) {
     if (!this.items.length) return;
     this.cursor = (this.cursor + d + this.items.length) % this.items.length;
@@ -32,6 +46,9 @@ export class PortPicker {
     this.list.children[this.cursor]?.scrollIntoView({ block: 'nearest' });
   }
 
+  /**
+   * Finds the first 60 ports that match the text and shows them. Why: the list follows each key that the user types.
+   */
   private refresh() {
     this.items = this.store.searchPorts(this.input.value, 60).map(p => p.gid);
     this.cursor = 0;
@@ -39,6 +56,10 @@ export class PortPicker {
     this.list.hidden = this.items.length === 0;
   }
 
+  /**
+   * Draws the rows of the list and marks the cursor row. Why: a mouse-down on a row picks it before the input loses
+   * focus.
+   */
   private paint() {
     this.list.replaceChildren(...this.items.map((g, i) => {
       const p = this.store.port(g)!;
@@ -51,6 +72,7 @@ export class PortPicker {
     }));
   }
 
+  /** Closes the list, clears the text and sends the gid to `onPick`. Why: the picker is ready for the next search. */
   private pick(gid: number) {
     this.list.hidden = true;
     this.input.value = '';

@@ -1,5 +1,9 @@
-// Define System ▸ Relay Control (seg 186a, spec 03 §4): 12 relays, each with an output bus and a
-// 240-bit input mask (engine: relay closes when a selected input talks to the output bus).
+/**
+ * Define System ▸ Relay Control (seg 186a, spec 03 §4): 12 relays. Each relay has an output bus and a 240-bit input
+ * mask. The engine closes the relay when a selected input talks to the output bus.
+ *
+ * Why a separate file: each Define System editor is its own screen. arrays.ts exports it to app.ts.
+ */
 import { pad3, production, type Ctx } from '../ctx';
 import { K } from '../keys';
 import type { Production } from '../model';
@@ -7,14 +11,18 @@ import { runPrint } from '../printer';
 import { clearMsg, DIGITS, editField, msg, wopen } from '../tcxl';
 import { atoi, commit, valid } from './arrayUtil';
 
+/** Changes a hex mask into 30 bytes. Why: the engine keeps the mask as hex text. */
 const toBytes = (hex: string) => {
   const b = new Uint8Array(30).fill(0xff);
   for (let i = 0; i < 30 && i * 2 + 2 <= hex.length; i++) b[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   return b;
 };
+/** Changes 30 bytes into a hex mask. Why: the reverse of `toBytes`. */
 const toHex = (b: Uint8Array) => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+/** Tells if a bus is set in a mask. Why: the mask editor and the tests read bits. */
 export const bit = (m: Uint8Array, bus: number) => !!((m[(bus - 1) >> 3] >> ((bus - 1) & 7)) & 1);
 
+/** Runs the Relay Control editor until Esc or F10. Why: the operator sets which inputs close each relay. */
 export async function relayEditor(ctx: Ctx) {
   const { rt } = ctx;
   const p = await production(ctx);
@@ -74,7 +82,10 @@ export async function relayEditor(ctx: Ctx) {
   }
 }
 
-/** 186a:0466: output bus + input mask of one relay. Returns true if F10 (save all) was pressed. */
+/**
+ * Edits the output bus and the input mask of one relay (186a:0466). Gives true when the user pressed F10 (save all).
+ * Why: Enter on a relay row opens it.
+ */
 async function maskEditor(ctx: Ctx, p: Production, r: number, out: number[], mask: Uint8Array[]): Promise<boolean> {
   const { rt } = ctx;
   const N = p.N;
@@ -104,7 +115,7 @@ async function maskEditor(ctx: Ctx, p: Production, r: number, out: number[], mas
   };
   const grid = () => { for (let b = T; b < T + 48; b++) cell(b, false); };
   grid();
-  // step 1: output bus (MicroCOM III: an unset relay starts blank, not with its relay number)
+  // Step 1: the output bus. (MicroCOM III: a relay that is not set starts blank, not with its relay number.)
   msg(rt, 8, 'Please enter new Output Bus Number or <ENTER> to continue!');
   const res = await editField(rt, {
     row: w.top, col: w.left + 32, width: 3, value: out[r - 1] ? pad3(out[r - 1]) : '', charOk: DIGITS,
@@ -139,6 +150,7 @@ async function maskEditor(ctx: Ctx, p: Production, r: number, out: number[], mas
   }
 }
 
+/** Prints the relay table (Shift F7). Why: the operator keeps a paper copy of the setup. */
 async function printRelays(ctx: Ctx, p: Production, out: number[], mask: Uint8Array[]) {
   await runPrint(ctx, 'Relay Assignment Data', 'Printing Relay Assignment Data of current Production!',
     `${ctx.eng.fname(p.f)}-relays.txt`, pr => {

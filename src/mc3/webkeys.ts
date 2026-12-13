@@ -1,12 +1,20 @@
-// Browser keyboard events -> MCOM keys (PC/AT layout semantics).
+/**
+ * Changes browser keyboard events into MCOM keys (with the meaning of the PC/AT layout).
+ *
+ * Why a separate file: web.ts uses it, and test/mc3/core.test.ts tests it without a page.
+ */
 import type { Key } from './core/keys';
 
+/** Gives the MCOM key name of each browser key name that has one. Why: `keyOf` uses it for the navigation keys. */
 const NAMED: Record<string, string> = {
   ArrowUp: 'UP', ArrowDown: 'DOWN', ArrowLeft: 'LEFT', ArrowRight: 'RIGHT', Home: 'HOME', End: 'END',
   PageUp: 'PGUP', PageDown: 'PGDN', Insert: 'INS', Delete: 'DEL', Backspace: 'BKSP', Escape: 'ESC',
 };
 
-/** Map a browser key event to an MCOM key (null = let the browser have it). */
+/**
+ * Gives the MCOM key of a browser key event (null = the browser keeps the key). Why: Alt+1 … Alt+0 give F1 … F10
+ * where the browser keeps the function keys.
+ */
 export function keyOf(e: KeyboardEvent): Key | null {
   const k = e.key;
   const f = /^F(\d+)$/.exec(k);

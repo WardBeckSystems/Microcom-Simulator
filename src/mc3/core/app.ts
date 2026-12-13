@@ -1,5 +1,10 @@
-// MicroCOM III Assignment Software: startup, title screen, status panel and the main menu loop
-// (MCOM.EXE 1000:0000 / 00f0 / 0354), extended to the 2048-port virtual matrix.
+/**
+ * The MicroCOM III Assignment Software: the start, the title screen, the status panel and the main menu loop
+ * (MCOM.EXE 1000:0000 / 00f0 / 0354). It is extended to the virtual matrix of 2048 ports and more.
+ *
+ * Why a separate file: this is the program's top level. The browser front end (web.ts), the terminal front end and
+ * the tests (test/mc3/harness.ts) make an App and call `run`.
+ */
 import { clock, drawStatusPanel, notYet, refreshStatus, type Ctx } from './ctx';
 import { EngineClient, type WsFactory } from './engine';
 import { HELP } from './help';
@@ -16,8 +21,13 @@ import { copyProduction, printerSetup, selectProduction } from './screens/prodse
 import { dataLinkTest, transfer } from './screens/transfer';
 import { clearMsg, confirm, helpWindow, menuBar, wopen, type BarItem } from './tcxl';
 
+/** The version that the About box shows. Why: the title says Release 4.0. */
 export const VERSION = '4.00';
 
+/**
+ * The options of an App: the engine URL and socket factory, the host, the server name and the first production. Why:
+ * each front end gives its own socket and host.
+ */
 export interface AppOptions {
   url: string;
   factory: WsFactory;
@@ -29,12 +39,18 @@ export interface AppOptions {
   runtime?: Runtime;
 }
 
+/** The MicroCOM logo of the title screen, in block characters. Why: the title screen of MCOM.EXE shows it. */
 const LOGO = [
   '█▀█▀█ ▀           █▀▀ █▀█ █▀█▀█  █ █ █',
   '█ █ █ █ █▀ █▀ █▀█ █   █ █ █ █ █  █ █ █',
   '█ █ █ █ █▄ █  █▄█ █▄▄ █▄█ █ █ █  █ █ █',
 ];
 
+/**
+ * One session of MicroCOM III: the runtime, the engine client, the workspace and the menus.
+ *
+ * Why: the front ends need one object that runs the whole program on a screen and a key source.
+ */
 export class App {
   readonly rt: Runtime;
   readonly eng: EngineClient;
@@ -43,6 +59,10 @@ export class App {
   private inMenu = false;
   private quit = false;
 
+  /**
+   * Makes the runtime, the engine client and the workspace, and picks the first production (0 … 31). Why: `run`
+   * needs them ready.
+   */
   constructor(o: AppOptions) {
     this.rt = o.runtime ?? new Runtime(o.host ?? {});
     if (o.host) this.rt.host = o.host;
@@ -52,7 +72,7 @@ export class App {
     this.ctx = { rt: this.rt, eng: this.eng, ws: this.ws, printer: { type: 0 }, server: o.server ?? o.url };
   }
 
-  /** Title screen + status panel (1000:00f0). */
+  /** Draws the title screen and the status panel (1000:00f0). Why: the program shows it under the menus. */
   drawTitle() {
     const s = this.rt.screen;
     s.fill(0, 0, 24, 79, 0x70);
@@ -66,7 +86,11 @@ export class App {
     drawStatusPanel(this.ctx);
   }
 
-  /** The title's matrix line, as the engine reports it (the venues': 9600 ports, 150 productions; classic 2048, 32). */
+  /**
+   * Draws the matrix line of the title as the engine reports it.
+   *
+   * Why: the size depends on the engine's profile (the venues: 9600 ports, 150 productions; classic: 2048, 32).
+   */
   drawMatrixLine() {
     const pr = this.eng.profile;
     const what = pr ? `${pr.ports} Port Virtual Matrix - ${pr.facilities} Productions` : 'Virtual Matrix';
@@ -74,7 +98,7 @@ export class App {
     this.rt.screen.put(11, Math.floor((80 - what.length) / 2), 0x78, what);
   }
 
-  /** About box (Alt-V, 1000:0b50). */
+  /** Shows the About box for 1 s (Alt-V, 1000:0b50). Why: the original has it. */
   async about() {
     const w = wopen(this.rt, 17, 10, 20, 43, 5, 0x2f, 0x2f);
     w.prints(0, 1, 0x24, 'MicroCOM III Assignment Software');
@@ -85,6 +109,11 @@ export class App {
     w.close();
   }
 
+  /**
+   * Wraps a menu action: it leaves the menu state, runs the action, then cleans up and enters the menu state again.
+   *
+   * Why: each screen must give back a clean status line and the menu's idle clock and Alt-P key.
+   */
   private act(fn: () => Promise<unknown>, close = false): () => Promise<void | 'close'> {
     return async () => {
       this.inMenu = false;
@@ -102,6 +131,10 @@ export class App {
     };
   }
 
+  /**
+   * Starts the clock and the Alt-P key (select production) of the main menu. Why: they work only while the menu
+   * shows.
+   */
   private enterMenu() {
     this.inMenu = true;
     this.rt.idle = () => clock(this.ctx);
@@ -111,6 +144,7 @@ export class App {
     });
   }
 
+  /** Gives the main menu bar and its pull-down menus. Why: `menuBar` shows it in each pass of the main loop. */
   private menu(): BarItem[] {
     const c = this.ctx;
     const a = (fn: () => Promise<unknown>, close = false) => this.act(fn, close);
@@ -159,6 +193,10 @@ export class App {
     ];
   }
 
+  /**
+   * Asks for a confirmation when productions have changes that are not applied, then sets quit. Why: a quit must not
+   * lose changes without a warning.
+   */
   private async confirmQuit() {
     const dirty = this.ws.dirtyProductions();
     if (dirty.length) {
@@ -168,7 +206,7 @@ export class App {
     this.quit = true;
   }
 
-  /** Main program (1000:0000). Resolves when the user quits. */
+  /** Runs the main program (1000:0000). The promise resolves when the user quits. Why: the front ends await it. */
   async run(): Promise<void> {
     const { rt } = this;
     rt.onKey(K.F1, async () => helpWindow(rt, HELP[rt.helpCat] ?? null, rt.helpCat));

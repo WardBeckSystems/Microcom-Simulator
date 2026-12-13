@@ -1,7 +1,13 @@
+/**
+ * Tests the panel layout (layoutPanel in src/matrix/panelSvg.ts).
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import { layoutPanel, RACK_W } from '../../src/matrix/panelSvg';
 import type { Station, StationKey } from '../../src/matrix/types';
 
+/** The key labels of some terminal types. Why: the layout follows the physical panel. */
 const LABELS: Record<string, string[]> = {
   '1': ['1', '2', '3', '4', '5', '6', 'A', 'B', 'C', 'D'],
   '2': ['1', '2', '3', '4', '5', '6', 'A', 'B', 'C', 'D', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16'],
@@ -10,6 +16,7 @@ const LABELS: Record<string, string[]> = {
   '9': ['#0', '#9', '#1', '#2', '#3', '#4'],
 };
 
+/** Makes a station of a terminal type with `ext` extended keys. Why: the layout depends on the type. */
 function station(type: string, ext = 0): Station {
   const keys: StationKey[] = LABELS[type].map((label, slot) => ({ slot, label, kind: 'bus', name: 'CAM1', mode: 'TL', on: null }));
   for (let i = 0; i < ext; i++) keys.push({ slot: 100 + i, label: `X${i + 1}`, kind: 'ext', name: 'F02', targets: [65], on: null });

@@ -1,7 +1,13 @@
+/**
+ * Tests the labels of MicroCOM 2026 (src/m2026/labels.ts): name fitting and key legends.
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import { fitName, fitRole, keyLegend, keyTarget, ledChars } from '../../src/m2026/labels';
 import type { StationKey } from '../../src/matrix/types';
 
+/** Makes a bus key with a name. Why: the legend tests need keys. */
 const bus = (name: string, target = 5): StationKey => ({ slot: 0, label: '1', kind: 'bus', name, mode: 'TL', target, on: null });
 
 describe('name fitting', () => {

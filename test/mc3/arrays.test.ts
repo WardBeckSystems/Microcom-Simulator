@@ -1,9 +1,14 @@
-// Spec-03 array editors: IFB/PGM Sound, Camera Array, Call Array, Relay Control, Electronic Pegboard.
+/**
+ * Tests the spec-03 array editors: IFB/PGM Sound, Camera Array, Call Array, Relay Control and Electronic Pegboard.
+ *
+ * Why a separate file: the array editors have their own test file, apart from the other screens.
+ */
 import { describe, expect, it } from 'vitest';
 import { applyType, normType, typeText } from '../../src/mc3/core/screens/epc';
 import { ifbBuses, lowOf } from '../../src/mc3/core/screens/ifb';
 import { screen, startApp, type } from './harness';
 
+/** Gives the working copy of production 30 (index 29). Why: the tests check the saved data. */
 const prod = (app: Awaited<ReturnType<typeof startApp>>['app']) => app.ws.get(29)!;
 
 describe('IFB/PGM Sound', () => {

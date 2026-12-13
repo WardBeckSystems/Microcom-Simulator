@@ -1,9 +1,16 @@
+/**
+ * Tests the grid arithmetic of the crosspoint view (src/matrix/gridMath.ts): pan, zoom, hit tests.
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import { cellAt, fitRange, hitRoute, MAX_SCALE, pan, screenToWorld, visibleRange, worldToScreen, zoomAt } from '../../src/matrix/gridMath';
 import { routeKey } from '../../src/matrix/store';
 import type { Route } from '../../src/matrix/types';
 
+/** Makes a talk route. Why: the hit tests need routes. */
 const route = (src: number, dst: number): Route => ({ src, dst, kind: 'talk', gain: 1, via: '' });
+/** Makes a route index. Why: the same shape as Store.routeIndex. */
 const index = (...rs: Route[]) => new Map(rs.map(r => [routeKey(r.src, r.dst), r]));
 
 describe('grid math', () => {

@@ -1,10 +1,16 @@
-// Data Transfer ▸ … = MicroCOM III "Apply to Matrix" (MCOM upload window 1f71:09a6, spec 05 §4.4/§6),
-// and Utilities ▸ Data Link Test (engine connection status).
+/**
+ * Data Transfer ▸ … = MicroCOM III "Apply to Matrix" (the MCOM upload window 1f71:09a6, spec 05 §4.4/§6), the
+ * station transfers of Terminal Assignments, and Utilities ▸ Data Link Test (the state of the engine connection).
+ *
+ * Why a separate file: each transfer to the matrix uses the same progress window. app.ts, assign.ts, keyEditor.ts,
+ * groupEditor.ts and prodsel.ts use it.
+ */
 import { pad3, production, refreshStatus, type Ctx } from '../ctx';
 import { K } from '../keys';
-import { GROUPS } from '../model';
+import { GROUPS, type Production } from '../model';
 import { clearMsg, msg, msgWait, wopen, type Win } from '../tcxl';
 
+/** The window title and the message of each Data Transfer item. Why: `transfer` shows them. */
 const TITLES: Record<string, [string, string]> = {
   index: ['Matrix Index Table Data', 'Uploading Index & Keypad Data to MicroCOM III Matrix!'],
   overlay: ['Matrix Index Overlay Data', 'Uploading Overlay Definitions to MicroCOM III Matrix!'],
@@ -18,9 +24,13 @@ const TITLES: Record<string, [string, string]> = {
   all: ['Production Data', 'Applying all changes of the Production to MicroCOM III Matrix!'],
 };
 
+/** The length of the progress bar, in cells. Why: `progress` and `runTransfer` count to it. */
 const BAR = 37;
 
-/** OpenTransferWindow: returns the window after ENTER, or null (aborted / off-line). */
+/**
+ * Opens the transfer window (OpenTransferWindow). Gives the window after Enter, or null (the user stopped, or the
+ * engine is off-line). Why: each transfer starts with it.
+ */
 export async function openTransferWindow(ctx: Ctx, prompt = true): Promise<Win | null> {
   const { rt, eng } = ctx;
   clearMsg(rt);
@@ -55,7 +65,7 @@ export async function openTransferWindow(ctx: Ctx, prompt = true): Promise<Win |
   return w;
 }
 
-/** Animate the progress bar from cell `from` to `to` (0..BAR). */
+/** Moves the progress bar from cell `from` to `to` (0 … BAR). Why: the user sees that the transfer runs. */
 export async function progress(ctx: Ctx, w: Win, from: number, to: number) {
   for (let c = from; c < to; c++) {
     if (c > 0) w.printc(2, 1 + c, 0x28, '█');
@@ -64,7 +74,10 @@ export async function progress(ctx: Ctx, w: Win, from: number, to: number) {
   }
 }
 
-/** Common epilogue: success / failure text, wait, close. */
+/**
+ * Ends a transfer: it shows the result, waits, closes the window and updates the status. Why: each transfer ends the
+ * same way.
+ */
 export async function finishTransfer(ctx: Ctx, w: Win, ok: boolean, okText = 'Data Upload Complete!     ', err = '') {
   const { rt } = ctx;
   if (ok) {
@@ -80,7 +93,7 @@ export async function finishTransfer(ctx: Ctx, w: Win, ok: boolean, okText = 'Da
   refreshStatus(ctx);
 }
 
-/** Run one apply with the MCOM progress window around it. */
+/** Runs one apply in the MCOM progress window. Why: the Data Transfer items and Copy Production use it. */
 export async function runTransfer(ctx: Ctx, title: string, rowMsg: string, send: () => Promise<number>, okText?: string) {
   const { rt } = ctx;
   const w = await openTransferWindow(ctx);
@@ -92,7 +105,7 @@ export async function runTransfer(ctx: Ctx, title: string, rowMsg: string, send:
   let err = '';
   let n = 0;
   const job = send().then(v => { n = v; }, e => { ok = false; err = String((e as Error).message ?? e); });
-  // the bar runs to ~80% while the engine works, then completes
+  // The bar moves to approx. 80 % while the engine works. Then it goes to the end.
   let done = false;
   void job.finally(() => { done = true; });
   while (!done && pos < BAR - 8) { await progress(ctx, w, pos, pos + 1); pos++; }
@@ -102,7 +115,7 @@ export async function runTransfer(ctx: Ctx, title: string, rowMsg: string, send:
   await finishTransfer(ctx, w, ok, okText, err ? `Matrix Engine error: ${err}` : '');
 }
 
-/** Data Transfer pulldown items. */
+/** Runs one Data Transfer item: it applies the changed fields of the item. Why: the Data Transfer menu calls it. */
 export async function transfer(ctx: Ctx, group: string) {
   const p = await production(ctx);
   if (!p) return;
@@ -115,7 +128,10 @@ export async function transfer(ctx: Ctx, group: string) {
   await runTransfer(ctx, title, rowMsg, () => ctx.ws.apply(p.f, fields));
 }
 
-/** Utilities ▸ Data Link Test: engine connection and matrix status. */
+/**
+ * Runs Utilities ▸ Data Link Test: the engine connection, the matrix state and the time of a getcfg, until a key.
+ * Why: the operator tests the link.
+ */
 export async function dataLinkTest(ctx: Ctx) {
   const { rt, eng } = ctx;
   const w = wopen(rt, 12, 36, 19, 76, 0, 0x2f, 0x2f);
@@ -153,4 +169,38 @@ export async function dataLinkTest(ctx: Ctx) {
   if (rt.keyReady) await rt.getKey();
   clearMsg(rt);
   w.close();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Station transfers (Transfer Assignment, Transfer Group, F9).
+
+/**
+ * Sends the keys or the groups of some stations to the matrix, one station at a time, with the progress bar.
+ *
+ * Why: Transfer Assignment, Transfer Group and F9 in the editors send stations, not a whole production.
+ */
+export async function applyStations(ctx: Ctx, p: Production, buses: number[], what: 'keys' | 'groups') {
+  const { rt } = ctx;
+  const w = await openTransferWindow(ctx);
+  if (!w) return;
+  w.prints(0, 14, 0x28, what === 'keys' ? 'Bus#     Assignment Data' : 'Bus#     Group Data');
+  msg(rt, what === 'keys' ? 10 : 12, what === 'keys' ? 'Uploading Terminal Assignment Data to MicroCOM III Matrix!'
+    : 'Uploading Terminal Group Data to MicroCOM III Matrix!');
+  let pos = 0;
+  try {
+    for (let i = 0; i < buses.length; i++) {
+      const b = buses[i];
+      w.prints(0, 19, 0x28, pad3(b));
+      const msgs = p.stationMessages(b, what);
+      if (msgs.length) await ctx.eng.transact(p.f, msgs);
+      p.stationApplied(b, what);
+      const to = Math.round(((i + 1) / buses.length) * 36);
+      await progress(ctx, w, pos, to);
+      pos = to;
+    }
+  } catch (e) {
+    await finishTransfer(ctx, w, false, '', `Matrix Engine error: ${(e as Error).message}`);
+    return;
+  }
+  await finishTransfer(ctx, w, true);
 }

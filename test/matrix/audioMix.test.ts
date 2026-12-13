@@ -1,3 +1,8 @@
+/**
+ * Tests the audio mix of the matrix page (src/matrix/audioMix.ts).
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import { computeMix, diffMix, toDb, toneFrequency } from '../../src/matrix/audioMix';
 import { Store } from '../../src/matrix/store';

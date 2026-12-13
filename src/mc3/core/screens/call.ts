@@ -1,5 +1,9 @@
-// Define System ▸ Call Array (seg 1319, spec 03 §3): 12 call arrays CA01..CA12 of bus numbers
-// (24 slots each in the data; slots 1..16 are visible, as in MCOM).
+/**
+ * Define System ▸ Call Array (seg 1319, spec 03 §3): 12 call arrays CA01 … CA12 of bus numbers. The data has 24
+ * slots in each array; slots 1 … 16 show, as in MCOM.
+ *
+ * Why a separate file: each Define System editor is its own screen. arrays.ts exports it to app.ts.
+ */
 import { pad3, production, type Ctx } from '../ctx';
 import { K } from '../keys';
 import type { Production } from '../model';
@@ -9,6 +13,7 @@ import { codePicker } from './assign';
 import { commit, pairLine, valid } from './arrayUtil';
 import { FILTER_1A82 } from './indexTable';
 
+/** Runs the Call Array editor until Esc or F10. Why: the operator sets which buses each call key (CAnn) reaches. */
 export async function callArray(ctx: Ctx) {
   const { rt } = ctx;
   const p = await production(ctx);
@@ -31,7 +36,7 @@ export async function callArray(ctx: Ctx) {
   let wrow = 3;
   const close = () => { w.close(); clearMsg(rt); };
   const save = () => commit(p, 'call', call.map((arr, i) => {
-    // keep slots 17..24 (not editable here) as they are
+    // Keep slots 17 … 24 as they are (this screen does not edit them).
     const orig = p.cfg.call[i];
     return arr.map((v, j) => (j < 16 ? v : orig[j] ?? 0));
   }));
@@ -79,6 +84,7 @@ export async function callArray(ctx: Ctx) {
   }
 }
 
+/** Prints the call arrays (Shift F7). Why: the operator keeps a paper copy of the setup. */
 async function printCall(ctx: Ctx, p: Production, call: number[][]) {
   await runPrint(ctx, 'Call Array Data', 'Printing Call Array Definition Data for current Production!',
     `${ctx.eng.fname(p.f)}-call.txt`, pr => {

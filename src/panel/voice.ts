@@ -1,12 +1,23 @@
-// Real intercom audio for a panel: the browser mic feeds this station's matrix input, and the station's
-// matrix output (other people's voices mixed by the engine's crosspoints) plays back. Transport is the
-// panel's WebSocket: 16 kHz mono int16, 320-sample (20 ms) binary frames in both directions.
+/**
+ * The real intercom audio of a panel. The browser mic feeds the matrix input of this station, and the page plays the
+ * matrix output of the station (the voices of other people that the engine's crosspoints mix). The transport is the
+ * WebSocket of the panel: 16 kHz mono int16, binary frames of 320 samples (20 ms) in the two directions.
+ *
+ * Why a separate file: the audio is one job. panel/main.ts and strip/main.ts use it.
+ */
 import type { Store } from '../matrix/store';
 import type { MatrixClient } from '../matrix/ws';
 
+/** The sample rate of the wire audio, in Hz. Why: the engine mixes at 16 kHz. */
 export const RATE = 16000;
+/** The samples in each frame (20 ms at 16 kHz). Why: the engine expects this frame size. */
 export const FRAME = 320;
 
+/**
+ * The source of the two AudioWorklet processors: 'mcom-mic' (the mic to 16 kHz frames) and 'mcom-spk' (16 kHz frames
+ * to the device rate, with a jitter buffer of approx. 60 ms). Why: a worklet must load from a URL, so the page makes
+ * a Blob URL of this text.
+ */
 const WORKLETS = `
 const RATE = ${RATE}, FRAME = ${FRAME};
 // Mic: one-pole anti-alias low-pass, then linear-interpolated resampling to 16 kHz, posted in 20 ms frames.
@@ -75,8 +86,14 @@ registerProcessor('mcom-mic', MicProc);
 registerProcessor('mcom-spk', SpkProc);
 `;
 
+/** The state of the audio. Why: the voice card shows it. */
 export type VoiceState = 'off' | 'starting' | 'on' | 'error';
 
+/**
+ * The audio of one panel: the mic capture, the speaker playback, the meters and the mute.
+ *
+ * Why: a person must hear and talk through the matrix in a browser, without other software.
+ */
 export class Voice {
   state: VoiceState = 'off';
   error = '';
@@ -94,13 +111,20 @@ export class Voice {
   private gainValue = 1;
   private meterTimer: ReturnType<typeof setInterval> | null = null;
 
+  /**
+   * Joins the audio again after each reconnect, and sends the binary frames of the engine to the speaker. Why: the
+   * engine forgets the audio members when the socket drops.
+   */
   constructor(store: Store, private client: MatrixClient) {
-    // the engine forgets audio membership when the socket drops: rejoin after every reconnect
+    // The engine forgets the audio members when the socket drops. Join again after each reconnect.
     store.subscribe(t => { if (t === 'hello' && this.state === 'on' && this.gid) client.send({ t: 'audio', on: true, gid: this.gid }); });
     client.onBinary = buf => { this.spk?.port.postMessage(buf, [buf]); };
   }
 
-  /** Microphone capture needs a secure context (HTTPS or localhost). */
+  /**
+   * Gives the reason why the browser cannot capture the mic, or null. Why: the mic needs a secure context (HTTPS or
+   * localhost) and AudioWorklet.
+   */
   static supported(): string | null {
     if (!window.isSecureContext) return 'Microphone access needs HTTPS: open the https:// panel link.';
     if (!navigator.mediaDevices?.getUserMedia) return 'This browser cannot capture the microphone.';
@@ -108,6 +132,7 @@ export class Voice {
     return null;
   }
 
+  /** Starts the mic and the speaker for port `gid` and tells the engine. Why: the Join intercom audio button. */
   async join(gid: number) {
     const why = Voice.supported();
     if (why) { this.fail(why); return; }
@@ -141,6 +166,7 @@ export class Voice {
     }
   }
 
+  /** Stops the audio and tells the engine. Why: the Leave audio button, and a failed join. */
   leave() {
     this.client.send({ t: 'audio', on: false });
     if (this.meterTimer) clearInterval(this.meterTimer);
@@ -152,18 +178,23 @@ export class Voice {
     if (this.state !== 'error') this.set('off');
   }
 
-  /** Earpiece / speaker level 0..1 (e.g. the turret's HEADSET knob). */
+  /**
+   * Sets the earpiece or speaker level (0 … 1), for example from the HEADSET knob of the turret. Why: the level
+   * changes in 20 ms without a click.
+   */
   setOutputGain(v: number) {
     this.gainValue = v;
     if (this.outGain && this.ctx) this.outGain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
   }
 
+  /** Mutes or unmutes the mic. Why: the Mute mic button. A muted mic sends no frames. */
   setMuted(m: boolean) {
     this.muted = m;
     this.stream?.getAudioTracks().forEach(t => { t.enabled = !m; });
     this.onChange?.();
   }
 
+  /** Measures the RMS level of the mic and of the speaker. Why: the voice card shows the two meters (each 80 ms). */
   private meter() {
     const rms = (an: AnalyserNode | null) => {
       if (!an) return 0;
@@ -176,6 +207,8 @@ export class Voice {
     this.onChange?.();
   }
 
+  /** Sets the state and tells the listener. Why: the voice card follows the state. */
   private set(s: VoiceState) { this.state = s; if (s !== 'error') this.error = ''; this.onChange?.(); }
+  /** Sets the error state with a message. Why: the voice card shows why the audio failed. */
   private fail(msg: string) { this.error = msg; this.state = 'error'; this.onChange?.(); }
 }

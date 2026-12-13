@@ -1,5 +1,9 @@
-// Define System ▸ Camera Array (seg 13c3, spec 03 §2): 24 camera ISO circuits (ISnn) and eight camera
-// arrays CMA1..CMA8 of up to 12 ISO buses each, with CPL (camera party line) / Sidetone flags.
+/**
+ * Define System ▸ Camera Array (seg 13c3, spec 03 §2): 24 camera ISO circuits (ISnn) and eight camera arrays CMA1 …
+ * CMA8 of max. 12 ISO buses each, with the CPL (camera party line) and Sidetone flags.
+ *
+ * Why a separate file: each Define System editor is its own screen. arrays.ts exports it to app.ts.
+ */
 import { pad3, production, type Ctx } from '../ctx';
 import { K } from '../keys';
 import type { Production } from '../model';
@@ -8,9 +12,13 @@ import { ASCII, clearMsg, editField, msg, wopen } from '../tcxl';
 import { commit, num23, pairLine, valid } from './arrayUtil';
 import { FILTER_1A82 } from './indexTable';
 
+/** Gives the label ISnn of ISO circuit i. Why: the screen and the printout show it. */
 const isoLabel = (i: number) => `IS${String(i).padStart(2, '0')}`;
 
-/** ISO auto-detect: bus with "CM"/"CAM" in its mnemonic and number i in chars 3-4. */
+/**
+ * Finds the ISO circuits: the bus with "CM" or "CAM" in its mnemonic and the number i in characters 3-4. Why: F7 (ISO
+ * Assign) and an empty setup find them automatically.
+ */
 export function detectIso(p: Production): number[] {
   const iso = new Array(24).fill(0);
   for (let i = 1; i <= 24; i++) {
@@ -22,6 +30,10 @@ export function detectIso(p: Production): number[] {
   return iso;
 }
 
+/**
+ * Runs the Camera Array editor until Esc or F10. Why: the operator puts ISO buses into camera arrays and sets their
+ * flags.
+ */
 export async function cameraArray(ctx: Ctx) {
   const { rt } = ctx;
   const p = await production(ctx);
@@ -30,7 +42,7 @@ export async function cameraArray(ctx: Ctx) {
   if (!iso.some(v => v)) iso = detectIso(p);
   const cam = p.cfg.cam.map(v => (valid(p, v) ? v : 0));
   const flags = p.cfg.cam_flags.map(v => (v === 0xff ? 0 : v));
-  /** Array (1..8) using ISO i, or 0 if free. */
+  /** Gives the array (1 … 8) that uses ISO i, or 0 when it is free. */
   const used = (i: number) => {
     const b = iso[i - 1];
     if (!b) return 0;
@@ -147,7 +159,7 @@ export async function cameraArray(ctx: Ctx) {
         rt.screen.hideCursor();
         break;
       case K.F7: {
-        // ISO Assign: re-detect the ISO circuits, purge array members that are no ISO bus
+        // ISO Assign: find the ISO circuits again, and remove the array members that are not ISO buses.
         iso = detectIso(p);
         for (let j = 0; j < 96; j++) if (cam[j] && !iso.includes(cam[j])) cam[j] = 0;
         all();
@@ -159,7 +171,7 @@ export async function cameraArray(ctx: Ctx) {
         const arr = cam.slice(base, base + 12);
         arr.splice(s, 1);
         arr.push(0);
-        // keep the array packed from slot 1
+        // Keep the array packed from slot 1.
         const packed = [...arr.filter(x => x), ...arr.filter(x => !x)];
         for (let j = 0; j < 12; j++) cam[base + j] = packed[j];
         for (let j = 1; j <= 12; j++) cell(0x31, base + j);
@@ -172,6 +184,7 @@ export async function cameraArray(ctx: Ctx) {
   }
 }
 
+/** Prints the ISO circuits and the camera arrays (Shift F7). Why: the operator keeps a paper copy of the setup. */
 async function printCamera(ctx: Ctx, p: Production, iso: number[], cam: number[], flags: number[]) {
   const usedBy = (b: number) => { const k = cam.indexOf(b); return k < 0 ? 0 : Math.floor(k / 12) + 1; };
   await runPrint(ctx, 'Camera Array Data', 'Printing CAM/ISO Definition Data for current Production!',

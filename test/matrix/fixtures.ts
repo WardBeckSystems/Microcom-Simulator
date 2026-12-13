@@ -1,6 +1,11 @@
+/**
+ * The test data of the matrix tests.
+ *
+ * Why a separate file: many matrix tests use the same snapshot.
+ */
 import type { PortTuple, RouteTuple, Snapshot } from '../../src/matrix/types';
 
-/** Small 2-facility × 64 profile snapshot (128 ports). */
+/** Gives a small snapshot: 2 facilities × 64 ports (128 ports). Why: the store and the views need a full snapshot. */
 export function snapshot(routes: RouteTuple[] = []): Snapshot {
   const ports: PortTuple[] = [];
   for (let gid = 1; gid <= 128; gid++) {

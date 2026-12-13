@@ -1,11 +1,20 @@
-// The venues' matrix (src/local/venues.ts, demo.ts buildVenues; rust/src/host.rs tests the same): 150 productions,
-// production n venue n, SUB MIC and AUX in each routed nowhere, MASTER CONTROL picks its venue, only changes saved.
+/**
+ * Tests the matrix of the venues (src/local/venues.ts, buildVenues in demo.ts; rust/src/host.rs tests the same): 150
+ * productions, production n is venue n, SUB MIC and AUX in each are routed nowhere, MASTER CONTROL picks its venue,
+ * and only changes are saved.
+ *
+ * Why a separate file: the venues profile is not the classic profile of the other tests.
+ */
 import { describe, expect, it } from 'vitest';
 import { Access } from '../src/local/access';
 import { BASE, Host } from '../src/local/host';
 import { Profile } from '../src/local/profile';
 import { VENUES, masterControl } from '../src/local/venues';
 
+/**
+ * Makes a host with the venues profile, a saved state and a list that gets each save. Why: each test starts with a
+ * new engine.
+ */
 const make = async (state: unknown = null, saves: unknown[] = []) => {
   const profile = new Profile();
   return new Host(await Access.create(new Uint8Array(32).fill(1), profile.ports), profile, { save: s => { saves.push(s); } }, state, false);

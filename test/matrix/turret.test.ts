@@ -1,3 +1,8 @@
+/**
+ * Tests the VU bargraph of the talent turret (src/matrix/turret.ts).
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import { VU_SEGMENTS, vuSegments } from '../../src/matrix/turret';
 

@@ -1,31 +1,59 @@
-// Wire types of the matrix engine WebSocket API (see mcom-tui/mcommatrix/server.py).
-// The one written-down shape of /ws, for the Python engine and the browser engine (src/local/) alike.
+/**
+ * The wire types of the WebSocket API of the matrix engine (see mcom-tui/mcommatrix/server.py).
+ *
+ * Why a separate file: this is the one written shape of /ws. The Python engine, the browser engine (src/local/) and
+ * each page use it.
+ */
 
-/** Version of the /ws message set, sent in 'hello' (server.py PROTOCOL, src/local/host.ts). A field added
- *  keeps it; a message renamed, removed or reshaped bumps it on both engines together. */
+/**
+ * The version of the /ws message set. The engine sends it in 'hello' (server.py PROTOCOL, src/local/host.ts).
+ *
+ * Why: a page must know when its engine speaks a different protocol. A new field keeps the version. A message that
+ * gets a new name, is removed or gets a new shape increases it on both engines at the same time.
+ */
 export const PROTOCOL = 1;
 
+/** The kinds of route that the engine makes. Why: the tallies and the views sort routes by kind. */
 export type RouteKind =
   | 'talk' | 'listen' | 'listen-lm' | 'grp' | 'call' | 'cam' | 'iso' | 'conf'
   | 'event' | 'perm' | 'xt' | 'cpl' | 'pgm' | 'ext';
 
-/** [src, dst, kind, gain, via] — audio from src's input (mic) to dst's output (speaker). */
+/**
+ * [src, dst, kind, gain, via]: audio from the input (mic) of src to the output (speaker) of dst. Why: routes go on
+ * the wire as tuples to keep the messages small.
+ */
 export type RouteTuple = [number, number, RouteKind, number, string];
-/** [gid, kind, label, mnemonic, overlay, termType, hasKeys] */
+/**
+ * [gid, kind, label, mnemonic, overlay, termType, hasKeys]. Why: the snapshot sends the ports as tuples to keep it
+ * small.
+ */
 export type PortTuple = [number, string, string, string, string, string, number];
-/** [facility (0-based), relay (1-12), closed] */
+/** [facility (0-based), relay (1-12), closed]. Why: a compact relay state on the wire. */
 export type RelayTuple = [number, number, boolean];
-/** [gid, slot, 'latch' | 'press'] */
+/** [gid, slot, 'latch' | 'press']: a key that is on. Why: a compact key state on the wire. */
 export type ActiveTuple = [number, number, 'latch' | 'press'];
 
+/**
+ * One section of a profile: a port kind, its count and its label. Why: the profile tells the pages how the ports are
+ * divided.
+ */
 export interface Section { kind: string; count: number; label: string }
+/**
+ * The size and the shape of the matrix (ports, facilities, slice, sections). Why: the pages compute gids and lists
+ * from it.
+ */
 export interface ProfileInfo {
   name: string; facilityPrefix?: string; ports: number; slice: number; facilities: number;
   sections: Section[]; mcomSize: number; tcpBase: number;
 }
 
+/** One EPC entry of a facility: in, out, type, external port and comment. Why: the EPC screens show and edit it. */
 export interface EpcEntry { in: number; out: number; type: number; ext: number; comment: string }
 
+/**
+ * The setup of one facility (keypads, phantoms, relays, EPC, call, camera, ISO, IFB). Why: the assignment screens
+ * show it.
+ */
 export interface FacilityInfo {
   id: number; configured: boolean; size: number; ifbMode: number; pgmLimit: number;
   keypad: string[]; phantom: string[]; relayOut: number[]; epc: EpcEntry[];
@@ -33,15 +61,25 @@ export interface FacilityInfo {
   ifbBus: number[]; ifbPgm: number[];
 }
 
+/** The simulated faults of a facility link. Why: the operator tests how the panels act on a bad link. */
 export interface Faults { offline: boolean; nak_every: number; busy: boolean }
+/** The state of the link to one facility. Why: the link view and the status bar show it. */
 export interface LinkStatus {
   facility: number; port: number; connected: boolean; faults: Faults; blocks: number; lastRx: number;
 }
 
+/** One event of the engine's log. Why: the event log view shows it. */
 export interface LogEvent { id: number; t: number; kind: string; text: string; facility: number | null }
 
+/**
+ * A key added to a station by the operator (external key): label, targets, talk and listen. Why: the extkeys editor
+ * sends it.
+ */
 export interface ExtKey { label: string; targets: number[]; talk: boolean; listen: boolean }
 
+/**
+ * The whole state of the engine. Why: a page gets it when it connects, so that it needs no other message to start.
+ */
 export interface Snapshot {
   profile: ProfileInfo;
   ports: PortTuple[];
@@ -54,34 +92,55 @@ export interface Snapshot {
   events: LogEvent[];
   extKeys: Record<string, ExtKey[]>;
   talent?: TalentMap;
-  /** MicroCOM 2026: people & places */
+  /** MicroCOM 2026: the people and the places. */
   meta?: Record<string, PersonMeta>;
   facMeta?: Record<string, FacMeta>;
 }
 
-// ---- MicroCOM 2026: people & places, recently said, proximity ------------------------------------
+/**
+ * Where a person is: site, building, floor, room, seat, or map coordinates. Why: MicroCOM 2026 shows people on a
+ * map.
+ */
 export interface Location {
   site?: string; building?: string; floor?: number; room?: string; row?: number; seat?: number;
   x?: number; y?: number; lat?: number; lon?: number;
 }
+/** The data of a person at a port: name, role, emoji, location. Why: MicroCOM 2026 shows people, not port numbers. */
 export interface PersonMeta { name?: string; role?: string; emoji?: string; location?: Location }
+/** The data of a place (a facility): name, site, building, position. Why: MicroCOM 2026 shows places on a map. */
 export interface FacMeta { name?: string; site?: string; building?: string; lat?: number; lon?: number }
-/** [start, end, word] — seconds from the segment start */
+/** [start, end, word]: the times are seconds from the start of the segment. Why: the history view marks each word. */
 export type SaidWord = [number, number, string];
+/**
+ * One segment of speech: source, destinations, times, and the text when it is known. Why: the 'recently said'
+ * history shows it.
+ */
 export interface SaidItem {
   id: number; src: number; dsts: number[]; t0: number; t1: number;
   text: string | null; words: SaidWord[] | null;
 }
+/**
+ * A short test sound that a port plays for the proximity test. Why: the panels hear blips of other ports and report
+ * them.
+ */
 export interface Blip { id: number; gid: number; in: number; dur: number; band: [number, number] }
-/** [a, b, smoothed SNR dB] — learned same-room pair */
+/**
+ * [a, b, smoothed SNR dB]: two ports that the engine found in the same room. Why: the engine mutes a talk route
+ * between ports in one room.
+ */
 export type NearPair = [number, number, number];
 
+/** One key of a station's panel, as the engine reports it. Why: the panel views draw keys from it. */
 export interface StationKey {
   slot: number; label: string; kind: 'bus' | 'phantom' | 'ext' | 'empty'; name: string;
   mode?: string; target?: number | null; targets?: number[]; bus?: number;
   code?: number; attr?: number; on: null | 'latch' | 'press';
 }
 
+/**
+ * A station (one port with keys) as the engine reports it. Why: the panel views show its keys, groups and turret
+ * state.
+ */
 export interface Station {
   gid: number; label: string; kind: string; facility: number; local: number; type: string;
   typeName: string; mnemonic: string; overlay: string; keys: StationKey[]; groups: number[];
@@ -89,6 +148,7 @@ export interface Station {
   talent?: { mic: boolean; cough: boolean; ifb: number; pgm: number | null } | null;
 }
 
+/** Each message from the engine to a page. Why: `Store.apply` switches on `t`. */
 export type ServerMsg =
   | { t: 'snapshot'; state: Snapshot }
   | { t: 'routes'; routes: RouteTuple[]; relays: RelayTuple[]; active: ActiveTuple[]; xt: [number, number][]; talent?: TalentMap }
@@ -107,6 +167,7 @@ export type ServerMsg =
   | ({ t: 'blip' } & Blip)
   | { t: 'near'; near: NearPair[] };
 
+/** Each message from a page to the engine. Why: `MatrixClient.send` takes only these. */
 export type ClientMsg =
   | { t: 'key'; gid: number; slot: number; action: 'press' | 'release' | 'toggle' }
   | { t: 'xt'; facility: number; n: number; on: boolean }
@@ -124,20 +185,26 @@ export type ClientMsg =
   | { t: 'heard'; gid: number; blip: number; emitter: number; snr: number }
   | { t: 'near' };
 
-/** Route kinds that count as "talking" (mirrors routing.TALK_KINDS). */
+/** The route kinds that count as "talking" (the same as routing.TALK_KINDS). Why: the tallies use it. */
 export const TALK_KINDS: ReadonlySet<RouteKind> = new Set<RouteKind>(
   ['talk', 'grp', 'call', 'cam', 'iso', 'conf', 'event', 'perm', 'xt', 'ext']);
+/** The route kinds that count as "listening". Why: the tallies use it. */
 export const LISTEN_KINDS: ReadonlySet<RouteKind> = new Set<RouteKind>(['listen', 'listen-lm']);
 
+/** Each route kind, in display order. Why: the route filters list them. */
 export const ROUTE_KINDS: RouteKind[] = [
   'talk', 'listen', 'listen-lm', 'grp', 'call', 'cam', 'iso', 'conf', 'event', 'perm', 'xt',
   'cpl', 'pgm', 'ext'];
 
+/** One route with named fields. Why: `toRoute` makes it from a RouteTuple. */
 export interface Route { src: number; dst: number; kind: RouteKind; gain: number; via: string }
 
+/** The mic and COUGH state of a talent turret. Why: the turret view and the engine share it. */
 export interface TalentState { mic: boolean; cough: boolean }
+/** The turret states by gid (as a string key). Why: JSON objects have string keys. */
 export type TalentMap = Record<string, TalentState>;
 
+/** One port with named fields, its facility and its local number. Why: the store makes it from a PortTuple. */
 export interface Port {
   gid: number; kind: string; label: string; mnemonic: string; overlay: string;
   termType: string; hasKeys: boolean; facility: number; local: number;

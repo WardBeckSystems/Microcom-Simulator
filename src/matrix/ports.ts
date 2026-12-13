@@ -1,13 +1,27 @@
-// Ports list: selected facility, or a search across all 2048 ports; live tallies.
+/**
+ * The ports list of the matrix page: the ports of one facility, or the result of a search in all ports, with live
+ * tallies.
+ *
+ * Why a separate file: the table is one view with its own state. main.ts makes it and sends it the selection.
+ */
 import { el, fmtF } from './dom';
 import type { Store } from './store';
 
-/** Terminal type -> model name (mirrors config.TERMINALS). */
+/**
+ * Gives the model name of each terminal type (the same list as config.TERMINALS in the engine). Why: the Term column
+ * shows the model, not the type number.
+ */
 export const TERMINAL_NAMES: Record<string, string> = {
   '0': '', '1': 'M7880', '2': 'M7880/81', '3': 'M7880B', '4': 'M7880D', '5': 'M7880/F',
   '6': 'M7880D/F', '7': 'M7882/83', '8': 'M7884/85', '9': 'M7840',
 };
 
+/**
+ * The table of ports: number, label, mnemonic, overlay, kind, terminal and tally lamps.
+ *
+ * Why: the operator selects a station in this table. The tally lamps show who talks, who is talked to and who
+ * listens.
+ */
 export class PortsView {
   readonly root: HTMLElement;
   private search: HTMLInputElement;
@@ -18,6 +32,7 @@ export class PortsView {
   selected: number | null = null;
   onSelect: (gid: number) => void = () => {};
 
+  /** Makes the search box and the table. Why: a click on a row sends its gid to `onSelect`. */
   constructor(private store: Store) {
     this.search = el('input', { type: 'search', class: 'inp', placeholder: 'Search all ports (label, mnemonic, #)…',
       'aria-label': 'Search ports' });
@@ -34,7 +49,12 @@ export class PortsView {
     this.root = el('div', { class: 'ports-view' }, this.search, this.caption, el('div', { class: 'scroll' }, table));
   }
 
+  /** Shows the ports of facility `f` (−1: the facility of the selected station). Why: the facility list calls it. */
   setFacility(f: number) { this.facility = f; this.render(); }
+  /**
+   * Marks the selected row. Why: the selection can come from another view; the table draws again when the row is not
+   * shown.
+   */
   setSelected(gid: number | null) {
     if (this.selected) this.rows.get(this.selected)?.tr.classList.remove('sel');
     this.selected = gid;
@@ -44,6 +64,10 @@ export class PortsView {
     }
   }
 
+  /**
+   * Draws the rows again: the search result (max. 300 ports) or the ports of one facility. Why: a new search,
+   * facility or snapshot changes the rows.
+   */
   render() {
     const s = this.store;
     const q = this.search.value.trim();
@@ -73,6 +97,10 @@ export class PortsView {
     this.updateTally();
   }
 
+  /**
+   * Updates the TK, RX and LS lamps of each row. Why: routes change often; only a row whose tally changed is drawn
+   * again.
+   */
   updateTally() {
     for (const [gid, { tally }] of this.rows) {
       const t = this.store.getTally(gid);

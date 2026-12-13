@@ -1,5 +1,10 @@
-// Utilities ▸ People & Places (per-port person and location, engine `meta`) and Production Setup
-// (per-production name and site, engine `facmeta`). New in MicroCOM III; drawn in MCOM style.
+/**
+ * Utilities ▸ People & Places (the person and the location of each port, engine `meta`) and Production Setup (the
+ * name and the site of each production, engine `facmeta`). These are new in MicroCOM III, drawn in the MCOM style.
+ *
+ * Why a separate file: both screens edit the MicroCOM 2026 data, which the classic screens do not have. app.ts opens
+ * them.
+ */
 import { pad3, production, refreshStatus, type Ctx } from '../ctx';
 import type { FacMeta, Location, Meta } from '../engine';
 import { K } from '../keys';
@@ -7,6 +12,7 @@ import type { Production } from '../model';
 import { cells, fit } from '../screen';
 import { clearMsg, form, msg, msgWait, NUMERIC, wopen, type Field } from '../tcxl';
 
+/** Gives a short text of a location (room, row, seat, or the site). Why: the list has one column for the place. */
 const where = (l: Location | undefined): string => {
   if (!l) return '';
   const parts: string[] = [];
@@ -17,14 +23,23 @@ const where = (l: Location | undefined): string => {
   return parts.join(' ');
 };
 
+/**
+ * Gives a number for a typed number, the text for other text, or null for empty. Why: the location fields accept
+ * both.
+ */
 const num = (v: string): number | string | null => {
   const t = v.trim();
   if (!t) return null;
   const n = Number(t);
   return Number.isFinite(n) ? n : t;
 };
+/** Gives a value as text ('' for undefined or null). Why: the fields start with the stored values. */
 const str = (v: unknown) => (v === undefined || v === null ? '' : String(v));
 
+/**
+ * Shows the list of the ports with their person and place. Enter edits one. Why: the operator names the people at
+ * the ports.
+ */
 export async function peoplePlaces(ctx: Ctx) {
   const { rt, eng } = ctx;
   const p = await production(ctx);
@@ -42,7 +57,7 @@ export async function peoplePlaces(ctx: Ctx) {
     w.prints(row, 0, attr, pad3(b));
     w.prints(row, 4, attr, p.mn(b));
     const e = cells(m.emoji ?? '')[0] ?? ' ';
-    w.prints(row, 9, attr, e + ' ');   // emoji are double width in terminals: keep a blank after
+    w.prints(row, 9, attr, e + ' ');   // An emoji is two columns wide in a terminal. Keep a blank after it.
     w.prints(row, 12, attr, fit(m.name ?? '', 24));
     const kind = p.kind(b);
     w.prints(row, 37, attr, fit(m.role ?? (kind === 'ifb' ? 'Talent' : ''), 19));
@@ -72,6 +87,10 @@ export async function peoplePlaces(ctx: Ctx) {
   }
 }
 
+/**
+ * Edits the person and the location of one port and sends them with F10. Why: People & Places calls it for the port
+ * under the cursor.
+ */
 async function editPerson(ctx: Ctx, p: Production, bus: number) {
   const { rt, eng } = ctx;
   const gid = p.gid(bus);
@@ -104,7 +123,7 @@ async function editPerson(ctx: Ctx, p: Production, bus: number) {
     { ...at(9, 12), width: 11, value: str(l.lat), charOk: NUMERIC },
     { ...at(9, 37), width: 11, value: str(l.lon), charOk: NUMERIC },
   ];
-  // emoji: one grapheme; shown in one cell
+  // The emoji is one grapheme, shown in one cell.
   fields[2].value = cells(fields[2].value)[0] ?? '';
   msg(rt, 6, 'Editing Person & Place!  <F10> saves to Matrix, <ESC> aborts.');
   const res = await form(rt, fields, 0x20, 0x2f);
@@ -136,7 +155,10 @@ async function editPerson(ctx: Ctx, p: Production, bus: number) {
   w.close();
 }
 
-/** Utilities ▸ Production Setup: production name, site, building, coordinates (facmeta). */
+/**
+ * Runs Utilities ▸ Production Setup: the name, the site, the building and the coordinates of the production
+ * (facmeta). Why: the status panel and MicroCOM 2026 show them.
+ */
 export async function productionSetup(ctx: Ctx) {
   const { rt, eng, ws } = ctx;
   const f = ws.current;

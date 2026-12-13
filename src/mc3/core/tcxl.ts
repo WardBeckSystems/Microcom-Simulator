@@ -1,14 +1,23 @@
-// A small TCXL 5.5 work-alike: windows with borders and shadows, line drawing with auto-joins, the
-// row-24 message line, pick-lists, single- and multi-field input forms, the menu bar with pulldowns,
-// and the help window. Behaviour follows mcom-web/specs/01-core-files.md §4 and §8.
+/**
+ * A small TCXL 5.5 work-alike: windows with borders and shadows, line drawing that joins lines, the message line on
+ * row 24, pick lists, input forms with one or more fields, the menu bar with pull-down menus, and the help window.
+ * The behaviour follows mcom-web/specs/01-core-files.md §4 and §8.
+ *
+ * Why a separate file: MCOM was written with the TCXL library. Each screen of MicroCOM III uses these functions as
+ * MCOM used TCXL. This is one job: the user interface library.
+ */
 import { BOX, lineWeight, merge } from './boxes';
 import { isChar, K, type Key } from './keys';
 import type { Runtime } from './runtime';
 import { cellLen, cells, fit, type Saved } from './screen';
 
 // ---------------------------------------------------------------------------------------------
-// Windows
+// Windows.
 
+/**
+ * One TCXL window: its frame, its colours and the cells that it covers. Why: the screens open windows and write into
+ * them with window-relative positions.
+ */
 export class Win {
   readonly rt: Runtime;
   readonly srow: number; readonly scol: number; readonly erow: number; readonly ecol: number;
@@ -16,6 +25,10 @@ export class Win {
   private saved: Saved;
   closed = false;
 
+  /**
+   * Saves the cells under the window and its shadow, then draws the window, the border (btype 5 = none) and the
+   * shadow. Why: `close` puts the saved cells back.
+   */
   constructor(rt: Runtime, srow: number, scol: number, erow: number, ecol: number,
     btype: number, battr: number, wattr: number, shadow: boolean) {
     this.rt = rt;
@@ -42,13 +55,19 @@ export class Win {
     }
   }
 
-  /** Interior origin and size. */
+  /** The first row of the interior. */
   get top() { return this.btype === 5 ? this.srow : this.srow + 1; }
+  /** The first column of the interior. */
   get left() { return this.btype === 5 ? this.scol : this.scol + 1; }
+  /** The number of rows of the interior. */
   get height() { return this.btype === 5 ? this.erow - this.srow + 1 : this.erow - this.srow - 1; }
+  /** The number of columns of the interior. */
   get width() { return this.btype === 5 ? this.ecol - this.scol + 1 : this.ecol - this.scol - 1; }
 
-  /** wprints: window-relative print, clipped to the interior (a row outside it prints nothing). */
+  /**
+   * Writes text at a window-relative position, cut at the interior (wprints). A row outside it writes nothing. Why:
+   * the screens write into windows.
+   */
   prints(row: number, col: number, attr: number, text: string) {
     if (row < 0 || row >= this.height || col >= this.width) return;
     const c = cells(text);
@@ -56,25 +75,28 @@ export class Win {
     this.rt.screen.put(this.top + row, this.left + col, attr, c.slice(0, Math.max(0, room)).join(''));
   }
 
+  /** Writes one character at a window-relative position (wprintc). Why: marks and progress cells. */
   printc(row: number, col: number, attr: number, ch: string) {
     if (row < 0 || row >= this.height || col < 0 || col >= this.width) return;
     this.rt.screen.putc(this.top + row, this.left + col, attr, ch);
   }
 
-  /** wcenters: col = innerWidth/2 − strlen/2. */
+  /** Writes text in the centre of a row (wcenters: col = innerWidth/2 − strlen/2). Why: titles in windows. */
   centers(row: number, attr: number, text: string) {
     this.prints(row, Math.max(0, Math.floor(this.width / 2) - Math.floor(cellLen(text) / 2)), attr, text);
   }
 
+  /** Clears the interior. Why: a window shows new content. */
   clear(attr = this.wattr) {
     this.rt.screen.fill(this.top, this.left, this.top + this.height - 1, this.left + this.width - 1, attr);
   }
 
+  /** Clears one row of the interior. Why: a list row shows new content. */
   clearRow(row: number, attr = this.wattr) {
     this.prints(row, 0, attr, ' '.repeat(this.width));
   }
 
-  /** Change the attribute of a run of cells (keeps the characters). */
+  /** Changes the attribute of a run of cells and keeps the characters. Why: a selection bar moves over text. */
   paint(row: number, col: number, count: number, attr: number) {
     for (let i = 0; i < count; i++) {
       if (col + i >= 0 && col + i < this.width && row >= 0 && row < this.height) {
@@ -83,7 +105,7 @@ export class Win {
     }
   }
 
-  /** whline: horizontal line, joining crossing lines and the border. */
+  /** Draws a horizontal line that joins the lines it crosses and the border (whline). Why: tables in windows. */
   hline(row: number, col: number, count: number, btype: number, attr: number) {
     const w = lineWeight(btype).h;
     const s = this.rt.screen;
@@ -99,7 +121,7 @@ export class Win {
     }
   }
 
-  /** wvline: vertical line, joining crossing lines and the border. */
+  /** Draws a vertical line that joins the lines it crosses and the border (wvline). Why: tables in windows. */
   vline(row: number, col: number, count: number, btype: number, attr: number) {
     const w = lineWeight(btype).v;
     const s = this.rt.screen;
@@ -115,7 +137,7 @@ export class Win {
     }
   }
 
-  /** wtitle: text on the top border; pos 1 = left, 2 = centre, else right. */
+  /** Writes a title on the top border (wtitle): pos 1 = left, 2 = centre, else right. Why: windows show their name. */
   title(text: string, pos: number, attr: number) {
     const w = this.ecol - this.scol + 1;
     const len = cellLen(text);
@@ -123,16 +145,17 @@ export class Win {
     this.rt.screen.put(this.srow, col, attr, text);
   }
 
-  /** Text on the bottom border at a border-relative column. */
+  /** Writes text on the bottom border at a border-relative column. Why: windows show key hints there. */
   footer(text: string, col: number, attr: number) {
     this.rt.screen.put(this.erow, this.scol + col, attr, text);
   }
 
-  /** Place the hardware cursor at a window-relative position. */
+  /** Puts the hardware cursor at a window-relative position. Why: input fields show the cursor. */
   cursor(row: number, col: number, visible = true) {
     this.rt.screen.setCursor(this.top + row, this.left + col, visible);
   }
 
+  /** Puts back the cells under the window, once. Why: a closed window shows what was under it. */
   close() {
     if (this.closed) return;
     this.closed = true;
@@ -140,32 +163,41 @@ export class Win {
   }
 }
 
-/** wopen (+ wshadow 0x08, the app's standard open function). */
+/**
+ * Opens a window with a shadow (wopen and wshadow 0x08, the standard open function of the app). Why: each screen
+ * opens its windows with it.
+ */
 export function wopen(rt: Runtime, srow: number, scol: number, erow: number, ecol: number,
   btype: number, battr: number, wattr: number, shadow = true): Win {
   return new Win(rt, srow, scol, erow, ecol, btype, battr, wattr, shadow);
 }
 
 // ---------------------------------------------------------------------------------------------
-// Row-24 message line (spec 01 §8.5)
+// The message line on row 24 (spec 01 §8.5).
 
+/** The row of the message line. Why: all messages go there. */
 export const MSG_ROW = 24;
 
+/** Clears the message line. Why: a screen removes its hint when it closes. */
 export function clearMsg(rt: Runtime) {
   rt.screen.fill(MSG_ROW, 0, MSG_ROW, 79, 0x4f);
 }
 
+/** Writes a message on the message line at a column. Why: each screen shows its key hints there. */
 export function msg(rt: Runtime, col: number, text: string, attr = 0x4f) {
   clearMsg(rt);
   rt.screen.put(MSG_ROW, col, attr, text);
 }
 
-/** Centred message (MC III messages that have no original column). */
+/** Writes a centred message. Why: MicroCOM III messages that have no column in the original. */
 export function msgC(rt: Runtime, text: string, attr = 0x4f) {
   msg(rt, Math.max(0, Math.floor((80 - cellLen(text)) / 2)), text, attr);
 }
 
-/** Message + beep + wait ≈1 s or a key, then clear (the app's standard error/info message). */
+/**
+ * Shows a message, beeps, waits approx. 1 s or for a key, then clears it. Why: the standard error and information
+ * message of the app.
+ */
 export async function msgWait(rt: Runtime, col: number | null, text: string, beep = true, ms = 1000) {
   if (col === null) msgC(rt, text);
   else msg(rt, col, text);
@@ -175,8 +207,12 @@ export async function msgWait(rt: Runtime, col: number | null, text: string, bee
 }
 
 // ---------------------------------------------------------------------------------------------
-// Pick list (wpickstr, spec 01 §8.2)
+// The pick list (wpickstr, spec 01 §8.2).
 
+/**
+ * Shows a pick list in a window and gives the index that the user picks, or −1 for Esc (wpickstr). Why: the screens
+ * let the user pick from lists.
+ */
 export async function pickList(rt: Runtime, srow: number, scol: number, erow: number, ecol: number,
   btype: number, battr: number, wattr: number, barattr: number, items: string[], init = 0,
   opts: { title?: string; onMove?: (i: number) => void } = {}): Promise<number> {
@@ -234,28 +270,34 @@ export async function pickList(rt: Runtime, srow: number, scol: number, erow: nu
 }
 
 // ---------------------------------------------------------------------------------------------
-// Input fields (winpdef / winpread, spec 01 §8.4)
+// Input fields (winpdef, winpread, spec 01 §8.4).
 
+/** One input field. Why: `editField` and `form` edit fields. */
 export interface Field {
-  row: number; col: number;           // absolute screen position
+  row: number; col: number;           // The absolute screen position.
   width: number;
   value: string;
-  upper?: boolean;                    // flags 2: force upper case
-  charOk?: (ch: string) => boolean;   // format filter (default: any printable)
-  validate?: (v: string) => boolean;  // non-OK refuses to leave the field (cursor to col 0)
+  upper?: boolean;                    // Flags 2: make upper case.
+  charOk?: (ch: string) => boolean;   // The format filter (default: each printable character).
+  validate?: (v: string) => boolean;  // When false, the field does not let the cursor go (the cursor goes to col 0).
 }
 
+/** The value of a field and the key that ended the edit. Why: the screens act on the key. */
 export interface FieldResult { value: string; key: Key }
 
-/** Printable ASCII 0x20..0x7E (TCXL format '*'). */
+/** Accepts printable ASCII 0x20 … 0x7E (TCXL format '*'). Why: the mnemonic fields. */
 export const ASCII = (ch: string) => ch.length === 1 && ch >= ' ' && ch <= '~';
+/** Accepts digits and the space. Why: the bus number fields. */
 export const DIGITS = (ch: string) => /^[0-9 ]$/.test(ch);
+/** Accepts digits, space, point, plus and minus. Why: the coordinate fields. */
 export const NUMERIC = (ch: string) => /^[0-9 .+-]$/.test(ch);
 
 /**
- * Edit one field. Ends on ENTER (accept), ESC (original value back), or any key for which
- * `exit(k)` is true (accept + that key) — the app's winpkeyfn filters. The value comes back
- * right-trimmed (the app always strrtrim()s).
+ * Edits one field. The edit ends on ENTER (accept), ESC (the original value comes back), or a key for which `exit(k)`
+ * is true (accept, and give that key). These are the winpkeyfn filters of the app.
+ *
+ * Why: each input of each screen uses it. The value comes back without trailing blanks (the app always calls
+ * strrtrim()).
  */
 export async function editField(rt: Runtime, f: Field, attr: number, exit: (k: Key) => boolean = () => false,
   doneAttr = attr): Promise<FieldResult> {
@@ -324,12 +366,18 @@ export async function editField(rt: Runtime, f: Field, attr: number, exit: (k: K
   }
 }
 
+/** The values of a form, the key that ended it and the field that had the cursor. Why: the screens act on the key. */
 export interface FormResult { values: string[]; key: Key; index: number }
 
 /**
- * Multi-field form (winpread with several winpdef). ENTER/TAB/DOWN next field (ENTER on the last
- * accepts), SHIFT-TAB/UP previous (both wrap), F10 / Ctrl-ENTER accept, ESC cancel (originals back).
- * `exit(k)` keys accept and end the form with that key.
+ * Edits a form of many fields (winpread with many winpdef).
+ *
+ * - ENTER, TAB and DOWN go to the next field (ENTER on the last field accepts).
+ * - SHIFT-TAB and UP go to the previous field. Both wrap.
+ * - F10 and Ctrl-ENTER accept. ESC cancels (the original values come back).
+ * - An `exit(k)` key accepts and ends the form with that key.
+ *
+ * Why: People & Places and Production Setup edit many fields in one window.
  */
 export async function form(rt: Runtime, fields: Field[], attr: number, idleAttr: number,
   exit: (k: Key) => boolean = () => false, start = 0, navKeys = true): Promise<FormResult> {
@@ -337,7 +385,7 @@ export async function form(rt: Runtime, fields: Field[], attr: number, idleAttr:
   for (const f of fields) rt.screen.put(f.row, f.col, idleAttr, fit(f.value, f.width));
   let i = start;
   if (!navKeys) {
-    // only ENTER moves between fields; every exit() key ends the form (app key filters like 16b8:1a82)
+    // Only ENTER moves between the fields. Each exit() key ends the form (app key filters such as 16b8:1a82).
     for (;;) {
       const r = await editField(rt, { ...fields[i], value: values[i] }, attr, exit, idleAttr);
       if (r.key === K.ESC) {
@@ -370,9 +418,12 @@ export async function form(rt: Runtime, fields: Field[], attr: number, idleAttr:
 }
 
 // ---------------------------------------------------------------------------------------------
-// Confirmation prompt on the message line
+// The confirmation prompt on the message line.
 
-/** Row-24 prompt + beep; true if the next key is ENTER. */
+/**
+ * Shows a prompt on row 24 and beeps. Gives true when the next key is ENTER. Why: Quit and other risky actions ask
+ * first.
+ */
 export async function confirm(rt: Runtime, col: number | null, text: string): Promise<boolean> {
   if (col === null) msgC(rt, text); else msg(rt, col, text);
   rt.beep();
@@ -381,7 +432,10 @@ export async function confirm(rt: Runtime, col: number | null, text: string): Pr
   return k === K.ENTER;
 }
 
-/** A small MCOM-style message box (white on red/green), any key closes. */
+/**
+ * Shows a small message box in the MCOM style (white on red or green). A key closes it. Why: information that needs
+ * more than one line.
+ */
 export async function messageBox(rt: Runtime, lines: string[], attr = 0x2f, titleAttr = 0x24,
   wait = -1): Promise<void> {
   const width = Math.max(...lines.map(cellLen)) + 4;
@@ -396,17 +450,19 @@ export async function messageBox(rt: Runtime, lines: string[], attr = 0x2f, titl
 }
 
 // ---------------------------------------------------------------------------------------------
-// Menu bar + pulldowns (wmenubeg/wmenuitm/wmenuend/wmenuget, spec 01 §4)
+// The menu bar and the pull-down menus (wmenubeg, wmenuitm, wmenuend, wmenuget, spec 01 §4).
 
+/** One item of a pull-down menu. Why: app.ts lists the menu items. */
 export interface MenuItem {
   text: string;
-  hot: number;                           // index of the highlighted hot character
+  hot: number;                           // The index of the highlighted hot character.
   help?: number;
-  /** Return 'close' to close the whole menu afterwards (fmask 4). */
+  /** Gives 'close' to close the whole menu after the item (fmask 4). */
   run?: () => Promise<void | 'close'>;
   close?: boolean;
 }
 
+/** A pull-down menu: its window, its bar width, its items and its first item. Why: each bar item opens one. */
 export interface Pulldown {
   srow: number; scol: number; erow: number; ecol: number;
   barwidth: number;
@@ -414,8 +470,10 @@ export interface Pulldown {
   init: number;
 }
 
+/** One item of the menu bar with its pull-down menu. Why: app.ts lists the bar. */
 export interface BarItem { text: string; col: number; hot: number; help?: number; pull: Pulldown }
 
+/** Draws one bar item, selected or not, with its hot character. Why: the bar shows the selection. */
 function drawBarItem(rt: Runtime, it: BarItem, selected: boolean) {
   if (selected) rt.screen.put(0, it.col, 0x1f, it.text);
   else {
@@ -424,7 +482,7 @@ function drawBarItem(rt: Runtime, it: BarItem, selected: boolean) {
   }
 }
 
-/** Run the horizontal menu bar until ESC on the bar or an item closes it. */
+/** Runs the horizontal menu bar until ESC on the bar, or until an item closes it. Why: the main menu of the app. */
 export async function menuBar(rt: Runtime, bar: BarItem[], init: number): Promise<void> {
   let sel = init;
   rt.screen.fill(0, 0, 0, 79, 0x70);
@@ -457,6 +515,10 @@ export async function menuBar(rt: Runtime, bar: BarItem[], init: number): Promis
   }
 }
 
+/**
+ * Runs one pull-down menu. Gives 'left', 'right', 'esc' or 'close'. Why: Left and Right move to the next pull-down
+ * menu.
+ */
 async function pulldown(rt: Runtime, pd: Pulldown): Promise<'left' | 'right' | 'esc' | 'close'> {
   const w = wopen(rt, pd.srow, pd.scol, pd.erow, pd.ecol, 0, 0x17, 0x17);
   const bw = Math.min(pd.barwidth, w.width);
@@ -515,7 +577,10 @@ async function pulldown(rt: Runtime, pd: Pulldown): Promise<'left' | 'right' | '
   }
 }
 
-/** A stand-alone vertical menu (e.g. the Overlay Definition sub-menu); runs items until ESC. */
+/**
+ * Runs a vertical menu that is not on the bar (for example, the Overlay Definition sub-menu) until ESC. Why:
+ * sub-menus of screens.
+ */
 export async function vmenu(rt: Runtime, srow: number, scol: number, erow: number, ecol: number,
   attr: number, hotAttr: number, barAttr: number, items: MenuItem[], init = 0) {
   const w = wopen(rt, srow, scol, erow, ecol, 0, attr, attr);
@@ -555,8 +620,9 @@ export async function vmenu(rt: Runtime, srow: number, scol: number, erow: numbe
 }
 
 // ---------------------------------------------------------------------------------------------
-// Help window (spec 01 §9)
+// The help window (spec 01 §9).
 
+/** Shows the help pages of a category, page by page, until ESC. Why: F1 in each screen. */
 export async function helpWindow(rt: Runtime, lines: string[] | null, cat: number) {
   const w = wopen(rt, 6, 16, 20, 62, 1, 0x4f, 0x4f);
   w.title('[ Help ]', 2, 0x4f);

@@ -1,11 +1,18 @@
+/**
+ * Tests the panel URLs (src/panel/route.ts).
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import { panelPath, resolvePanel } from '../../src/panel/route';
 import type { Port } from '../../src/matrix/types';
 
+/** Makes a port. Why: the routes look ports up by label and mnemonic. */
 const port = (gid: number, label: string, mnemonic: string): Port => ({
   gid, label, mnemonic, kind: 'panel', overlay: '', termType: '1', hasKeys: true,
   facility: Math.floor((gid - 1) / 64), local: (gid - 1) % 64 + 1,
 });
+/** The test ports, in two facilities. Why: the routes must find ports in each facility. */
 const ports = [port(1, 'F01 PNL01', 'DIR '), port(2, 'F01 PNL02', 'PRD '), port(1985, 'F32 PNL01', 'DIR ')];
 
 describe('panel URLs', () => {

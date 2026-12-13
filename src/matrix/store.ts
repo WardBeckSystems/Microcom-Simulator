@@ -1,4 +1,10 @@
-// State store: applies server messages, keeps derived indices (routes by src/dst, tallies). No DOM.
+/**
+ * The state store of a page: it applies the messages of the engine and keeps derived indexes (routes by source and
+ * by destination, tallies). It has no DOM.
+ *
+ * Why a separate file: each page (matrix, panels, strip, emulator, MicroCOM 2026) uses the same state. The views
+ * subscribe to it.
+ */
 import {
   LISTEN_KINDS, PROTOCOL, TALK_KINDS,
   type ExtKey, type FacilityInfo, type LinkStatus, type LogEvent, type Port, type ProfileInfo,
@@ -7,92 +13,127 @@ import {
 } from './types';
 import { setFacilityPrefix } from './dom';
 
+/** The topics that `Store.emit` sends. Why: a view listens only to the topics that change it. */
 export type StoreTopic = 'snapshot' | 'routes' | 'event' | 'links' | 'station' | 'error' | 'conn' | 'ui'
   | 'hello' | 'panellink' | 'audio' | 'levels' | 'meta' | 'said' | 'near' | 'blip';
 type Listener = (topic: StoreTopic, data?: unknown) => void;
 
+/** The maximum number of log events that the store keeps. Why: the event log must not grow without a limit. */
 export const MAX_EVENTS = 1000;
-/** 'recently said' segments are kept this long by the engine (seconds) */
+/** The time that the engine keeps the 'recently said' segments, in seconds. Why: the store removes older segments. */
 export const SAID_KEEP = 600;
 
+/** The three tally states of a port. Why: the tally lamps of the views show them. */
 export interface Tally { talking: boolean; talkedTo: boolean; listening: boolean }
 const NO_TALLY: Tally = { talking: false, talkedTo: false, listening: false };
 
+/** Gives one number for a source and destination pair. Why: the route index uses it as a Map key. */
 export const routeKey = (src: number, dst: number) => src * 4096 + dst;
 
+/** Changes a wire route tuple into a Route object. Why: the views read named fields, not tuple positions. */
 export function toRoute(t: RouteTuple): Route {
   return { src: t[0], dst: t[1], kind: t[2], gain: t[3], via: t[4] };
 }
 
+/**
+ * The state of the matrix as one page sees it, with listeners.
+ *
+ * Why: the WebSocket client writes each message into it, and all views read from it. One place keeps the indexes in
+ * step with the routes.
+ */
 export class Store {
   profile: ProfileInfo | null = null;
-  ports: Port[] = [];                       // index gid-1
+  ports: Port[] = [];                       // The index is gid − 1.
   facilities: FacilityInfo[] = [];
   links = new Map<number, LinkStatus>();
   routes: Route[] = [];
-  routeIndex = new Map<number, Route>();    // routeKey(src,dst) -> route
+  routeIndex = new Map<number, Route>();    // routeKey(src, dst) → route
   bySrc = new Map<number, Route[]>();
   byDst = new Map<number, Route[]>();
   tally = new Map<number, Tally>();
   relays = new Map<string, boolean>();      // `${f}:${r}` (f 0-based)
   active = new Map<string, 'latch' | 'press'>(); // `${gid}:${slot}`
   xt = new Set<string>();                   // `${f}:${n}`
-  events: LogEvent[] = [];                  // oldest first
+  events: LogEvent[] = [];                  // The oldest event is first.
   extKeys = new Map<number, ExtKey[]>();
   station: Station | null = null;
   connected = false;
   lastError = '';
-  /** what this connection may do: the local operator (admin) or one panel unlocked by a link */
+  /** What this connection can do: the local operator (admin), or one panel that a link unlocks. */
   role: { admin: boolean; gid: number | null } = { admin: true, gid: null };
-  /** the engine's /ws protocol version (its hello's proto; 0 = an engine from before PROTOCOL) */
+  /** The /ws protocol version of the engine (`proto` of its hello; 0 = an engine from before PROTOCOL). */
   proto = 0;
-  /** shareable panel URLs received from the engine, by gid */
+  /** The panel URLs that the engine sent, by gid. A user can share them. */
   panelLinks = new Map<number, string>();
   audioGid: number | null = null;
-  /** talent turret state (IFB/Mic ports); absent = mic on, no cough */
+  /** The state of the talent turrets (IFB/Mic ports). No entry = mic on, no cough. */
   talent = new Map<number, TalentState>();
-  /** live microphone RMS levels by gid (VU meters) */
+  /** The live RMS levels of the microphones, by gid (for the VU meters). */
   levels = new Map<number, number>();
-  /** MicroCOM 2026: people & places by gid / facility */
+  /** MicroCOM 2026: the people (by gid) and the places (by facility). */
   meta = new Map<number, PersonMeta>();
   facMeta = new Map<number, FacMeta>();
-  /** recently said segments (history replies + live 'said'), by id */
+  /** The recently said segments (history replies and live 'said' messages), by id. */
   said = new Map<number, SaidItem>();
-  /** learned same-room pairs */
+  /** The pairs of ports that the engine found in the same room. */
   near: NearPair[] = [];
-  /** monotonically increasing; bumps on every routes/snapshot application */
+  /** A counter. It increases at each routes or snapshot message, so that a view can see a change. */
   routesVersion = 0;
 
   private listeners = new Set<Listener>();
 
+  /**
+   * Adds a listener and gives the function that removes it. Why: views subscribe when they open and remove the
+   * listener when they close.
+   */
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   }
 
+  /** Sends a topic to each listener. Why: `apply` and the pages use it to tell the views about a change. */
   emit(topic: StoreTopic, data?: unknown) {
     for (const fn of this.listeners) fn(topic, data);
   }
 
+  /** Records the state of the connection and sends 'conn'. Why: the WebSocket client calls it on open and close. */
   setConnected(on: boolean) {
     this.connected = on;
     this.emit('conn');
   }
 
+  /** The number of ports in each facility (64 when there is no profile yet). Why: the gid arithmetic needs it. */
   get slice() { return this.profile?.slice ?? 64; }
+  /** The number of facilities (32 when there is no profile yet). Why: the facility lists use it. */
   get facilityCount() { return this.profile?.facilities ?? 32; }
+  /** The number of ports of the profile. Why: the views show it and loop over it. */
   get portCount() { return this.profile?.ports ?? this.ports.length; }
 
+  /** Gives the port with this gid. Why: most views look up a port by gid. */
   port(gid: number): Port | undefined { return this.ports[gid - 1]; }
+  /** Gives the label of a port, or `#<gid>` when the port is not known. Why: logs and keys show a name. */
   label(gid: number): string { return this.ports[gid - 1]?.label ?? `#${gid}`; }
+  /** Gives the facility (0-based) of a gid. Why: each gid is in one facility of `slice` ports. */
   facilityOf(gid: number): number { return Math.floor((gid - 1) / this.slice); }
+  /** Gives the gid of a local port number in a facility. Why: the reverse of `facilityOf`. */
   gid(facility: number, local: number): number { return facility * this.slice + local; }
+  /** Gives the tally of a port (all off when it has no route). Why: the tally lamps read it. */
   getTally(gid: number): Tally { return this.tally.get(gid) ?? NO_TALLY; }
+  /** Gives 'latch', 'press' or null for a key of a station. Why: the key lamps show it. */
   isActive(gid: number, slot: number) { return this.active.get(`${gid}:${slot}`) ?? null; }
+  /** Gives the state of relay `r` of facility `f`. Why: the relay views show it. */
   relayClosed(f: number, r: number): boolean | undefined { return this.relays.get(`${f}:${r}`); }
+  /** Tells if crosstalk `n` of facility `f` is on. Why: the XT keys show it. */
   xtOn(f: number, n: number) { return this.xt.has(`${f}:${n}`); }
+  /** Gives the route from `src` to `dst`, if there is one. Why: the grid and the panels look up one crosspoint. */
   route(src: number, dst: number) { return this.routeIndex.get(routeKey(src, dst)); }
 
+  /**
+   * Applies one message of the engine to the state and sends its topic.
+   *
+   * Why: this is the only place where the engine's messages change the state. The WebSocket client calls it for each
+   * message.
+   */
   apply(msg: ServerMsg) {
     switch (msg.t) {
       case 'snapshot': this.applySnapshot(msg.state); this.emit('snapshot'); break;
@@ -110,7 +151,7 @@ export class Store {
       case 'error': this.lastError = msg.message; this.emit('error', msg.message); break;
       case 'hello':
         this.role = { admin: msg.admin, gid: msg.gid };
-        this.proto = msg.proto ?? 0;     // engines before PROTOCOL sent none
+        this.proto = msg.proto ?? 0;     // An engine from before PROTOCOL sends no proto.
         if (this.proto !== PROTOCOL) console.warn(`matrix engine speaks /ws protocol ${this.proto}, this page ${PROTOCOL}`);
         this.emit('hello');
         break;
@@ -129,7 +170,11 @@ export class Store {
     }
   }
 
-  /** Upsert a said segment and drop anything older than the engine's 10-minute buffer. */
+  /**
+   * Adds or updates a said segment, and removes the segments that are older than the engine's 10-minute buffer.
+   *
+   * Why: a live segment comes first without text; a later message adds the text and the words.
+   */
   addSaid(it: SaidItem, live: boolean, now = Date.now() / 1000) {
     const old = this.said.get(it.id);
     this.said.set(it.id, old ? { ...old, ...it, text: it.text ?? old.text, words: it.words ?? old.words } : it);
@@ -138,8 +183,13 @@ export class Store {
     }
   }
 
+  /** Gives the person data of a port (empty when not known). Why: MicroCOM 2026 shows names and roles. */
   personOf(gid: number): PersonMeta { return this.meta.get(gid) ?? {}; }
 
+  /**
+   * Replaces the whole state with a snapshot of the engine. Why: a page gets a snapshot when it connects and after a
+   * big change.
+   */
   applySnapshot(s: Snapshot) {
     this.profile = s.profile;
     setFacilityPrefix(s.profile.facilityPrefix);
@@ -162,12 +212,20 @@ export class Store {
     this.facMeta = new Map(Object.entries(s.facMeta ?? {}).map(([k, v]) => [Number(k), v]));
   }
 
+  /** Replaces the turret states. Why: snapshot and routes messages carry them. */
   setTalent(t: TalentMap) {
     this.talent = new Map(Object.entries(t).map(([k, v]) => [Number(k), v]));
   }
 
+  /** Gives the turret state of a port (mic on, no cough when not known). Why: the turret view reads it. */
   talentOf(gid: number): TalentState { return this.talent.get(gid) ?? { mic: true, cough: false }; }
 
+  /**
+   * Replaces the routes and makes the indexes and the tallies again.
+   *
+   * Why: the views need routes by source, by destination and by pair, and the tally of each port. A route with gain
+   * 0 is not a tally.
+   */
   setRoutes(tuples: RouteTuple[]) {
     const routes = tuples.map(toRoute);
     const idx = new Map<number, Route>();
@@ -195,45 +253,52 @@ export class Store {
     this.routesVersion++;
   }
 
+  /** Replaces the relay states. Why: snapshot and routes messages carry them. */
   setRelays(relays: [number, number, boolean][]) {
     this.relays = new Map(relays.map(([f, r, c]) => [`${f}:${r}`, c]));
   }
 
+  /** Replaces the states of the pressed and latched keys. Why: snapshot and routes messages carry them. */
   setActive(active: [number, number, 'latch' | 'press'][]) {
     this.active = new Map(active.map(([g, s, m]) => [`${g}:${s}`, m]));
   }
 
+  /** Replaces the crosstalks that are on. Why: snapshot and routes messages carry them. */
   setXt(xt: [number, number][]) {
     this.xt = new Set(xt.map(([f, n]) => `${f}:${n}`));
   }
 
+  /** Replaces the link states of the facilities. Why: snapshot and links messages carry them. */
   setLinks(links: LinkStatus[]) {
     this.links = new Map(links.map(l => [l.facility, l]));
   }
 
+  /** Adds an event to the log and removes the oldest events after MAX_EVENTS. Why: the event log view reads it. */
   addEvent(e: LogEvent) {
     this.events.push(e);
     if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS);
   }
 
-  // ---- derived counts --------------------------------------------------------------
+  /** Gives the number of routes with a gain above 0. Why: the status bar shows it. */
   activeRouteCount(): number {
     let n = 0;
     for (const r of this.routes) if (r.gain > 0) n++;
     return n;
   }
+  /** Gives the number of closed relays. Why: the status bar shows it. */
   closedRelayCount(): number {
     let n = 0;
     for (const c of this.relays.values()) if (c) n++;
     return n;
   }
+  /** Gives the number of connected facility links. Why: the status bar shows it. */
   connectedLinkCount(): number {
     let n = 0;
     for (const l of this.links.values()) if (l.connected) n++;
     return n;
   }
 
-  /** Ports matching a free-text query (label, mnemonic, overlay, gid). */
+  /** Gives max. `limit` ports that match a text (label, mnemonic, overlay or gid). Why: the search boxes use it. */
   searchPorts(q: string, limit = 200): Port[] {
     const s = q.trim().toLowerCase();
     if (!s) return this.ports.slice(0, limit);
@@ -249,10 +314,12 @@ export class Store {
     return out;
   }
 
+  /** Gives the ports of facility `f`. Why: the ports table shows one facility. */
   facilityPorts(f: number): Port[] {
     return this.ports.slice(f * this.slice, (f + 1) * this.slice);
   }
 
+  /** Gives the label and the mnemonic of a port. Why: keys and logs show a name that a person can read. */
   portName(gid: number): string {
     const p = this.port(gid);
     if (!p) return `#${gid}`;

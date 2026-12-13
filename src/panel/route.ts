@@ -1,17 +1,28 @@
-// Panel URLs: /panel/<gid> | /panel/F01/PNL01 (port label) | /panel/F01/DIR (facility + mnemonic); /panels = index.
+/**
+ * The panel URLs: /panel/<gid>, /panel/F01/PNL01 (the port label) and /panel/F01/DIR (the facility and the
+ * mnemonic). /panels is the index.
+ *
+ * Why a separate file: the route has no DOM, so that the tests (test/matrix/panelRoute.test.ts,
+ * test/local-engine.test.ts) can test it. panel/main.ts uses it.
+ */
 import type { Port } from '../matrix/types';
 
+/** The result of a route: the index, one panel, or an unknown path. Why: the panel page shows one of the three. */
 export type PanelRoute = { kind: 'index' } | { kind: 'panel'; gid: number } | { kind: 'unknown'; what: string };
 
+/** Gives a name in upper case without blanks. Why: the URL match ignores case and blanks. */
 const norm = (s: string) => s.trim().toUpperCase().replace(/\s+/g, '');
 
-/** Canonical, readable URL path for a port: /panel/F01/PNL01. */
+/** Gives the standard URL path of a port that a person can read: /panel/F01/PNL01. Why: shared links name the port. */
 export function panelPath(p: Pick<Port, 'label'>): string {
   const [fac, name] = p.label.split(' ');
   return `/panel/${encodeURIComponent(fac)}/${encodeURIComponent(name)}`;
 }
 
-/** Resolve a location pathname against the matrix ports (ports must be loaded). */
+/**
+ * Finds the panel of a URL path in the ports of the matrix (the ports must be loaded). Why: a link can name a port by
+ * gid, label, mnemonic or local number.
+ */
 export function resolvePanel(pathname: string, ports: Port[]): PanelRoute {
   const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent);
   if (parts[0] === 'panels' || (parts[0] === 'panel' && parts.length === 1)) return { kind: 'index' };

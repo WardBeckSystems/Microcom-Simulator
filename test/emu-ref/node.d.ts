@@ -1,4 +1,8 @@
-// The few Node APIs the emulator harness uses (the project has no @types/node).
+/**
+ * The few Node APIs that the emulator harness uses (the project has no @types/node).
+ *
+ * Why a separate file: TypeScript reads it for the types of test/emu-ref/harness.ts.
+ */
 declare module 'node:child_process' {
   export function execFileSync(file: string, args: string[], opts?: { stdio?: string; timeout?: number }): unknown;
 }

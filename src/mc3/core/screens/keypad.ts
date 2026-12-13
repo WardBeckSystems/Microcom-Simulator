@@ -1,9 +1,14 @@
-// Define System ▸ Keypad Prefix Codes (165c:000c, spec 02 §3.3 / §4.2).
+/**
+ * Define System ▸ Keypad Prefix Codes (165c:000c, spec 02 §3.3 and §4.2).
+ *
+ * Why a separate file: each Define System editor is its own screen. app.ts opens it.
+ */
 import { production, type Ctx } from '../ctx';
 import { K } from '../keys';
 import { runPrint } from '../printer';
 import { ASCII, clearMsg, form, msg, wopen } from '../tcxl';
 
+/** The picture of the keypad and its attributes. Why: the editor writes the codes into it. */
 const ART: [string, number][] = [
   [' ....   ....   ....   SAVE', 0x34], ['  1      2      3      A', 0x30], [' ....   ....   ....   PAGE', 0x31], ['', 0],
   [' ....   ....   ....   GRP.', 0x34], ['  4      5      6      B', 0x30], [' ....   ....   ....   CA..', 0x31], ['', 0],
@@ -11,12 +16,16 @@ const ART: [string, number][] = [
   ['         #            CNF.', 0x34], [' CLR     0      P      D', 0x30], ['                      EV..', 0x31],
 ];
 
-/** Window-relative (row, col) of keypad code i (0..8 primary key i+1, 9..17 secondary key i-8). */
+/**
+ * Gives the position (row, col) in the window of keypad code i (0 … 8: first code of key i+1; 9 … 17: second code of
+ * key i−8). Why: the editor and the tests use it.
+ */
 export function keypadPos(i: number): [number, number] {
   const j = i % 9;
   return [4 * Math.floor(j / 3) + (i >= 9 ? 2 : 0), 1 + 7 * (j % 3)];
 }
 
+/** Runs the Keypad Prefix Codes editor until Esc or F10. Why: the operator sets the code of each keypad key. */
 export async function keypadPrefix(ctx: Ctx) {
   const { rt } = ctx;
   const p = await production(ctx);

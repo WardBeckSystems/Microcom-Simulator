@@ -1,4 +1,9 @@
-// Standalone station page: one emulated keypanel per URL (/panel/F01/PNL01), plus the /panels index.
+/**
+ * The station page (panel.html): one emulated key panel for each URL (/panel/F01/PNL01), and the /panels index.
+ *
+ * Why: the user asked for panels that a person can open in a browser and use as a real intercom station (README.md,
+ * "Panels"). This file is the entry of the page.
+ */
 import '../matrix/style.css';
 import { button, el, fmtF } from '../matrix/dom';
 import { KeypanelView } from '../matrix/keypanel';
@@ -15,29 +20,40 @@ import { ProximityAgent } from '../m2026/proximity';
 import { m2026Env } from '../m2026/view';
 import { isM2026 } from '../matrix/panelSvg';
 
+/** The state of the page. Why: the views read it. */
 const store = new Store();
+/** The connection to the engine. Why: it writes into the store and sends the keys. */
 const client = new MatrixClient(store);
+/** The root element of the page. Why: the page draws into it. */
 const app = document.getElementById('app')!;
+/** The connection pill (live or reconnecting). Why: the user sees the state of the link. */
 const connPill = el('span', { class: 'pill off' }, 'connecting…');
 let gid: number | null = null;
 let keypanel: KeypanelView | null = null;
 let turret: TurretView | null = null;
 let monitor: MonitorView | null = null;
+/** The intercom audio of the page. Why: the user can talk and listen through the panel. */
 const voice = new Voice(store, client);
 let renderVoice: () => void = () => {};
-// MicroCOM 2026: acoustic proximity runs whenever this page has intercom audio on
+// MicroCOM 2026: the acoustic proximity test runs while this page has intercom audio on.
 const prox = new ProximityAgent(store, client, () => (voice.state === 'on' ? voice.gid : null));
 prox.onChange = () => renderVoice();
 m2026Env.audioOn = g => voice.state === 'on' && voice.gid === g;
+/** The brand mark: MicroCOM II, or MicroCOM 2026 for an M2026 panel. Why: the header shows the panel family. */
 const brandMark = el('span', { class: 'brand-mark' }, 'MicroCOM II');
 
+/** Shows the connection state in the pill. Why: the store sends 'conn' on a change. */
 function renderConn() {
   connPill.className = `pill ${store.connected ? 'on' : 'off'}`;
   connPill.textContent = store.connected ? 'live' : 'reconnecting…';
 }
 
+/**
+ * Gives the link of this panel: the engine's panel link, else the page URL. Why: Copy link and Email link send it.
+ */
 const shareUrl = () => (gid && store.panelLinks.get(gid)) || location.href;
 
+/** Copies the panel link to the clipboard, or shows it in a prompt. Why: the operator sends a panel to a person. */
 async function copyLink(btn: HTMLButtonElement) {
   try {
     await navigator.clipboard.writeText(shareUrl());
@@ -48,6 +64,10 @@ async function copyLink(btn: HTMLButtonElement) {
   setTimeout(() => { btn.textContent = 'Copy link'; }, 2000);
 }
 
+/**
+ * Gives a mailto: URL with the panel link and the instructions for the first use. Why: Email link opens the mail
+ * program.
+ */
 function mailto(p: Port): string {
   const name = p.mnemonic.trim() || p.label;
   const body = `Your MicroCOM intercom panel: ${name} (${p.label})\n\n${shareUrl()}\n\n` +
@@ -57,7 +77,10 @@ function mailto(p: Port): string {
   return `mailto:?subject=${encodeURIComponent(`Intercom panel ${name}`)}&body=${encodeURIComponent(body)}`;
 }
 
-/** Live intercom card: join/leave, mic mute, meters, who this station talks to and hears. */
+/**
+ * Makes the live intercom card: join or leave, mic mute, meters, and who this station talks to and hears. Why: the
+ * user controls the audio of the panel.
+ */
 function voiceCard(g: number): HTMLElement {
   const btn = button('Join intercom audio', () => (voice.state === 'on' ? voice.leave() : void voice.join(g)), { class: 'btn primary' });
   const mute = button('Mute mic', () => voice.setMuted(!voice.muted), { class: 'btn' });
@@ -108,6 +131,10 @@ function voiceCard(g: number): HTMLElement {
     el('p', { class: 'muted small' }, 'Your microphone feeds this station; you hear what the matrix routes to it. Use a headset to avoid echo.'));
 }
 
+/**
+ * Shows the panel of port `g`: a key panel, or a turret for a talent position, with the voice card and the
+ * operator's monitor. Why: the route found one port.
+ */
 function showPanel(g: number) {
   gid = g;
   const p = store.port(g)!;
@@ -146,6 +173,7 @@ function showPanel(g: number) {
   view.focus({ preventScroll: true });
 }
 
+/** Shows the index of all ports that have keys, by facility, with a filter. Why: the operator picks a panel. */
 function showIndex() {
   document.title = 'MicroCOM panels';
   const byFac = new Map<number, Port[]>();
@@ -172,6 +200,7 @@ function showIndex() {
   render();
 }
 
+/** Shows the page of the URL: a panel, the index, or "No such panel". Why: the first snapshot routes the page. */
 function route() {
   const r = resolvePanel(panelRoutePath(), store.ports);
   if (r.kind === 'panel') { if (gid !== r.gid) showPanel(r.gid); return; }
@@ -180,13 +209,14 @@ function route() {
     el('p', {}, `Nothing matches “${r.what}”. `, el('a', { href: pageHref('panels') }, 'See all panels.'))));
 }
 
+/** True after the first route. Why: later snapshots do not route the page again. */
 let routed = false;
 store.subscribe(topic => {
   switch (topic) {
     case 'snapshot':
       if (!routed) {
         routed = true;
-        // a panel link unlocks exactly one station: always show that one
+        // A panel link unlocks one station only. Always show that station.
         if (!store.role.admin && store.role.gid) showPanel(store.role.gid); else route();
       }
       if (gid) { client.requestStation(gid); monitor?.update(true); }

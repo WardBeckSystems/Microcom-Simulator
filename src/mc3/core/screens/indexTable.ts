@@ -1,21 +1,33 @@
-// Define System ▸ Matrix Index Table (1de4:0004 / 062c, spec 02 §3.1 + §4.1) over the 64 ports of the
-// active production. MicroCOM III: terminal types include the matrix panel models; IFB/Mic ports
-// without a terminal are shown as talent positions.
+/**
+ * Define System ▸ Matrix Index Table (1de4:0004 / 062c, spec 02 §3.1 and §4.1) of the 64 ports of the active
+ * production.
+ *
+ * MicroCOM III: the terminal types include the matrix panel models. An IFB/Mic port without a terminal shows as a
+ * talent position.
+ *
+ * Why a separate file: the index table is one screen. app.ts opens it, and the other editors use its row filter.
+ */
 import { pad3, production, type Ctx } from '../ctx';
 import { K, type Key } from '../keys';
 import { MODEL_NAMES, TERM_NAMES, type Production } from '../model';
 import { runPrint } from '../printer';
 import { ASCII, clearMsg, form, msg, pickList, wopen, type Win } from '../tcxl';
 
-/** Keys that end the row form (filter 16b8:1a82). */
+/**
+ * Tells if a key ends the row form (filter 16b8:1a82). Why: the index table, the overlay editors and the arrays end a
+ * field on these keys.
+ */
 export const FILTER_1A82 = (k: Key) => /^\{F([1-9]|10)\}$/.test(k) || k === K.SF6 || k === K.SF7
   || k === K.PGUP || k === K.PGDN || k === K.UP || k === K.DOWN || k === K.TAB || k === K.STAB
   || k === K.HOME || k === K.END;
 
+/** The texts of the terminal type pick list: the terminal types, then the panel models. Why: one list for both. */
 const TYPE_LIST = [...TERM_NAMES.map(t => t.padEnd(8)), ...MODEL_NAMES.map(m => m.padEnd(8))];
 
+/** One row of the index table as the editor holds it. Why: the edit works on rows; `save` writes only the changes. */
 interface Row { mn: string; ovl: string; attr: number; term: string; desc: string; model: string; kind: string }
 
+/** Reads the rows of the production (index = bus). Why: the editor edits a copy. */
 function load(p: Production): Row[] {
   const rows: Row[] = [{ mn: '', ovl: '    ', attr: 0, term: '0', desc: ' '.repeat(22), model: '', kind: '' }];
   for (let b = 1; b <= p.N; b++) {
@@ -24,15 +36,19 @@ function load(p: Production): Row[] {
   return rows;
 }
 
+/** Gives the Type column of a row (the model, the terminal type, or Talent). Why: the table shows it. */
 function typeText(r: Row): string {
   if (r.model) return r.model.padEnd(8);
   const t = TERM_NAMES[Number(r.term) & 0x0f] ?? '';
   return (t || (r.kind === 'ifb' ? 'Talent' : '')).padEnd(8);
 }
 
+/** Gives the priority digit (1 … 3) of an attribute. Why: the Prio column shows it. */
 const prioChar = (a: number) => ' 123'[(a >> 3) & 3];
+/** Gives 'x' or a blank. Why: the attribute columns show a mark. */
 const x = (on: boolean) => (on ? 'x' : ' ');
 
+/** Draws one row of the index table. Why: the editor draws the rows after each move and each edit. */
 export function paintRow(w: Win, attr: number, row: number, bus: number, r: Row | undefined) {
   const f = r ? [pad3(bus), r.mn, r.ovl, x(!!(r.attr & 0x40)), x(!!(r.attr & 0x80)), x(!!(r.attr & 0x20)),
     x(!!(r.attr & 0x02)), prioChar(r.attr), r.desc, typeText(r)]
@@ -40,6 +56,10 @@ export function paintRow(w: Win, attr: number, row: number, bus: number, r: Row 
   [0, 4, 9, 14, 16, 18, 20, 22, 24, 48].forEach((c, i) => w.prints(row, c, attr, f[i]));
 }
 
+/**
+ * Runs the Matrix Index Table editor until Esc or F10. Why: the operator names the ports and sets their attributes
+ * and terminal types.
+ */
 export async function matrixIndexTable(ctx: Ctx) {
   const { rt } = ctx;
   const p = await production(ctx);
@@ -47,7 +67,7 @@ export async function matrixIndexTable(ctx: Ctx) {
   const N = p.N;
   let rows = load(p);
 
-  // window A: keypad prefix codes (read only)
+  // Window A: the keypad prefix codes (read only).
   const wa = wopen(rt, 3, 64, 16, 76, 0, 0x30, 0x30);
   wa.prints(0, 0, 0x30, 'Prefix Code');
   wa.prints(1, 0, 0x30, 'Pri Key Sec');
@@ -57,7 +77,7 @@ export async function matrixIndexTable(ctx: Ctx) {
     wa.printc(k + 2, 5, 0x30, String(k));
     wa.prints(k + 2, 7, 0x31, (p.cfg.keypad[k + 8] ?? '').padEnd(4).slice(0, 4));
   }
-  // window B: the index table
+  // Window B: the index table.
   const w = wopen(rt, 3, 2, 19, 59, 0, 0x30, 0x30);
   w.prints(0, 0, 0x30, 'Bus Mnem Ovly Attribute                         Terminal');
   w.prints(1, 0, 0x30, ' #  Code Code T L M I P       Description         Type  ');
@@ -138,10 +158,11 @@ export async function matrixIndexTable(ctx: Ctx) {
   }
 }
 
+/** Writes the changed fields of the rows into the working copy. Why: F10 saves the edit. */
 function save(p: Production, rows: Row[]) {
   for (let b = 1; b <= p.N; b++) {
     const r = rows[b];
-    // only touch what was edited, so untouched ports keep the engine's exact values
+    // Change only the edited fields, so that the other ports keep the exact values of the engine.
     if (r.mn !== p.mn(b)) p.cfg.mnemonic[b] = r.mn.padEnd(4).slice(0, 4);
     if (r.attr !== p.attr(b)) p.cfg.attr[b] = r.attr;
     if (r.term !== p.term(b)) p.cfg.term[b] = r.term;
@@ -152,6 +173,10 @@ function save(p: Production, rows: Row[]) {
   p.touch('index');
 }
 
+/**
+ * Lets the user pick the terminal type or the panel model of a row. Why: the Type column is a pick list, not a text
+ * field.
+ */
 async function pickType(ctx: Ctx, w: Win, row: number, r: Row) {
   const { rt } = ctx;
   msg(rt, 18, 'Select a Terminal Type for current Bus!');
@@ -171,6 +196,10 @@ async function pickType(ctx: Ctx, w: Win, row: number, r: Row) {
   }
 }
 
+/**
+ * Steps through the attribute columns of a row; Space toggles each attribute. Why: the attributes are bits, not
+ * text.
+ */
 async function attrWalk(ctx: Ctx, w: Win, row: number, bus: number, r: Row) {
   const { rt } = ctx;
   const steps: [number, number, string, number][] = [
@@ -209,7 +238,10 @@ async function attrWalk(ctx: Ctx, w: Win, row: number, bus: number, r: Row) {
   paintRow(w, 0x1f, row, bus, r);
 }
 
-/** F4: copy the previous bus with increment (spec 02 §4.1). Returns true if something was copied. */
+/**
+ * Copies the previous bus to this bus and increases the number in the mnemonic (F4, spec 02 §4.1). Gives true when it
+ * copied. Why: the operator fills rows of similar ports fast.
+ */
 export function copyIncrement(rows: { mn: string; ovl: string; attr: number; term: string; desc: string; model?: string }[], bus: number): boolean {
   if (bus < 2) return false;
   const prev = rows[bus - 1];
@@ -238,6 +270,7 @@ export function copyIncrement(rows: { mn: string; ovl: string; attr: number; ter
   return true;
 }
 
+/** Prints the index table (Shift F7). Why: the operator keeps a paper copy of the setup. */
 async function printIndex(ctx: Ctx, p: Production, rows: Row[]) {
   await runPrint(ctx, 'Matrix Index Table Data', 'Printing Matrix Index Data of current Production!',
     `${ctx.eng.fname(p.f)}-index.txt`, pr => {

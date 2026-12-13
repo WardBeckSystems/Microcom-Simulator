@@ -1,9 +1,16 @@
+/**
+ * Tests the 'recently said' history (src/m2026/history.ts): the timeline, the replay word highlight, the labels and
+ * the read state.
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import {
   activeWord, agoLabel, counts, itemAt, itemKey, itemsFor, lanes, SPAN, timeToX, wordLines, wrap, xToTime,
 } from '../../src/m2026/history';
 import type { SaidItem } from '../../src/matrix/types';
 
+/** Makes a said item. Why: the tests need many items with different times. */
 const it_ = (id: number, src: number, t0: number, t1: number, dsts = [5]): SaidItem =>
   ({ id, src, dsts, t0, t1, text: null, words: null });
 

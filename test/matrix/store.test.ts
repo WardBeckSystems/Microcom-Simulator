@@ -1,3 +1,8 @@
+/**
+ * Tests the state store (src/matrix/store.ts).
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import { MAX_EVENTS, Store } from '../../src/matrix/store';
 import { snapshot } from './fixtures';

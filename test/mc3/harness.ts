@@ -1,12 +1,22 @@
-// Test harness: an in-memory matrix engine speaking the WebSocket protocol, and helpers to drive the app.
+/**
+ * The test harness of MicroCOM III: a matrix engine in memory that speaks the WebSocket protocol, and helpers that
+ * drive the app.
+ *
+ * Why a separate file: test/mc3/app.test.ts and test/mc3/arrays.test.ts use it.
+ */
 import { App } from '../../src/mc3/core/app';
 import type { Cfg, WsLike } from '../../src/mc3/core/engine';
 import { parseKeys } from '../../src/mc3/core/keys';
 import { emptyCfg } from '../../src/mc3/core/model';
 
+/** The mnemonics of the first 24 ports of each demo production. Why: the tests find ports by these names. */
 const ROLES = ['DIR', 'PRD', 'TD', 'AUD', 'CAM1', 'CAM2', 'CAM3', 'CAM4', 'CAM5', 'CAM6', 'CAM7', 'CAM8',
   'FM1', 'FM2', 'GFX', 'VTR', 'LD', 'EVS', 'SHD', 'TX', 'ENG', 'RF', 'CAP', 'STG'];
 
+/**
+ * Makes the demo configuration of production `f`: 64 named ports, terminals, keys, groups and keypad codes. Why: the
+ * screens need data.
+ */
 function demoCfg(f: number): Cfg {
   const c = emptyCfg();
   c.size = 96;
@@ -25,6 +35,10 @@ function demoCfg(f: number): Cfg {
   return c;
 }
 
+/**
+ * A matrix engine in memory: the configurations, the extended keys and the panel models of 32 productions. Why: the
+ * app tests need an engine without a server.
+ */
 export class FakeEngine {
   cfg: Cfg[] = Array.from({ length: 32 }, (_, f) => demoCfg(f));
   extKeys: Record<string, { label: string; targets: number[]; talk: boolean; listen: boolean }[]> = {
@@ -36,6 +50,7 @@ export class FakeEngine {
   received: Record<string, unknown>[] = [];
   sockets: FakeWs[] = [];
 
+  /** Gives the snapshot of the fake engine. Why: each new socket gets one. */
   snapshot() {
     const ports: unknown[] = [];
     for (let f = 0; f < 32; f++) {
@@ -52,6 +67,10 @@ export class FakeEngine {
     };
   }
 
+  /**
+   * Answers one message of the app (getcfg, setcfg, extkeys, panelmodel, meta, facmeta). Why: the app's requests
+   * need replies.
+   */
   handle(ws: FakeWs, m: Record<string, unknown>) {
     this.received.push(m);
     const reply = (o: unknown) => queueMicrotask(() => ws.onmessage?.({ data: JSON.stringify(o) }));
@@ -77,6 +96,7 @@ export class FakeEngine {
     }
   }
 
+  /** Makes a fake socket to this engine. Why: the App takes a socket factory. */
   factory = (url: string): WsLike => {
     const ws = new FakeWs(this, url);
     this.sockets.push(ws);
@@ -84,6 +104,7 @@ export class FakeEngine {
   };
 }
 
+/** A socket to the fake engine. Why: the App needs a WsLike. */
 export class FakeWs implements WsLike {
   readyState = 0;
   onopen: ((ev: unknown) => void) | null = null;
@@ -93,6 +114,7 @@ export class FakeWs implements WsLike {
   readonly eng: FakeEngine;
   readonly url: string;
 
+  /** Opens the socket in the next task and sends hello and a snapshot. Why: the same start as a real engine. */
   constructor(eng: FakeEngine, url: string) {
     this.eng = eng;
     this.url = url;
@@ -104,13 +126,19 @@ export class FakeWs implements WsLike {
     }, 0);
   }
 
+  /** Sends a message to the fake engine. Why: the App sends JSON. */
   send(data: string) { this.eng.handle(this, JSON.parse(data)); }
+  /** Closes the socket. Why: the App closes on quit. */
   close() { this.readyState = 3; this.onclose?.({}); }
 }
 
+/** Waits one task. Why: `settle` steps the app. */
 const tick = () => new Promise(r => setTimeout(r, 0));
 
-/** Wait until the app sits in a key wait with nothing queued. */
+/**
+ * Waits until the app waits for a key with nothing in the queue (max. 2000 tasks). Why: the tests read the screen
+ * only when the app is idle.
+ */
 export async function settle(app: App) {
   let stable = 0;
   for (let i = 0; i < 2000 && stable < 3; i++) {
@@ -119,6 +147,10 @@ export async function settle(app: App) {
   }
 }
 
+/**
+ * Starts an app on the fake engine with a fast time scale and a fixed date, and waits until it is idle. Why: each
+ * test starts with it.
+ */
 export async function startApp(production = 29) {
   const eng = new FakeEngine();
   const printed: [string, string][] = [];
@@ -131,7 +163,10 @@ export async function startApp(production = 29) {
   return { app, eng, printed, done };
 }
 
-/** Type a key script ({F10}, {DOWN}, text ...) one key at a time, settling after each. */
+/**
+ * Types a key script ({F10}, {DOWN}, text …) one key at a time, and waits until the app is idle after each key. Why:
+ * the tests drive the screens.
+ */
 export async function type(app: App, script: string) {
   for (const k of parseKeys(script)) {
     app.rt.push(k);
@@ -139,4 +174,5 @@ export async function type(app: App, script: string) {
   }
 }
 
+/** Gives the text of the screen. Why: the tests check the screen. */
 export const screen = (app: App) => app.rt.screen.text();

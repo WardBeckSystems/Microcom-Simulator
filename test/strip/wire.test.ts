@@ -1,3 +1,8 @@
+/**
+ * Tests the messages between the strip and the footer (src/strip/wire.ts).
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import { isFrameToStrip, parentOrigin, STRIP_WIRE, stripMessage } from '../../src/strip/wire';
 

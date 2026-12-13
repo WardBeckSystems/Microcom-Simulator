@@ -1,11 +1,19 @@
-// Define System ▸ Overlay Definition (16b8:0002, spec 02 §3.4–3.7). MicroCOM III keeps one overlay per
-// production (the engine's `overlay` / `phantom` fields), so "Select" only reports that.
+/**
+ * Define System ▸ Overlay Definition (16b8:0002, spec 02 §3.4–3.7). MicroCOM III keeps one overlay for each
+ * production (the engine's `overlay` and `phantom` fields), so "Select" only tells that.
+ *
+ * Why a separate file: each Define System editor is its own screen. app.ts opens it.
+ */
 import { pad3, production, type Ctx } from '../ctx';
 import { K } from '../keys';
 import type { Production } from '../model';
 import { ASCII, clearMsg, editField, messageBox, msg, vmenu, wopen } from '../tcxl';
 import { FILTER_1A82 } from './indexTable';
 
+/**
+ * Shows the Overlay Definition menu and runs the editor of the picked item. Why: the operator sets the overlay codes
+ * of buses and phantoms.
+ */
 export async function overlayDefinition(ctx: Ctx) {
   const p = await production(ctx);
   if (!p) return;
@@ -23,7 +31,7 @@ export async function overlayDefinition(ctx: Ctx) {
   ]);
 }
 
-/** 16b8:0ffa: per-bus overlay codes. */
+/** Runs the editor of the overlay code of each bus (16b8:0ffa). Why: the Matrix Index Overlay item. */
 async function matrixOverlay(ctx: Ctx, p: Production) {
   const { rt } = ctx;
   const N = p.N;
@@ -78,7 +86,7 @@ async function matrixOverlay(ctx: Ctx, p: Production) {
   }
 }
 
-/** 16b8:1582: phantom overlay codes of one family. */
+/** Runs the editor of the phantom overlay codes of one family (16b8:1582). Why: the phantom items of the menu. */
 async function phantomEditor(ctx: Ctx, p: Production, first: number, count: number, si: number, labels: string[]) {
   const { rt } = ctx;
   const codes = p.cfg.phantom.map(c => (c ?? '').padEnd(4).slice(0, 4));

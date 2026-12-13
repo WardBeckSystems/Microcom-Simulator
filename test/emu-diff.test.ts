@@ -1,20 +1,35 @@
-// Differential test: the TypeScript PC against mcom-tui's Unicorn machine, both running the real
-// MCOM.EXE with time frozen. Needs MCOM.EXE and mcom-tui's .venv; skips cleanly without them
-// (the public repository has neither).
+/**
+ * The differential test: the TypeScript PC against the Unicorn machine of mcom-tui. Both run the real MCOM.EXE with
+ * the time frozen.
+ *
+ * It needs MCOM.EXE and the .venv of mcom-tui. Without them, it skips (the public repository has neither).
+ *
+ * Why a separate file: it is the only test that needs the original program.
+ */
 import { describe, expect, it } from 'vitest';
 import { HAVE_EXE, PYTHON, runPy, runTs, seed, type Spec, traceDiff } from './emu-ref/harness';
 
+/** True when MCOM.EXE and the Python of mcom-tui are there. Why: the test skips without them. */
 const ready = HAVE_EXE && !!PYTHON;
+/** The files of a new drive: the program and its help. Why: the first-run test. */
 const FRESH = seed(['MCOM.EXE', 'MCOM.HLP']);
+/** The files of a drive with the sample setup. Why: the test with real data. */
 const SAMPLE = seed(['MCOM.EXE', 'MCOM.HLP', 'MCOMFILE.MTX', 'MCOMFILE.TMA', 'MCOMFILE.OVA', 'MCOMFILE.EPC']);
+/**
+ * The number of instructions to trace (EMU_TRACE_N, default 300 000). Why: a longer trace finds later differences.
+ */
 const TRACE_N = Number(process.env.EMU_TRACE_N ?? 300_000);
-// first run on a drive without MCOM.CFG: New Configuration, size and ID pick lists, then the title
+// The first run on a drive without MCOM.CFG: New Configuration, the size and ID pick lists, then the title.
 const SETUP = '{WAIT 3.5}{ENTER}{WAIT 0.6}{ENTER}{WAIT 0.8}{ENTER}{WAIT 0.8}{ENTER}{WAIT 3}';
 
+/**
+ * Runs one spec on both machines and checks that the registers at the end of each slice are the same. Why: each test
+ * case uses it.
+ */
 function compare(spec: Spec) {
   const ts = runTs(spec);
   const py = runPy(spec);
-  // registers at the end of every host-loop slice, over the whole session
+  // The registers at the end of each slice of the host loop, for the whole session.
   expect(traceDiff(ts.sliceRegs, py.sliceRegs)?.replace('instruction', 'slice') ?? null).toBeNull();
   if (process.env.EMU_DUMP) console.log(`slices ts ${ts.sliceRegs.length / 14} py ${py.sliceRegs.length / 14}, instructions ${ts.instructions}\n${ts.screen}\n--- serial ${ts.serial.length} lines, matrix:\n${ts.matrix.join('\n')}\n--- files ${ts.files.join(' ')}`);
   return { ts, py };

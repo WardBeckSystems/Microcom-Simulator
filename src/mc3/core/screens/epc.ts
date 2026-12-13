@@ -1,5 +1,9 @@
-// Define System ▸ Electronic Pegboard (seg 2247, spec 03 §5): up to 240 items connecting an input bus
-// to an output bus with a control type (PERM / INHB / XTnn / EVnn + event mode) and a comment.
+/**
+ * Define System ▸ Electronic Pegboard (seg 2247, spec 03 §5): max. 240 items. Each item connects an input bus to an
+ * output bus with a control type (PERM / INHB / XTnn / EVnn and an event mode) and a comment.
+ *
+ * Why a separate file: each Define System editor is its own screen. arrays.ts exports it to app.ts.
+ */
 import { pad3, production, type Ctx } from '../ctx';
 import type { EpcEntry } from '../engine';
 import { K } from '../keys';
@@ -9,13 +13,17 @@ import { ASCII, clearMsg, DIGITS, form, msg, msgWait, pickList, wopen } from '..
 import { atoi, commit } from './arrayUtil';
 import { FILTER_1A82 } from './indexTable';
 
+/** The maximum number of EPC items. Why: MCOM has 240. */
 const MAX = 240;
+/** The event modes: type byte and text. Why: an EVnn item has a talk/listen mode. */
 const MODES: [number, string][] = [[0x44, 'T   '], [0x84, 'L   '], [0xc4, 'TL  '], [0xe4, 'TL/M']];
 
+/** One EPC item as the editor holds it. Why: the same fields as EpcEntry, with 0xFF for not set. */
 interface Item { in: number; out: number; type: number; ext: number; comment: string }
+/** Gives an empty item. Why: new rows start empty. */
 const blank = (): Item => ({ in: 0, out: 0, type: 0xff, ext: 0xff, comment: '' });
 
-/** 2247:0e90: record -> Type / Mode strings. */
+/** Gives the Type and Mode texts of an item (2247:0e90). Why: the table and the printout show them. */
 export function typeText(it: Item): [string, string] {
   const two = String(it.ext).padStart(2, '0');
   if ((it.type & 6) === 4 && it.ext >= 1 && it.ext <= 24) {
@@ -27,7 +35,10 @@ export function typeText(it: Item): [string, string] {
   return ['    ', '    '];
 }
 
-/** 2247:0ac4 type validator: normalized type text, or null if rejected. */
+/**
+ * Checks a typed type (2247:0ac4). Gives the normal text, or null when it is not valid. Why: the type field refuses
+ * wrong text.
+ */
 export function normType(t: string): string | null {
   const s = t.trim().toUpperCase();
   if (!s || s[0] === 'P') return 'PERM';
@@ -41,7 +52,7 @@ export function normType(t: string): string | null {
   return s;
 }
 
-/** 2247:1110: strings -> record fields type/ext. */
+/** Sets the type and ext fields of an item from the type text (2247:1110). Why: the reverse of `typeText`. */
 export function applyType(it: Item, t: string) {
   const s = t.toUpperCase();
   it.ext = s[0] === 'E' || s[0] === 'X' ? atoi(s.slice(2, 4)) || 0xff : 0xff;
@@ -52,8 +63,13 @@ export function applyType(it: Item, t: string) {
   else if (!s.trim()) it.type = 0xff;
 }
 
+/** Changes an item into an EpcEntry for the configuration. Why: the comment is saved without trailing spaces. */
 const toEntry = (it: Item): EpcEntry => ({ in: it.in, out: it.out, type: it.type, ext: it.ext, comment: it.comment.trimEnd() });
 
+/**
+ * Runs the Electronic Pegboard editor until Esc or F10. Why: the operator sets the permanent and controlled
+ * connections.
+ */
 export async function epcEditor(ctx: Ctx) {
   const { rt } = ctx;
   const p = await production(ctx);
@@ -157,7 +173,7 @@ export async function epcEditor(ctx: Ctx) {
         save();
         await rt.sleep(120);
         if (res.key === K.F10) { close(); return; }
-        // MicroCOM III: the table is compacted and shown again (MCOM left memory empty here)
+        // MicroCOM III: the table is packed and shown again (here MCOM left the memory empty).
         load();
         paint(top());
         break;
@@ -167,6 +183,7 @@ export async function epcEditor(ctx: Ctx) {
   }
 }
 
+/** Prints the EPC table (Shift F7). Why: the operator keeps a paper copy of the setup. */
 async function printEpc(ctx: Ctx, p: Production, items: Item[]) {
   await runPrint(ctx, 'Electronic Pegboard Data', 'Printing Electronic Pegboard Control Data for current Production!',
     `${ctx.eng.fname(p.f)}-epc.txt`, pr => {

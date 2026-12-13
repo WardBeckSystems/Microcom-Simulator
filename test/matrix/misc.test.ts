@@ -1,3 +1,8 @@
+/**
+ * Tests small pure helpers of the matrix page: the facility view, the key panel, the event log filter.
+ *
+ * Why a separate file: each helper has few tests, so they share one file.
+ */
 import { describe, expect, it } from 'vitest';
 import { epcTypeName, ifbState } from '../../src/matrix/facility';
 import { labelForKeyboard } from '../../src/matrix/keypanel';

@@ -1,15 +1,23 @@
+/**
+ * Tests the decisions of the key strip (src/strip/model.ts).
+ *
+ * Why a separate file: one test file for each source file.
+ */
 import { describe, expect, it } from 'vitest';
 import { chooseStation, keysThatFit, KEY_PX, panelPorts, stationName, stripKeys } from '../../src/strip/model';
 import type { Port, StationKey } from '../../src/matrix/types';
 
+/** Makes a port. Why: the tests need panels, talent positions and lines. */
 const port = (gid: number, label: string, mnemonic: string, over: Partial<Port> = {}): Port =>
   ({ gid, kind: 'panel', label, mnemonic, overlay: '', termType: '7880', hasKeys: true, facility: 0, local: gid, ...over });
+/** The test ports: two panels, a talent position and a line. Why: only the panels are stations. */
 const ports = [
   port(1, 'PROD01 PNL01', 'DIR'),
   port(2, 'PROD01 PNL02', 'PRD'),
   port(3, 'PROD01 IFB01', 'TAL1', { kind: 'ifb', hasKeys: false, termType: '0' }),
   port(4, 'PROD01 LINE1', '', { hasKeys: false, termType: '0' }),
 ];
+/** Makes a station key. Why: the strip tests need keys of each kind. */
 const key = (slot: number, kind: StationKey['kind'], name: string, extra: Partial<StationKey> = {}): StationKey =>
   ({ slot, label: String(slot + 1), kind, name, on: null, ...extra });
 

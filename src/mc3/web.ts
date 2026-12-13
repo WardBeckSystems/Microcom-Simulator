@@ -1,19 +1,35 @@
-// MicroCOM III in the browser: canvas text-mode screen, PC keyboard mapping, speaker, printer = download.
+/**
+ * MicroCOM III in the browser (the entry of mc3.html): the canvas text-mode screen, the PC keyboard map, the
+ * speaker, and the printer as a download.
+ *
+ * Why: the user asked for the assignment software in the MicroCOM II look, for the large virtual matrix (README.md,
+ * "MicroCOM III"). This file connects the App to the page.
+ */
 import { CanvasRenderer } from './canvas';
 import { App } from './core/app';
 import { keyOf } from './webkeys';
 import { openSocket, resolveEngine } from '../local/mode';
 
+/** The canvas of the screen. Why: the renderer draws on it and it takes the keys. */
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
+/** The hint line under the screen. Why: it tells the user to click the screen, or which keys replace F1 … F10. */
 const hint = document.getElementById('hint') as HTMLElement;
 
+/** The URL parameters (?prod=, ?ws=). Why: a link can open a production or an engine. */
 const params = new URLSearchParams(location.search);
+/** The production of the last visit (localStorage 'mc3.prod'). Why: the page opens where the user stopped. */
 const stored = (() => { try { return localStorage.getItem('mc3.prod'); } catch { return null; } })();
+/** The first production (0-based): ?prod=, else the last visit, else 1. Why: the App starts with it. */
 const prod = Number(params.get('prod') ?? stored ?? '1') - 1;
+/** The URL of the engine: ?ws=, else /ws on this host. Why: the App connects to it. */
 const wsUrl = params.get('ws') ?? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`;
 
-// ---- speaker ---------------------------------------------------------------------------------
+/** The audio context of the beep, made at the first beep. Why: browsers allow audio only after a user action. */
 let audio: AudioContext | null = null;
+/**
+ * Plays the PC speaker beep: a square wave at 1193180/5000 Hz (approx. 239 Hz) for 110 ms. Why: the Host beep of the
+ * App.
+ */
 function beep() {
   try {
     audio ??= new AudioContext();
@@ -25,10 +41,13 @@ function beep() {
     o.connect(gain).connect(audio.destination);
     o.start();
     o.stop(audio.currentTime + 0.11);
-  } catch { /* no audio */ }
+  } catch { /* No audio. */ }
 }
 
-// ---- printer ---------------------------------------------------------------------------------
+/**
+ * Downloads a printout as a text file (one byte for each character) and gives its name. Why: the Host print of the
+ * App.
+ */
 function download(name: string, text: string): string {
   const bytes = Uint8Array.from(text, ch => ch.charCodeAt(0) & 0xff);
   const url = URL.createObjectURL(new Blob([bytes], { type: 'text/plain' }));
@@ -42,6 +61,10 @@ function download(name: string, text: string): string {
   return `${name} (download)`;
 }
 
+/**
+ * The App of this page. On quit, the screen shows a message, and a key loads the page again. Why: one session for
+ * each page.
+ */
 const app = new App({
   url: wsUrl,
   factory: u => openSocket(u) as never,
@@ -62,23 +85,25 @@ const app = new App({
 });
 (window as unknown as { mc3: App }).mc3 = app;
 
+/** The renderer of the screen on the canvas. Why: it draws each change. */
 const renderer = new CanvasRenderer(canvas, app.rt.screen);
+/** Fits the screen into the window. Why: the page calls it on a resize and when the fonts are ready. */
 const fit = () => renderer.resize(window.innerWidth - 16, window.innerHeight - 40);
 addEventListener('resize', fit);
 fit();
-// a real VGA font may arrive after the first paint
+// A real VGA font can arrive after the first draw.
 void document.fonts?.ready.then(() => fit());
 
-// remember the active production between visits
+// Keep the active production for the next visit.
 let lastProd = app.ws.current;
 app.rt.screen.onChange(() => {
   if (app.ws.current !== lastProd) {
     lastProd = app.ws.current;
-    try { localStorage.setItem('mc3.prod', String(lastProd + 1)); } catch { /* private mode */ }
+    try { localStorage.setItem('mc3.prod', String(lastProd + 1)); } catch { /* Private mode. */ }
   }
 });
 
-// ---- keyboard --------------------------------------------------------------------------------
+// ---- The keyboard --------------------------------------------------------------------------------
 canvas.addEventListener('keydown', e => {
   const k = keyOf(e);
   if (k === null) return;
@@ -92,10 +117,11 @@ canvas.addEventListener('paste', e => {
   const seg = new Intl.Segmenter('en', { granularity: 'grapheme' });
   for (const s of seg.segment(t.replace(/[\r\n]+/g, ''))) app.rt.push(s.segment);
 });
-// keep F1 (browser help) and F5 (reload) etc. from leaking while the screen has focus
+// While the screen has the focus, stop the browser actions of F1 (help), F5 (reload) and the other function keys.
 addEventListener('keydown', e => { if (document.activeElement === canvas && /^F\d+$/.test(e.key)) e.preventDefault(); });
 addEventListener('help', e => e.preventDefault());
 
+/** Shows the hint for the focus state. Why: the user must click the screen to type. */
 const focusHint = () => { hint.textContent = document.activeElement === canvas ? 'Alt+1..Alt+0 = F1..F10   Shift+F6/F7   Ctrl+Enter' : 'Click the screen to type'; };
 canvas.addEventListener('focus', focusHint);
 canvas.addEventListener('blur', focusHint);
