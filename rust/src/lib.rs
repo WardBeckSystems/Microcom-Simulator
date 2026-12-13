@@ -16,8 +16,11 @@
 //!
 //! - The engine drops a connection that gets no poll and no send for 150 s. After that, the API gives 404: open a
 //!   new connection.
-//! - The Tap engine does not do these items. It answers {"t": "error", "message": "not in the Tap engine"}: intercom
-//!   audio (the mix table of the visited venues is made, `mix.rs` + `chunks.rs`, but no flow carries it yet: Tap #17),
+//! - The intercom audio is in the Tap's mix engine (Tap #17): a visited venue claims a DSP chunk (`chunks.rs`), its
+//!   crosspoints are a mix table (`mix.rs`), and one thread carries the table in MXL flows on the TAI clock
+//!   (`audio.rs`: wbs-microcom-<gid> out, wbs-microcom-rx-<gid> in, SUB MIC / AUX on the Bit Spitter's SWEEP DN). The
+//!   active venues are kept in the STATEBASE (`kept.rs`). `audio` {on, gid} joins a panel and names its flows.
+//! - The Tap engine does not do these items. It answers {"t": "error", "message": "not in the Tap engine"}:
 //!   proximity, said-history and clips, the serial FacilityLink (MCOM.EXE), MCOM setup import, panel links.
 //! - The engine keeps its state in microcom.json beside the log. The file holds only the changes from the venues'
 //!   programming. The engine builds the venues' programming again at each start.
@@ -25,6 +28,7 @@
 //! Why (user, 2026-12-12): "all the panels for all the events and the turrets always defined in the space … call it a
 //! nice 150 places". The INTERCOM tab of the XTM needs a matrix engine that runs with no browser open.
 
+pub mod audio;
 pub mod chunks;
 pub mod config;
 pub mod demo;
@@ -32,6 +36,7 @@ pub mod diff;
 pub mod engine;
 pub mod host;
 pub mod js;
+pub mod kept;
 pub mod mix;
 pub mod omap;
 pub mod people;
@@ -80,19 +85,50 @@ pub fn host() -> MutexGuard<'static, Host> {
     HOST.get_or_init(|| Mutex::new(Host::new(Some(store_path())))).lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Starts the engine and its ticker thread.
+/// Starts the engine, the restore of the kept venues, and the ticker thread.
 ///
-/// Why: the engine must send broadcasts each `TICK` when no client sends. The host calls this through `Plugin::start`.
+/// Each tick, under the engine lock, the ticker takes the save that is due, what the intercom mix must carry (when the
+/// mix table changed, or each `audio::RETRY` while it has outputs) and the active venues (when they changed). After the
+/// lock it writes the file, builds the flows (`audio::publish`) and saves the venues (`kept::save`).
+///
+/// Why: the engine must send broadcasts each `TICK` when no client sends. The disk, the flows and the STATEBASE must
+/// not hold the engine lock (Microcom-Simulator#1, Tap #17). The host calls this through `Plugin::start`.
 pub fn start() {
     drop(host());
+    kept::restore_later();
     std::thread::Builder::new()
         .name("microcom".into())
-        .spawn(|| loop {
-            std::thread::sleep(TICK);
-            // The lock goes at the end of this statement; the file is written after it (Microcom-Simulator#1).
-            let job = host().tick_job();
-            if let Some(job) = job {
-                job.write();
+        .spawn(|| {
+            let mut last_mix: Option<mix::MixTable> = None;
+            let mut built = std::time::Instant::now();
+            let mut last_venues: Option<Vec<usize>> = None;
+            loop {
+                std::thread::sleep(TICK);
+                let (job, want, venues) = {
+                    let mut h = host();
+                    let job = h.tick_job();
+                    let changed = last_mix.as_ref() != Some(&h.engine.mix);
+                    let retry = !h.engine.mix.dests.is_empty() && built.elapsed() >= audio::RETRY;
+                    let want = (changed || retry).then(|| {
+                        last_mix = Some(h.engine.mix.clone());
+                        built = std::time::Instant::now();
+                        h.audio_want()
+                    });
+                    let v = h.engine.chunks.in_use();
+                    let venues = (last_venues.as_ref() != Some(&v)).then_some(v);
+                    (job, want, venues)
+                };
+                if let Some(job) = job {
+                    job.write();
+                }
+                if let Some(w) = want {
+                    audio::publish(&w);
+                }
+                if let Some(v) = venues {
+                    if kept::save(&v) {
+                        last_venues = Some(v);
+                    }
+                }
             }
         })
         .ok();

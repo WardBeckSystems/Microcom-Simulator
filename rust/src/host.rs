@@ -32,9 +32,10 @@ pub const IDLE: Duration = Duration::from_secs(150);
 /// Why: a slow client must not fill the memory.
 pub const QUEUE_CAP: usize = 500;
 
-/// The requests of the browser engine that this engine does not do (audio, proximity, history, the serial
-/// FacilityLink, MCOM file import, panel links). Why: the engine answers them with a clear error.
-pub const NOT_PORTED: [&str; 7] = ["audio", "history", "heard", "near", "panellink", "fault", "import"];
+/// The requests of the browser engine that this engine does not do (proximity, history, the serial FacilityLink,
+/// MCOM file import, panel links). Why: the engine answers them with a clear error. `audio` is done: the panel's
+/// audio goes in MXL flows (`audio.rs`, Tap #17).
+pub const NOT_PORTED: [&str; 6] = ["history", "heard", "near", "panellink", "fault", "import"];
 /// The requests that a panel-link client can send. Why: a panel must not change the configuration.
 const STATION_OPS: [&str; 8] = ["key", "station", "panellink", "talent", "meta", "history", "heard", "near"];
 /// The panel models that see their whole production. Why: a producer panel shows all its production's ports.
@@ -306,6 +307,9 @@ impl Host {
         let t = msg.get("t").and_then(|t| t.as_str()).unwrap_or("undefined").to_string();
         let empty = Map::new();
         let o = msg.as_object().unwrap_or(&empty);
+        if t == "audio" {
+            return self.audio_msg(role, o).map(Some);
+        }
         if !role.admin {
             let gid = host_num(o.get("gid").unwrap_or(&json!(0)))?;
             if !STATION_OPS.contains(&t.as_str()) || Some(gid) != role.gid {
@@ -496,11 +500,47 @@ impl Host {
             "proto": PROTOCOL, "dsp": self.dsp()})
     }
 
-    /// Gives the DSP chunks: the active venues (0-based), the chunks prepared, the budget, and the mix's destinations.
-    /// Why: GET /api/microcom shows what the intercom spends (Tap #17); a fresh Tap shows no venue.
+    /// Gives the DSP chunks: the active venues (0-based), the chunks prepared, the budget, the mix's destinations, and
+    /// the flows that carry it (`audio`: outputs and sources).
+    /// Why: GET /api/microcom shows what the intercom spends (Tap #17); a fresh Tap shows no venue and no flow.
     pub fn dsp(&self) -> Value {
         let c = &self.engine.chunks;
-        json!({"venues": c.in_use(), "prepared": c.prepared(), "budget": c.budget(), "dests": self.engine.mix.dests.len()})
+        json!({"venues": c.in_use(), "prepared": c.prepared(), "budget": c.budget(), "dests": self.engine.mix.dests.len(),
+            "audio": crate::audio::status()})
+    }
+
+    /// Gives what the intercom mix must carry now: each destination of the mix table with its flow label and sources,
+    /// and the ports fed by the sweep (SUB MIC, AUX of each active venue).
+    /// Why: the ticker builds the flows from it after it lets go of the engine lock (`audio::publish`).
+    pub fn audio_want(&self) -> crate::audio::Want {
+        let p = &self.engine.profile;
+        let dests = self.engine.mix.dests.iter()
+            .map(|d| (d.gid, format!("MICROCOM {}", p.port(d.gid).map(|x| x.label.as_str()).unwrap_or("")), d.sources.clone()))
+            .collect();
+        let swept = crate::mix::feeds(p, &self.engine.chunks).into_iter().map(|(g, _)| g).collect();
+        crate::audio::Want { dests, swept }
+    }
+
+    /// Handles `audio` {on, gid?}: a panel joins (on) or leaves the intercom audio. Joining is a visit: the venue asks
+    /// for its DSP chunk. The reply names the panel's flows: `rx` (its mic in, written by the page or a receiver) and
+    /// `tx` (its speaker out, written while a route feeds it).
+    /// Why: the browser engine's `audio` request (src/local/host.ts); in the Tap the audio is in MXL flows, not in the
+    /// HTTP session (Tap #17).
+    fn audio_msg(&mut self, role: Role, o: &Map<String, Value>) -> Result<Value, String> {
+        let gid = match o.get("gid") {
+            Some(g) if !g.is_null() => host_num(g)?,
+            _ => role.gid.unwrap_or(0),
+        };
+        if !role.admin && Some(gid) != role.gid {
+            return Err("not your panel".into());
+        }
+        let on = o.get("on").and_then(Value::as_bool).unwrap_or(false);
+        if !on || gid == 0 {
+            return Ok(json!({"t": "audio", "on": false, "gid": null}));
+        }
+        let f = self.engine.profile.port(gid)?.facility;
+        self.engine.visit(f);
+        Ok(json!({"t": "audio", "on": true, "gid": gid, "rx": crate::audio::rx_id(gid), "tx": crate::audio::out_id(gid)}))
     }
 }
 
@@ -548,7 +588,8 @@ mod tests {
     #[test]
     fn dsp_only_for_a_visited_venue() {
         let mut h = host();
-        assert_eq!(h.status()["dsp"], json!({"venues": [], "prepared": 0, "budget": 150, "dests": 0}));
+        assert_eq!(h.status()["dsp"], json!({"venues": [], "prepared": 0, "budget": 150, "dests": 0, "audio": {"outs": [], "sources": []}}));
+        assert_eq!(h.audio_want(), crate::audio::Want::default(), "nothing to carry: no flow, no thread");
         let (a, _) = h.open();
         h.send(a, &json!({"t": "key", "gid": 1, "slot": 0, "action": "toggle"})).unwrap();
         let dsp = h.status()["dsp"].clone();
@@ -560,6 +601,24 @@ mod tests {
         let inputs: Vec<i64> = crate::mix::feeds(&e.profile, &e.chunks).iter().map(|f| f.0).collect();
         assert_eq!(inputs, [crate::venues::SUB_MIC, crate::venues::AUX]);
         assert!(e.mix.dests.iter().all(|d| d.sources.iter().all(|s| !inputs.contains(&s.0))), "SUB MIC and AUX go nowhere");
+        let w = h.audio_want();
+        assert_eq!(w.dests.iter().map(|d| d.0).collect::<Vec<_>>(), fed);
+        assert!(w.dests[0].1.starts_with("MICROCOM "), "{}", w.dests[0].1);
+        assert_eq!(w.swept, inputs);
+    }
+
+    /// Tap #17: `audio` joins a panel: its venue claims a chunk, and the reply names the panel's flows.
+    #[test]
+    fn audio_joins_a_panel_and_names_its_flows() {
+        let mut h = host();
+        let (a, _) = h.open();
+        let gid = 3 * 64 + 2;
+        let m = h.send(a, &json!({"t": "audio", "on": true, "gid": gid})).unwrap();
+        assert_eq!(m[0], json!({"t": "audio", "on": true, "gid": gid, "rx": format!("wbs-microcom-rx-{gid}"), "tx": format!("wbs-microcom-{gid}")}));
+        assert_eq!(h.status()["dsp"]["venues"], json!([3]));
+        let m = h.send(a, &json!({"t": "audio", "on": false})).unwrap();
+        assert_eq!(m[0], json!({"t": "audio", "on": false, "gid": null}));
+        assert!(h.handle(Role { admin: false, gid: Some(1) }, &json!({"t": "audio", "on": true, "gid": 2})).is_err(), "not your panel");
     }
 
     #[test]

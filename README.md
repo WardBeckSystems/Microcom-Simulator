@@ -71,12 +71,20 @@ The Tap carries the WebSocket messages of the simulator over HTTP:
 | `POST /api/microcom/send` | `{"id": n, "data": msg}` | `{"msgs": [direct reply?, ...queued broadcasts]}` |
 | `GET /api/microcom/poll` | `?id=n` | `{"msgs": [...queued broadcasts]}` |
 | `POST /api/microcom/close` | `{"id": n}` | `{"ok": true}` |
-| `GET /api/microcom` | | `{"ok", "ports", "productions", "slice", "clients", "routes", "active", "proto", "dsp"}`; `dsp` = `{"venues", "prepared", "budget", "dests"}`: the venues that hold a DSP chunk |
+| `GET /api/microcom` | | `{"ok", "ports", "productions", "slice", "clients", "routes", "active", "proto", "dsp"}`; `dsp` = `{"venues", "prepared", "budget", "dests", "audio": {"outs", "sources"}}`: the venues that hold a DSP chunk and the flows that carry their mix |
 
 - The engine drops a connection that gets no poll and no send for 150 s. After that, the API gives 404: open a new
   connection.
-- The Tap engine does not do intercom audio, proximity, said-history and clips, the serial FacilityLink (MCOM.EXE),
-  MCOM setup import and panel links. It answers these requests with `{"t": "error", "message": "not in the Tap engine"}`.
+- Intercom audio is in the Tap's mix engine (Ward-Beck-Audio-Tap#17, `rust/src/audio.rs`). A venue that is visited
+  (a key, MASTER CONTROL, a panel's `audio` join) claims a DSP chunk; one thread (`microcom-mix`) carries its
+  crosspoints in MXL flows on the TAI clock. Each fed port writes `wbs-microcom-<gid>`; a port's mic is the flow
+  `wbs-microcom-rx-<gid>` when one exists; SUB MIC and AUX read the Bit Spitter pair that plays SWEEP DN, and only when
+  a route takes them (none by default). `audio` `{on, gid}` answers `{"t": "audio", "on", "gid", "rx", "tx"}` with the
+  panel's flows. A Tap with no venue visited has no intercom thread and no flow.
+- The venues that hold a chunk are kept in the STATEBASE under `microcom.venues` (`rust/src/kept.rs`), so a restart
+  or a `.WBS` load asks for the same chunks.
+- The Tap engine does not do proximity, said-history and clips, the serial FacilityLink (MCOM.EXE), MCOM setup import
+  and panel links. It answers these requests with `{"t": "error", "message": "not in the Tap engine"}`.
 - The engine keeps its state in `microcom.json` beside the Tap log. The file holds only the changes from the venues'
   programming (`{"base", "layout": "venue", "patch"}`, `rust/src/diff.rs`). The patch is keyed by venue
   (`"<rack>.<key>"`, a port `"<rack>.<key>/<port>"`, `rust/src/stable.rs`), so a new placement does not move a saved

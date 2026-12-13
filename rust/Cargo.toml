@@ -12,8 +12,11 @@ name = "wbs_microcom"
 [dependencies]
 # exact floats in microcom.json (coordinates read back to the last bit)
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+wbs-common.workspace = true
 wbs-log.workspace = true
+wbs-mxl.workspace = true
 wbs-plugin.workspace = true
+wbs-rackio.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true
