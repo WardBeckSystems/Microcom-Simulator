@@ -1,16 +1,21 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The matrix engine: production configurations, live key state, routes, relays, the event log,
-//! persistence and the broadcasts every connection hears (`outbox`).
+//! The matrix engine: its state and each change of the state.
+//!
+//! The state: the production configurations, the live key state, routes, relays, the event log and the broadcasts
+//! that each connection hears (`outbox`). The views of the state (snapshot, station) are in `views.rs`.
+//!
+//! Why a separate file: the state and its changes are one job. It is the Rust copy of src/local/engine.ts.
+//! `host.rs` calls it for each request and each tick.
 
-use crate::config::{key_labels, phantom_name, terminal, FacilityConfig};
+use crate::config::FacilityConfig;
 use crate::js::{norm, py_int_key, py_str};
-use crate::profile::{pad2, pad3, Profile};
+use crate::profile::{pad2, Profile};
 use crate::routing::{compute, Active, ExtKey, Relays, Routes};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// panel model -> keys
+/// Gives the number of keys of a matrix panel model. Why: `set_panel_model` and the station view need it.
 pub fn panel_capacity(model: &str) -> Option<i64> {
     match model {
         "M7832" | "M2026" | "M2026P" => Some(32),
@@ -19,15 +24,21 @@ pub fn panel_capacity(model: &str) -> Option<i64> {
     }
 }
 
+/// The fields of a person that a client can set. Why: `set_meta` ignores other fields.
 const META_FIELDS: [&str; 4] = ["name", "role", "emoji", "location"];
+/// The fields of a place that a client can set. Why: `set_meta` ignores other fields.
 const LOCATION_FIELDS: [&str; 10] = ["site", "building", "floor", "room", "row", "seat", "x", "y", "lat", "lon"];
+/// The fields of a production's place that a client can set. Why: `set_fac_meta` ignores other fields.
 const FAC_FIELDS: [&str; 5] = ["name", "site", "building", "lat", "lon"];
+/// The delay of a save after a change, in seconds. Why: many changes in a short time give one save.
 const SAVE_DELAY_S: f64 = 1.0;
 
+/// Gives the time in seconds since 1970. Why: the event log and the save delay use it.
 pub fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
+/// The state of a talent microphone: MIC on and COUGH. Why: the routing mutes the talent mic from it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Talent {
     pub mic: bool,
@@ -40,6 +51,7 @@ impl Default for Talent {
     }
 }
 
+/// One entry of the event log. Why: the MicroCOM III screen shows the events.
 #[derive(Clone, Debug)]
 pub struct LogEntry {
     pub id: u64,
@@ -50,16 +62,18 @@ pub struct LogEntry {
 }
 
 impl LogEntry {
+    /// Gives the entry as JSON. Why: the snapshot and the event broadcast send it.
     pub fn json(&self) -> Value {
         json!({"id": self.id, "t": self.t, "kind": self.kind, "text": self.text, "facility": self.facility})
     }
 }
 
+/// The matrix engine. Why: one value holds the whole state of the matrix.
 pub struct Engine {
     pub profile: Profile,
     pub facilities: Vec<FacilityConfig>,
     pub active: Active,
-    /// (facility, n) external triggers on
+    /// The external triggers that are on: (facility, n).
     pub xt: HashSet<(i64, i64)>,
     pub ext_keys: BTreeMap<i64, Vec<ExtKey>>,
     pub panel_models: BTreeMap<i64, String>,
@@ -70,21 +84,24 @@ pub struct Engine {
     pub relays: Relays,
     pub events: Vec<LogEntry>,
     pub seq: u64,
-    /// What was published since the host last collected it: every connection hears it.
+    /// The messages published since the host last collected them. Each connection hears them.
     pub outbox: Vec<Value>,
     dirty_config: bool,
     pub save_due: f64,
 }
 
+/// Gives a JSON object, or an empty object. Why: saved state can omit a field.
 fn obj_of(v: Option<&Value>) -> Map<String, Value> {
     v.and_then(|v| v.as_object()).cloned().unwrap_or_default()
 }
 
+/// Reads a JSON object with number keys into a map. Why: saved maps are keyed by port.
 fn int_map<T>(v: Option<&Value>, f: impl Fn(&Value) -> Option<T>) -> BTreeMap<i64, T> {
     obj_of(v).iter().filter_map(|(k, v)| Some((py_int_key(k).ok()?, f(v)?))).collect()
 }
 
-/// An extended-key list from JSON (`{label, targets, talk?, listen?}` each).
+/// Reads a list of extended keys from JSON (`{label, targets, talk?, listen?}` each).
+/// Why: the `extkeys` request and the saved state send them as JSON.
 pub fn ext_keys_of(v: &Value, ports: i64) -> Result<Vec<ExtKey>, String> {
     let list = v.as_array().ok_or("keys must be a list of {label, targets, talk, listen}")?;
     list.iter()
@@ -112,7 +129,8 @@ pub fn ext_keys_of(v: &Value, ports: i64) -> Result<Vec<ExtKey>, String> {
 }
 
 impl Engine {
-    /// An engine, from saved state if there is one (else every production unconfigured).
+    /// Makes an engine from the saved state, if there is one. Else each production has no configuration.
+    /// Why: `Host` makes the engine at start.
     pub fn new(profile: Profile, state: Option<&Value>) -> Engine {
         let n = profile.facilities;
         let mut e = Engine {
@@ -140,7 +158,8 @@ impl Engine {
         e
     }
 
-    // ---- persistence -------------------------------------------------------------------
+    // ---- Persistence -------------------------------------------------------------------
+    /// Loads a saved state into the engine. Why: the host applies microcom.json at start.
     pub fn load(&mut self, d: &Value) {
         if let Some(fs) = d.get("facilities").and_then(|v| v.as_array()) {
             for (i, fc) in fs.iter().take(self.facilities.len()).enumerate() {
@@ -156,7 +175,7 @@ impl Engine {
         self.fac_meta = int_map(d.get("facMeta"), |v| v.as_object().cloned());
     }
 
-    /// What is saved (microcom.json).
+    /// Gives the state to save (microcom.json). Why: the host makes the patch from it.
     pub fn state(&self) -> Value {
         let facs: Vec<Value> = (0..self.facilities.len())
             .map(|i| if self.configured(i) { self.facilities[i].to_json() } else { Value::Null })
@@ -165,7 +184,7 @@ impl Engine {
             "talent": self.talent_json(), "meta": self.meta_json(), "facMeta": self.fac_meta_json()})
     }
 
-    /// talent mic / cough from a saved state (the venues' patch carries them)
+    /// Sets the talent MIC and COUGH from a saved state. Why: the venues' patch carries them.
     pub fn set_talent_state(&mut self, t: Option<&Value>) {
         self.talent = int_map(t, |v| {
             let o = v.as_object()?;
@@ -174,7 +193,8 @@ impl Engine {
         });
     }
 
-    /// MASTER CONTROL's panel onto production `f` (the venues' matrix): its extended keys re-aimed, facMeta.controls.
+    /// Points the panel of MASTER CONTROL at production `f` (the venues' matrix): new extended keys and facMeta.controls.
+    /// Why: the operator picks the venue that MASTER CONTROL controls.
     pub fn set_mcr_venue(&mut self, f: i64) -> Result<(), String> {
         let mc = crate::venues::master_control().filter(|&m| m < self.facilities.len()).ok_or("no MASTER CONTROL production")?;
         if !(0..self.facilities.len() as i64).contains(&f) {
@@ -192,12 +212,14 @@ impl Engine {
         Ok(())
     }
 
+    /// Gives true when production `f` has a configuration. Why: the screens mark the empty productions.
     pub fn configured(&self, f: usize) -> bool {
         let c = &self.facilities[f];
         c.size != 0 || !c.keys.is_empty() || !c.epc.is_empty()
     }
 
-    // ---- events / pub-sub ----------------------------------------------------------------
+    // ---- Events and publish ----------------------------------------------------------------
+    /// Adds an entry to the event log and publishes it. Why: the operators see each change.
     pub fn log(&mut self, kind: &str, text: &str, facility: Option<i64>) {
         self.seq += 1;
         let e = LogEntry { id: self.seq, t: now(), kind: kind.into(), text: text.into(), facility };
@@ -209,15 +231,18 @@ impl Engine {
         self.publish(msg);
     }
 
+    /// Puts a message in the outbox. Why: the host gives the outbox to each connection.
     pub fn publish(&mut self, msg: Value) {
         self.outbox.push(msg);
     }
 
+    /// Marks the configuration as changed. Why: the next tick sends one broadcast for many changes.
     pub fn changed_config(&mut self) {
         self.dirty_config = true;
     }
 
-    /// The coalesced configuration broadcast (the first half of a tick): recompute and a fresh snapshot.
+    /// Sends the collected configuration broadcast (the first half of a tick): it recomputes and sends a new snapshot.
+    /// Why: many changes in one tick give one snapshot.
     pub fn flush(&mut self) -> bool {
         if !self.dirty_config {
             return false;
@@ -229,7 +254,8 @@ impl Engine {
         true
     }
 
-    /// One ticker step (every 0.15 s): coalesces state broadcasts. True when a save is due now.
+    /// Runs one ticker step (each 0.15 s). It collects the state broadcasts. Gives true when a save is due now.
+    /// Why: `Host::tick` calls it.
     pub fn tick(&mut self) -> bool {
         if self.flush() {
             self.save_due = now() + SAVE_DELAY_S;
@@ -241,11 +267,13 @@ impl Engine {
         false
     }
 
+    /// Sets the save time to `SAVE_DELAY_S` from now. Why: each change must be saved, but not at once.
     fn save_soon(&mut self) {
         self.save_due = now() + SAVE_DELAY_S;
     }
 
-    // ---- live control ------------------------------------------------------------------------
+    // ---- Live control ------------------------------------------------------------------------
+    /// Presses, latches or releases key `slot` of panel `gid`. Why: the `key` request of a panel or of the screen.
     pub fn key(&mut self, gid: i64, slot: i64, action: &str) -> Result<(), String> {
         let p = self.profile.port(gid)?.clone();
         let k = (gid, slot);
@@ -274,6 +302,7 @@ impl Engine {
         Ok(())
     }
 
+    /// Sets external trigger `n` of production `f` on or off. Why: EPC external routes follow the triggers.
     pub fn set_xt(&mut self, f: i64, n: i64, on: bool) {
         let k = (f, n);
         if self.xt.contains(&k) != on {
@@ -287,6 +316,7 @@ impl Engine {
         }
     }
 
+    /// Releases all the keys and triggers. Why: the `clear` request of the operator.
     pub fn clear(&mut self) {
         self.active.clear();
         self.xt.clear();
@@ -294,6 +324,7 @@ impl Engine {
         self.recompute(true);
     }
 
+    /// Sets the extended keys of panel `gid`. Why: the `extkeys` request of the screen.
     pub fn set_ext_keys(&mut self, gid: i64, keys: Vec<ExtKey>) -> Result<(), String> {
         let label = self.profile.port(gid)?.label.clone();
         let n = keys.len();
@@ -308,6 +339,7 @@ impl Engine {
         Ok(())
     }
 
+    /// Sets the matrix panel model of port `gid`, or removes it. Why: the `panelmodel` request of the screen.
     pub fn set_panel_model(&mut self, gid: i64, model: Option<String>) -> Result<(), String> {
         if let Some(m) = &model {
             if panel_capacity(m).is_none() {
@@ -326,10 +358,12 @@ impl Engine {
         Ok(())
     }
 
+    /// Gives the talent state of port `gid` (default: MIC on, no COUGH). Why: the routing and the station view use it.
     pub fn talent_state(&self, gid: i64) -> Talent {
         self.talent.get(&gid).copied().unwrap_or_default()
     }
 
+    /// Sets MIC and COUGH of a talent port. Why: the `talent` request of a turret or the screen.
     pub fn set_talent(&mut self, gid: i64, mic: Option<bool>, cough: Option<bool>) -> Result<(), String> {
         let p = self.profile.port(gid)?.clone();
         if p.kind != "ifb" {
@@ -358,7 +392,8 @@ impl Engine {
         Ok(())
     }
 
-    // ---- people and places (MicroCOM 2026) ---------------------------------------------------
+    // ---- People and places (MicroCOM 2026) ---------------------------------------------------
+    /// Sets the person and place of port `gid`. Why: the `meta` request of the MicroCOM 2026 panels.
     pub fn set_meta(&mut self, gid: i64, meta: &Value) -> Result<(), String> {
         self.profile.port(gid)?;
         let mut cur = self.meta.get(&gid).cloned().unwrap_or_default();
@@ -394,6 +429,7 @@ impl Engine {
         Ok(())
     }
 
+    /// Sets the place of production `f`. Why: the `facmeta` request of the MicroCOM 2026 map.
     pub fn set_fac_meta(&mut self, f: i64, meta: &Value) -> Result<(), String> {
         if !(f >= 0 && f < self.profile.facilities as i64) {
             return Err("no such production".into());
@@ -411,7 +447,8 @@ impl Engine {
         Ok(())
     }
 
-    // ---- configuration API (MicroCOM III) ------------------------------------------------------
+    // ---- Configuration API (MicroCOM III) ------------------------------------------------------
+    /// Gives the configuration of production `f` as JSON. Why: the `getcfg` request of MicroCOM III.
     pub fn get_config(&self, f: i64) -> Result<Value, String> {
         usize::try_from(f)
             .ok()
@@ -420,8 +457,12 @@ impl Engine {
             .ok_or_else(|| "list index out of range".into())
     }
 
-    /// Merge changes into a production's configuration. Maps take {bus: value} (null deletes), lists
-    /// and scalars are replaced whole. A bad field stops there (the fields before it stay changed).
+    /// Merges changes into the configuration of a production.
+    ///
+    /// - Maps take {bus: value} (null deletes). Lists and numbers are replaced whole.
+    /// - A bad field stops the merge. The fields before it stay changed.
+    ///
+    /// Why: the `setcfg` request of MicroCOM III.
     pub fn set_config(&mut self, f: i64, changes: &Value) -> Result<(), String> {
         let idx = usize::try_from(f).ok().filter(|&i| i < self.facilities.len()).ok_or("list index out of range")?;
         let ch = obj_of(Some(changes));
@@ -434,6 +475,8 @@ impl Engine {
         Ok(())
     }
 
+    /// Computes the routes and relays again and publishes them (and logs the change when `log`).
+    /// Why: each change of keys or configuration changes the routes.
     pub fn recompute(&mut self, log: bool) {
         let muted: HashSet<i64> = self.talent.iter().filter(|(_, t)| !t.mic || t.cough).map(|(g, _)| *g).collect();
         let (routes, relays) = compute(&self.profile, &self.facilities, &self.active, &self.xt, &self.ext_keys, &muted);
@@ -453,185 +496,9 @@ impl Engine {
             "active": self.active_json(), "xt": self.xt_json(), "talent": self.talent_json()});
         self.publish(msg);
     }
-
-    // ---- views ----------------------------------------------------------------------------------
-    pub fn key_label(&self, gid: i64, slot: i64) -> String {
-        if slot >= 100 {
-            let ek = self.ext_keys.get(&gid).map(Vec::as_slice).unwrap_or(&[]);
-            return match ek.get((slot - 100) as usize) {
-                Some(k) => k.label.clone(),
-                None => format!("X{}", slot - 99),
-            };
-        }
-        format!("key {}", slot + 1)
-    }
-
-    pub fn describe_key(&self, f: usize, code: i64, attr: i64) -> Map<String, Value> {
-        let cfg = &self.facilities[f];
-        let mut o = Map::new();
-        if code == 0 || code == 0xff {
-            o.insert("kind".into(), json!("empty"));
-            o.insert("name".into(), json!(""));
-        } else if let Some(name) = phantom_name(attr, code) {
-            o.insert("kind".into(), json!("phantom"));
-            o.insert("name".into(), json!(name));
-        } else {
-            let mode: String = [('T', 0x40), ('L', 0x80), ('M', 0x20)]
-                .iter()
-                .filter(|(_, b)| attr & b != 0)
-                .map(|(c, _)| *c)
-                .collect();
-            o.insert("kind".into(), json!("bus"));
-            o.insert("name".into(), json!(cfg.mnemonic.get(&code).cloned().unwrap_or_else(|| pad3(code))));
-            o.insert("bus".into(), json!(code));
-            o.insert("target".into(), json!(self.profile.gid(f as i64, code)));
-            o.insert("mode".into(), json!(mode));
-        }
-        o
-    }
-
-    pub fn station(&self, gid: i64) -> Result<Value, String> {
-        let p = self.profile.port(gid)?;
-        let cfg = &self.facilities[p.facility];
-        let ttype = cfg.term.get(&p.local).cloned().unwrap_or_else(|| "0".into());
-        let mut out: Vec<Value> = Vec::new();
-        let on = |slot: i64| json!(self.active.get(&(gid, slot)).copied());
-        if let Some(keys) = cfg.keys.get(&p.local).filter(|k| !k.is_empty()) {
-            let nkeys = if ttype != "0" { terminal(&ttype).or(terminal("0")).map(|t| t.0).unwrap_or(40) } else { 40 };
-            let labels = key_labels(&ttype).or_else(|| key_labels("0")).unwrap_or_default();
-            for s in 0..40usize.min(nkeys.max(labels.len())) {
-                let lbl = labels.get(s).cloned().unwrap_or_default();
-                if lbl.is_empty() {
-                    continue;
-                }
-                let [code, attr] = *keys.get(s).ok_or_else(|| format!("{} has no key {}", p.label, s + 1))?;
-                let mut o = self.describe_key(p.facility, code, attr);
-                o.insert("slot".into(), json!(s));
-                o.insert("label".into(), json!(lbl));
-                o.insert("code".into(), json!(code));
-                o.insert("attr".into(), json!(attr));
-                o.insert("on".into(), on(s as i64));
-                out.push(Value::Object(o));
-            }
-        }
-        for (i, k) in self.ext_keys.get(&gid).map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
-            out.push(json!({"slot": 100 + i, "label": format!("X{}", i + 1), "kind": "ext", "name": k.label,
-                "targets": k.targets, "on": on(100 + i as i64)}));
-        }
-        let model = self.panel_models.get(&gid).cloned();
-        let mut talent = Value::Null;
-        if p.kind == "ifb" {
-            let n = cfg.ifb_number_of(p.local);
-            let pg = if n > 0 { cfg.ifb_pgm.get((n - 1) as usize).copied().unwrap_or(0) } else { 0 };
-            let pgm = if n > 0 && pg != 0 && pg != 0xff { self.profile.gid(p.facility as i64, pg) } else { None };
-            let t = self.talent_state(gid);
-            talent = json!({"mic": t.mic, "cough": t.cough, "ifb": n, "pgm": pgm});
-        }
-        let capacity = model.as_deref().and_then(panel_capacity).unwrap_or(0);
-        let type_name = terminal(&ttype).map(|t| t.3).unwrap_or("");
-        Ok(json!({"talent": talent, "gid": gid, "label": p.label, "kind": p.kind, "facility": p.facility,
-            "panelModel": model, "capacity": capacity, "local": p.local, "type": ttype, "typeName": type_name,
-            "mnemonic": cfg.mnemonic.get(&p.local).cloned().unwrap_or_default(),
-            "overlay": cfg.overlay.get(&p.local).cloned().unwrap_or_default(),
-            "keys": out, "groups": cfg.groups.get(&p.local).cloned().unwrap_or_default()}))
-    }
-
-    pub fn ports_json(&self) -> Value {
-        Value::Array(
-            self.profile
-                .port_list
-                .iter()
-                .map(|p| {
-                    let cfg = &self.facilities[p.facility];
-                    let has = cfg.keys.get(&p.local).map(|k| !k.is_empty()).unwrap_or(false)
-                        || self.ext_keys.contains_key(&p.gid);
-                    json!([
-                        p.gid,
-                        p.kind,
-                        p.label,
-                        cfg.mnemonic.get(&p.local).cloned().unwrap_or_default(),
-                        cfg.overlay.get(&p.local).cloned().unwrap_or_default(),
-                        cfg.term.get(&p.local).cloned().unwrap_or_default(),
-                        has as i64
-                    ])
-                })
-                .collect(),
-        )
-    }
-
-    pub fn facilities_json(&self) -> Value {
-        Value::Array(
-            self.facilities
-                .iter()
-                .enumerate()
-                .map(|(f, c)| {
-                    json!({"id": f, "configured": self.configured(f), "size": c.size, "ifbMode": c.ifb_mode,
-                        "pgmLimit": c.pgm_limit, "keypad": c.keypad, "phantom": c.phantom, "relayOut": c.relay_out,
-                        "epc": c.epc.iter().map(|e| e.json()).collect::<Vec<_>>(), "call": c.call, "cam": c.cam,
-                        "camFlags": c.cam_flags, "iso": c.iso, "ifbBus": c.ifb_bus, "ifbPgm": c.ifb_pgm})
-                })
-                .collect(),
-        )
-    }
-
-    pub fn routes_json(&self) -> Value {
-        Value::Array(self.routes.values().map(|r| r.json()).collect())
-    }
-
-    pub fn relay_json(&self) -> Value {
-        let mut v: Vec<(i64, i64, bool)> = self.relays.iter().map(|(k, c)| (k.0, k.1, *c)).collect();
-        v.sort_by_key(|x| (x.0, x.1));
-        json!(v.into_iter().map(|(f, r, c)| json!([f, r, c])).collect::<Vec<_>>())
-    }
-
-    pub fn active_json(&self) -> Value {
-        Value::Array(self.active.iter().map(|((g, s), m)| json!([g, s, m])).collect())
-    }
-
-    pub fn xt_json(&self) -> Value {
-        let mut v: Vec<(i64, i64)> = self.xt.iter().copied().collect();
-        v.sort();
-        json!(v.into_iter().map(|(f, n)| json!([f, n])).collect::<Vec<_>>())
-    }
-
-    pub fn talent_json(&self) -> Value {
-        Value::Object(
-            self.talent.iter().map(|(g, t)| (g.to_string(), json!({"mic": t.mic, "cough": t.cough}))).collect(),
-        )
-    }
-
-    pub fn ext_keys_json(&self) -> Value {
-        Value::Object(
-            self.ext_keys
-                .iter()
-                .map(|(g, ks)| (g.to_string(), Value::Array(ks.iter().map(ExtKey::json).collect())))
-                .collect(),
-        )
-    }
-
-    pub fn panel_models_json(&self) -> Value {
-        Value::Object(self.panel_models.iter().map(|(g, m)| (g.to_string(), json!(m))).collect())
-    }
-
-    pub fn meta_json(&self) -> Value {
-        Value::Object(self.meta.iter().map(|(g, m)| (g.to_string(), Value::Object(m.clone()))).collect())
-    }
-
-    pub fn fac_meta_json(&self) -> Value {
-        Value::Object(self.fac_meta.iter().map(|(g, m)| (g.to_string(), Value::Object(m.clone()))).collect())
-    }
-
-    pub fn snapshot(&self) -> Value {
-        let ev = &self.events[self.events.len().saturating_sub(300)..];
-        json!({"profile": self.profile.describe(), "ports": self.ports_json(), "facilities": self.facilities_json(),
-            "links": [], "routes": self.routes_json(), "relays": self.relay_json(), "active": self.active_json(),
-            "xt": self.xt_json(), "events": ev.iter().map(LogEntry::json).collect::<Vec<_>>(),
-            "extKeys": self.ext_keys_json(), "panelModels": self.panel_models_json(), "talent": self.talent_json(),
-            "meta": self.meta_json(), "facMeta": self.fac_meta_json()})
-    }
 }
 
-/// (route count, live-key count) for the status route.
+/// Gives (route count, live-key count) for the status route. Why: GET /api/microcom and the device list show them.
 pub fn counts(e: &Engine) -> (usize, usize) {
     (e.routes.len(), e.active.len())
 }

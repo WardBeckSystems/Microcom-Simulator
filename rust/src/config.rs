@@ -1,15 +1,20 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! One production's (facility's) MicroCOM II configuration: bus names, terminal keys, groups, call and
-//! camera arrays, ISOs, IFBs, relays and the EPC (pegboard) table, in the JSON shape the browser engine
-//! and the MicroCOM III screen use (`FacilityJson`).
+//! The MicroCOM II configuration of one production (facility).
+//!
+//! It holds the bus names, terminal keys, groups, call and camera arrays, ISOs, IFBs, relays and the EPC (pegboard)
+//! table. Its JSON has the shape that the browser engine and the MicroCOM III screen use (`FacilityJson`).
+//!
+//! Why a separate file: the configuration and its JSON are one job. `engine.rs`, `routing.rs` and `demo.rs` use it.
 
 use crate::js::{py_int, py_int_key};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
+/// The value of an empty entry in the MicroCOM tables. Why: MCOM.EXE writes 0xff for "no bus".
 pub const EMPTY: i64 = 0xff;
 
-/// terminal type -> (keys A, key offset K, blocks B, name) (spec 05 §6.10 and spec 02)
+/// Gives the shape of a terminal type: (keys A, key offset K, blocks B, name) (spec 05 §6.10 and spec 02).
+/// Why: the engine and the screens need the number of keys of each panel type.
 pub fn terminal(t: &str) -> Option<(usize, usize, usize, &'static str)> {
     Some(match t {
         "0" => (40, 6, 1, ""),
@@ -26,11 +31,13 @@ pub fn terminal(t: &str) -> Option<(usize, usize, usize, &'static str)> {
     })
 }
 
+/// Gives the numbers a … b as text. Why: `key_labels` makes runs of numbered keys.
 fn nums(a: i64, b: i64) -> impl Iterator<Item = String> {
     (a..=b).map(|i| i.to_string())
 }
 
-/// slot -> physical key label per terminal type (spec 04 §2.2); None for an unknown type
+/// Gives the physical key label of each slot for a terminal type (spec 04 §2.2), or None for an unknown type.
+/// Why: the panels and the screens show the key labels.
 pub fn key_labels(t: &str) -> Option<Vec<String>> {
     let ad = || ["A", "B", "C", "D"].into_iter().map(String::from);
     let blank = |n: usize| std::iter::repeat_n(String::new(), n);
@@ -49,7 +56,8 @@ pub fn key_labels(t: &str) -> Option<Vec<String>> {
     })
 }
 
-/// phantom families: attr byte -> (prefix, digits)
+/// Gives the name of a phantom code from its family (attr byte -> prefix, digits), for example `GRP1`.
+/// Why: keys to groups, arrays, conferences, events and ISOs show these names.
 pub fn phantom_name(attr: i64, code: i64) -> Option<String> {
     let (p, d) = match attr {
         0xc1 => ("GRP", 1),
@@ -63,6 +71,8 @@ pub fn phantom_name(attr: i64, code: i64) -> Option<String> {
     Some(format!("{p}{code:0d$}"))
 }
 
+/// One row of the EPC (pegboard) table: input, output, type, external trigger and comment.
+/// Why: the routing makes permanent, inhibit and external routes from these rows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Epc {
     pub inp: i64,
@@ -73,11 +83,13 @@ pub struct Epc {
 }
 
 impl Epc {
+    /// Gives the row as JSON. Why: the config JSON lists the EPC rows.
     pub fn json(&self) -> Value {
         json!({"in": self.inp, "out": self.out, "type": self.typ, "ext": self.ext, "comment": self.comment})
     }
 }
 
+/// The configuration of one production. Why: the engine keeps one for each production and routes from it.
 #[derive(Clone, Debug)]
 pub struct FacilityConfig {
     pub size: i64,
@@ -131,7 +143,7 @@ impl Default for FacilityConfig {
     }
 }
 
-/// The fields of a configuration, in FacilityJson order.
+/// The fields of a configuration, in FacilityJson order. Why: the JSON must keep the browser engine's key order.
 pub const FIELDS: [&str; 21] = [
     "size",
     "mnemonic",
@@ -155,15 +167,20 @@ pub const FIELDS: [&str; 21] = [
     "keys",
     "groups",
 ];
+/// The fields that are maps {bus: value}. Why: `set_field` merges these fields.
 pub const MAPS: [&str; 7] = ["mnemonic", "attr", "term", "desc", "overlay", "keys", "groups"];
+/// The fields that are lists. Why: `set_field` replaces these fields whole.
 pub const LISTS: [&str; 11] =
     ["keypad", "phantom", "relay_out", "relay_mask", "ifb_bus", "ifb_pgm", "cam", "cam_flags", "iso", "call", "epc"];
+/// The fields that are numbers. Why: `set_field` replaces these fields.
 pub const SCALARS: [&str; 3] = ["size", "ifb_mode", "pgm_limit"];
 
+/// Gives a map as a JSON object with string keys. Why: JSON keys are strings.
 fn map_json<T, F: Fn(&T) -> Value>(m: &BTreeMap<i64, T>, f: F) -> Value {
     Value::Object(m.iter().map(|(k, v)| (k.to_string(), f(v))).collect())
 }
 
+/// Reads an integer, or gives an error that names the field. Why: client values must be checked.
 fn int_of(v: &Value, what: &str) -> Result<i64, String> {
     match v {
         Value::Number(n) => n
@@ -174,18 +191,22 @@ fn int_of(v: &Value, what: &str) -> Result<i64, String> {
     }
 }
 
+/// Reads a string, or gives an error that names the field. Why: client values must be checked.
 fn str_of(v: &Value, what: &str) -> Result<String, String> {
     v.as_str().map(String::from).ok_or_else(|| format!("{what} must be strings"))
 }
 
+/// Reads a list, or gives an error that names the field. Why: client values must be checked.
 fn list_of<'a>(v: &'a Value, what: &str) -> Result<&'a Vec<Value>, String> {
     v.as_array().ok_or_else(|| format!("{what} must be a list"))
 }
 
+/// Reads a list of integers. Why: most list fields hold bus numbers.
 fn ints(v: &Value, what: &str) -> Result<Vec<i64>, String> {
     list_of(v, what)?.iter().map(|x| int_of(x, what)).collect()
 }
 
+/// Reads a key entry [type, target]. Why: each key of a terminal is a pair.
 fn pair(v: &Value) -> Result<[i64; 2], String> {
     match v.as_array().map(|a| a.as_slice()) {
         Some([c, a]) => Ok([int_of(c, "keys")?, int_of(a, "keys")?]),
@@ -193,6 +214,7 @@ fn pair(v: &Value) -> Result<[i64; 2], String> {
     }
 }
 
+/// Reads one EPC row from JSON. Why: the client sends the EPC table as JSON.
 fn epc_of(v: &Value) -> Result<Epc, String> {
     let o = v.as_object().ok_or("epc entries must be {in, out, type, ext, comment}")?;
     let i = |k: &str| o.get(k).map(|x| int_of(x, "epc")).unwrap_or(Ok(0));
@@ -206,6 +228,7 @@ fn epc_of(v: &Value) -> Result<Epc, String> {
 }
 
 impl FacilityConfig {
+    /// Gives the configuration as JSON in FacilityJson order. Why: snapshots and microcom.json use this form.
     pub fn to_json(&self) -> Value {
         let s = |m: &BTreeMap<i64, String>| map_json(m, |v| json!(v));
         let mut o = Map::new();
@@ -233,7 +256,8 @@ impl FacilityConfig {
         Value::Object(o)
     }
 
-    /// A configuration from its saved JSON (fields left out keep their defaults; bad ones are skipped).
+    /// Makes a configuration from its saved JSON. Fields that are not there keep their defaults; bad fields are skipped.
+    /// Why: the host loads the configurations from microcom.json.
     pub fn from_json(d: &Map<String, Value>) -> FacilityConfig {
         let mut c = FacilityConfig::default();
         for f in FIELDS {
@@ -244,8 +268,12 @@ impl FacilityConfig {
         c
     }
 
-    /// One field set from JSON. Maps take {bus: value} and merge (null deletes) when `merge`, else
-    /// replace; lists and scalars are replaced whole.
+    /// Sets one field from JSON.
+    ///
+    /// - Maps take {bus: value}. With `merge`, they merge and null deletes; without it, they are replaced.
+    /// - Lists and numbers are replaced whole.
+    ///
+    /// Why: the `config` message of a client changes one field.
     pub fn set_field(&mut self, field: &str, val: &Value, merge: bool) -> Result<(), String> {
         if MAPS.contains(&field) {
             let obj = val.as_object().ok_or_else(|| format!("{field} must be an object of {{bus: value}}"))?;
@@ -322,6 +350,8 @@ impl FacilityConfig {
         Err(format!("unknown configuration field '{field}'"))
     }
 
+    /// Gives true when bus `bus` is set in the input mask of relay `relay`. Why: the routing closes a relay only for
+    /// the selected inputs.
     pub fn mask_bit(&self, relay: usize, bus: i64) -> bool {
         if !(1..=240).contains(&bus) {
             return false;
@@ -337,7 +367,7 @@ impl FacilityConfig {
         (byte >> ((bus - 1) & 7)) & 1 == 1
     }
 
-    /// IFB number from an 'IFnn' mnemonic (spec 03), else 0.
+    /// Gives the IFB number from an 'IFnn' mnemonic (spec 03), else 0. Why: the IFB keys find their bus by this number.
     pub fn ifb_number_of(&self, bus: i64) -> i64 {
         let mn: Vec<char> = self.mnemonic.get(&bus).map(|s| s.chars().collect()).unwrap_or_default();
         let head: String = mn.iter().take(2).collect::<String>().to_uppercase();
@@ -353,7 +383,7 @@ impl FacilityConfig {
     }
 }
 
-/// `list.slice(a, b)` that never panics.
+/// Gives `list.slice(a, b)` and never panics. Why: the Rust copy must act as JavaScript's slice on short lists.
 pub fn slice<T>(v: &[T], a: usize, b: usize) -> &[T] {
     let a = a.min(v.len());
     &v[a..b.min(v.len()).max(a)]

@@ -1,14 +1,22 @@
-// Acoustic proximity (MicroCOM 2026): while this panel has intercom audio on, it answers the engine's
-// calibration blips. When the blip is ours we play a short, quiet tone in the 18-19.5 kHz band through
-// the speaker; otherwise we measure that band on a raw microphone capture (echo cancellation, noise
-// suppression and AGC off, device sample rate) during the blip vs. the noise just before it, and report
-// {t:'heard', snr}. The engine turns the reports into same-room pairs ({t:'near'}).
+/**
+ * The acoustic proximity of MicroCOM 2026, on the panel side.
+ *
+ * - While this panel has intercom audio on, it answers the calibration blips of the engine.
+ * - When the blip is for this panel, the panel plays a short, quiet tone in the 18-19.5 kHz band through the speaker.
+ * - Else, the panel measures that band on a raw microphone capture (echo cancellation, noise suppression and AGC off,
+ *   at the device sample rate). It compares the blip with the noise just before it and reports {t:'heard', snr}.
+ * - The engine turns the reports into same-room pairs ({t:'near'}).
+ *
+ * Why a separate file: the audio side of proximity is one job. The panel page starts it with the audio.
+ */
 import type { Store } from '../matrix/store';
 import type { Blip } from '../matrix/types';
 import type { MatrixClient } from '../matrix/ws';
 import { bandPower, blipFreq, blipSnr, type BlockPower } from './goertzel';
 
+/** The samples in one measured block. */
 const BLOCK = 1024;
+/** The AudioWorklet that sends the microphone in blocks of BLOCK samples. */
 const TAP = `
 class Tap extends AudioWorkletProcessor {
   constructor() { super(); this.buf = new Float32Array(${BLOCK}); this.n = 0; }
@@ -28,16 +36,20 @@ class Tap extends AudioWorkletProcessor {
 registerProcessor('m26-tap', Tap);
 `;
 
-export const BLIP_LEVEL = 0.05;       // ≈ -26 dBFS: quiet, and above hearing range for most adults
+/** The level of the blip: ≈ -26 dBFS. It is quiet, and above the hearing range of most adults. */
+export const BLIP_LEVEL = 0.05;
 
+/** The state of the proximity agent, for the panel's status line. */
 export interface ProxStatus {
   state: 'off' | 'starting' | 'on' | 'unsupported' | 'error';
   rate: number; note: string;
   emitted: number; measured: number; lastSnr: number | null; lastEmitter: number | null;
 }
 
+/** A blip that waits for its measurement. */
 interface Pending { blip: Blip; t: number; done: boolean }
 
+/** The proximity agent of one panel page. Why: the engine needs the reports of the panels to find the same-room pairs. */
 export class ProximityAgent {
   status: ProxStatus = { state: 'off', rate: 0, note: '', emitted: 0, measured: 0, lastSnr: null, lastEmitter: null };
   onChange: (() => void) | null = null;
@@ -47,11 +59,13 @@ export class ProximityAgent {
   private pending: Pending[] = [];
   private unsub: (() => void) | null = null;
 
-  /** `gid()` = the station whose audio this page has joined (null = audio off). */
+  /** `gid()` gives the station whose audio this page has joined (null = audio off). */
   constructor(private store: Store, private client: MatrixClient, private gid: () => number | null) {}
 
+  /** True while the agent starts or runs. */
   get running() { return this.status.state === 'on' || this.status.state === 'starting'; }
 
+  /** Starts the raw microphone capture and the blip subscription. */
   async start() {
     if (this.running) return;
     this.set({ state: 'starting', note: '' });
@@ -77,6 +91,7 @@ export class ProximityAgent {
     }
   }
 
+  /** Stops the agent. */
   stop() {
     this.unsub?.();
     this.unsub = null;
@@ -85,6 +100,7 @@ export class ProximityAgent {
     this.set({ state: 'off', note: '' });
   }
 
+  /** Closes the audio context and the microphone. */
   private stopAudio() {
     this.stream?.getTracks().forEach(t => t.stop());
     void this.ctx?.close();
@@ -92,9 +108,10 @@ export class ProximityAgent {
     this.stream = null;
   }
 
+  /** Changes the status and calls onChange. */
   private set(p: Partial<ProxStatus>) { Object.assign(this.status, p); this.onChange?.(); }
 
-  /** Server announced a blip: play it (ours) or measure it (someone else's). */
+  /** Handles a blip from the engine: plays it (when it is ours) or measures it (when it is another panel's). */
   onBlip(b: Blip) {
     const me = this.gid();
     if (!me || !this.ctx || this.status.state !== 'on') return;
@@ -102,6 +119,7 @@ export class ProximityAgent {
     else this.pending.push({ blip: b, t: this.ctx.currentTime, done: false });
   }
 
+  /** Plays the blip tone at its time. */
   private emit(b: Blip) {
     const ctx = this.ctx!;
     const f = blipFreq(b.band);
@@ -119,6 +137,7 @@ export class ProximityAgent {
     this.set({ emitted: this.status.emitted + 1 });
   }
 
+  /** Adds the band power of one microphone block and reports each blip whose window has ended. */
   private onBlock(m: { t: number; x: Float32Array }) {
     if (!this.pending.length || !this.ctx) return;
     const band = this.pending[0].blip.band;
@@ -128,7 +147,7 @@ export class ProximityAgent {
       const { blip } = p;
       if (p.done || now < p.t + blip.in + blip.dur + 0.3) continue;
       p.done = true;
-      // baseline: from the announcement until just before the blip; window: the blip (+ network slack)
+      // Baseline: from the announcement until just before the blip. Window: the blip (+ a margin for the network).
       const snr = blipSnr(this.blocks, p.t + 0.05, p.t + blip.in - 0.05, p.t + blip.in - 0.02, p.t + blip.in + blip.dur + 0.2);
       const me = this.gid();
       if (snr !== null && me) {

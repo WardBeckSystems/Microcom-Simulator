@@ -1,7 +1,13 @@
-// Hand-traced, deliberately coarse world outline for the MicroCOM 2026 globe ([lon, lat] rings, ~5 KB).
-// Good enough to recognise continents at panel-screen size; inland seas are ignored.
+/**
+ * A coarse world outline, traced by hand, for the MicroCOM 2026 globe ([lon, lat] rings, approx. 5 KB).
+ * The continents are clear at panel-screen size. The outline has no inland seas.
+ *
+ * Why a separate file: it is data, not code. `map.ts` draws it.
+ */
+/** A closed outline as [lon, lat] points. */
 export type Ring = [number, number][];
 
+/** The world outline: one ring for each land mass. */
 export const WORLD: Ring[] = [
   // North America
   [[-168, 66], [-162, 70], [-156, 71.5], [-141, 69.5], [-128, 70], [-117, 68.5], [-108, 68], [-95, 68], [-90, 69],

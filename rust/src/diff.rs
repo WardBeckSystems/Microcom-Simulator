@@ -1,18 +1,25 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! What the operator changed, and only that (user, 2026-12-12: "how much of this is a delta from the starting point …
-//! instead of the same thing over and over"): microcom.json keeps a patch against the venues' programming, which is
-//! built again at every start. A JSON merge patch (RFC 7386) where lists of a different length or content are
-//! replaced whole, except the top level's facilities, patched production by production ({"<index>": patch}).
-//! The browser engine (src/local/diff.ts) does the same.
+//! The patch of the changes that the operator made, and only those changes.
+//!
+//! - microcom.json keeps a patch against the venues' programming. The engine builds that programming again at each start.
+//! - The patch is a JSON merge patch (RFC 7386). A list with a different length or content goes in whole.
+//! - The exception is the top-level `facilities` list: the patch has one entry for each changed production
+//!   ({"<index>": patch}).
+//! - The browser engine (src/local/diff.ts) does the same.
+//!
+//! Why (user, 2026-12-12): "how much of this is a delta from the starting point … instead of the same thing over and
+//! over". Why a separate file: the patch is one job. `host.rs` uses it to load and save the state.
 
 use serde_json::{Map, Value};
 
-/// A value put in whole: an object or null wrapped as {"$": value}, so it is not read as a patch of its own.
+/// Wraps an object or null as {"$": value}. Why: `apply` must not read a whole value as a patch of its own.
 fn whole(v: &Value) -> Value {
     if v.is_object() || v.is_null() { Value::Object(Map::from_iter([("$".to_string(), v.clone())])) } else { v.clone() }
 }
 
-/// The patch that turns `base` into `now` (None: no change). A key gone from `now` is null in the patch.
+/// Gives the patch that changes `base` into `now`, or None when they are equal.
+///
+/// A key that is not in `now` is null in the patch. Why: the host saves only this patch to microcom.json.
 pub fn diff(now: &Value, base: &Value) -> Option<Value> {
     if now == base {
         return None;
@@ -39,7 +46,7 @@ pub fn diff(now: &Value, base: &Value) -> Option<Value> {
     Some(Value::Object(p))
 }
 
-/// `base` with `patch` applied.
+/// Gives `base` with `patch` applied. Why: the host applies the saved patch to the venues' programming at start.
 pub fn apply(base: &Value, patch: &Value) -> Value {
     match patch {
         Value::Object(p) if p.len() == 1 && p.contains_key("$") => p["$"].clone(),
@@ -59,7 +66,9 @@ pub fn apply(base: &Value, patch: &Value) -> Value {
     }
 }
 
-/// facilities as {"<index>": facility} so a production's change patches that production alone
+/// Gives the state with `facilities` as {"<index>": facility}.
+///
+/// Why: a change in one production then gives a patch for that production only, not the whole list.
 pub fn facilities_keyed(state: &Value) -> Value {
     let mut s = state.clone();
     if let Some(fs) = s.get("facilities").and_then(|f| f.as_array()).cloned() {
@@ -68,7 +77,7 @@ pub fn facilities_keyed(state: &Value) -> Value {
     s
 }
 
-/// back from facilities_keyed: a list of `n`
+/// Gives the state with `facilities` as a list of `n` again. Why: it undoes `facilities_keyed` after `apply`.
 pub fn facilities_listed(state: &Value, n: usize) -> Value {
     let mut s = state.clone();
     if let Some(fs) = s.get("facilities").and_then(|f| f.as_object()).cloned() {
@@ -89,7 +98,7 @@ mod tests {
         let p = diff(&now, &base).unwrap();
         assert_eq!(apply(&base, &p), now);
         assert_eq!(diff(&base, &base), None);
-        // a value that becomes null
+        // A value that changes to null.
         let now2 = json!({"a": null, "b": base["b"], "e": [0, 0], "gone": 3});
         assert_eq!(apply(&base, &diff(&now2, &base).unwrap()), now2);
     }

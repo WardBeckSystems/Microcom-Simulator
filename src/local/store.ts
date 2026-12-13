@@ -1,8 +1,16 @@
-// Engine persistence in IndexedDB (key/value): the engine state (as state.json in Python) and the
-// panel-link secret. Every call is guarded: private windows or blocked storage just mean no persistence.
+/**
+ * The storage of the engine in IndexedDB (key/value): the engine state (state.json in Python) and the panel-link
+ * secret.
+ *
+ * Each call catches its errors. In a private window or with blocked storage, the engine runs without storage.
+ *
+ * Why a separate file: storage is one job. `host.ts` and `history.ts` use it.
+ */
 
+/** The name of the database and of its one object store. */
 const DB = 'mcom-engine', STORE = 'kv';
 
+/** Opens the database and makes the store on the first open. */
 function open(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
     const r = indexedDB.open(DB, 1);
@@ -12,9 +20,12 @@ function open(): Promise<IDBDatabase> {
   });
 }
 
+/** The open database, made on the first call. */
 let db: Promise<IDBDatabase> | null = null;
+/** Gives the database. Why: all the calls share one open. */
 const getDb = () => (db ??= open());
 
+/** Gives the value of `key`, or null. Why: the host loads its state and secret at start. */
 export async function kvGet<T>(key: string): Promise<T | null> {
   try {
     const d = await getDb();
@@ -28,6 +39,7 @@ export async function kvGet<T>(key: string): Promise<T | null> {
   }
 }
 
+/** Sets the value of `key`. Why: the host saves its state after a change. */
 export async function kvSet(key: string, value: unknown): Promise<void> {
   try {
     const d = await getDb();
@@ -37,9 +49,10 @@ export async function kvSet(key: string, value: unknown): Promise<void> {
       tx.oncomplete = () => res();
       tx.onerror = () => rej(tx.error);
     });
-  } catch { /* no persistence */ }
+  } catch { /* No storage. */ }
 }
 
+/** Deletes `key`. Why: a reset removes the saved state. */
 export async function kvDelete(key: string): Promise<void> {
   try {
     const d = await getDb();
@@ -49,5 +62,5 @@ export async function kvDelete(key: string): Promise<void> {
       tx.oncomplete = () => res();
       tx.onerror = () => res();
     });
-  } catch { /* ignore */ }
+  } catch { /* Ignore the error. */ }
 }

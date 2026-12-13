@@ -1,4 +1,8 @@
-// Web matrix UI entry: wires the WS client/store to the views.
+/**
+ * The entry of the matrix page (matrix.html): it connects the WebSocket client and the store to the views.
+ *
+ * Why a separate file: it is the entry of the page. The views are in their own files.
+ */
 import './style.css';
 import { button, el, fmtF, panel } from './dom';
 import { ExtKeysView } from './extkeys';
@@ -16,17 +20,19 @@ import { MatrixClient } from './ws';
 const store = new Store();
 const client = new MatrixClient(store);
 
+/** The UI state that the page keeps in localStorage: the production filter and the selected station. */
 const ui = { facility: -1, selected: null as number | null };
 try {
   const saved = JSON.parse(localStorage.getItem('mcom-matrix-ui') ?? '{}');
   if (typeof saved.facility === 'number') ui.facility = saved.facility;
   if (typeof saved.selected === 'number') ui.selected = saved.selected;
-} catch { /* storage unavailable */ }
+} catch { /* No storage. */ }
+/** Saves the UI state. */
 const persist = () => {
-  try { localStorage.setItem('mcom-matrix-ui', JSON.stringify(ui)); } catch { /* ignore */ }
+  try { localStorage.setItem('mcom-matrix-ui', JSON.stringify(ui)); } catch { /* Ignore the error. */ }
 };
 
-// ---- header ------------------------------------------------------------------------------
+// ---- Header ------------------------------------------------------------------------------
 const connPill = el('span', { class: 'pill off' }, 'connecting…');
 const title = el('span', { class: 'brand-sub' }, '');
 const counts = el('div', { class: 'counts' });
@@ -42,6 +48,7 @@ const header = el('header', { class: 'top' },
     if (confirm('Release every latched key and external trigger on the whole matrix?')) client.send({ t: 'clear' });
   }, { class: 'btn danger' }));
 
+/** Draws the counts: routes, keys on, relays closed, MCOM links. */
 function renderCounts() {
   const c = (n: number | string, l: string, cls = '') => el('span', { class: `count ${cls}` }, el('b', {}, String(n)), ` ${l}`);
   counts.replaceChildren(
@@ -51,12 +58,13 @@ function renderCounts() {
     c(`${store.connectedLinkCount()}/${store.links.size}`, 'MCOM links', store.connectedLinkCount() ? 'ok' : ''));
 }
 
+/** Draws the connection pill. */
 function renderConn() {
   connPill.className = `pill ${store.connected ? 'on' : 'off'}`;
   connPill.textContent = store.connected ? 'live' : 'reconnecting…';
 }
 
-// ---- views ---------------------------------------------------------------------------------
+// ---- Views ---------------------------------------------------------------------------------
 const grid = new GridView(store);
 const ports = new PortsView(store);
 const keypanel = new KeypanelView(store, client);
@@ -72,7 +80,9 @@ ports.onSelect = g => select(g);
 const pGrid = panel('Crosspoints', grid.root);
 const pPorts = panel('Ports', ports.root);
 const pKeys = panel('Keypanel', keypanel.root, turret.root);
+/** Gives true when the port is a talent (IFB) port. */
 const isTalent = (gid: number | null) => !!gid && store.port(gid)?.kind === 'ifb';
+/** Shows the turret for a talent port, else the key panel. */
 function showStationView() {
   const talent = isTalent(ui.selected);
   keypanel.root.hidden = talent;
@@ -96,6 +106,7 @@ const shareBox = el('div', { class: 'share-box', hidden: '' });
 pKeys.head.append(el('span', { class: 'muted small' }, 'click = latch · hold = momentary · keys 1–9 0 A–D'), el('span', { class: 'spacer' }), shareBtn, openPanel);
 pKeys.body.prepend(shareBox);
 
+/** Shows the panel link of station `gid` in the share box, with Copy and Email. */
 function showShare(gid: number, url: string) {
   const p = store.port(gid);
   if (!p || gid !== ui.selected) return;
@@ -118,11 +129,13 @@ pGrid.head.append(el('span', { class: 'muted small' }, 'rows = sources (inputs) 
 const app = el('main', { class: 'layout' }, pGrid.root, pKeys.root, pMon.root, pPorts.root, pFac.root, pExt.root, pLog.root);
 document.getElementById('app')!.replaceChildren(header, app);
 
-// ---- selection --------------------------------------------------------------------------------
+// ---- Selection --------------------------------------------------------------------------------
+/** Gives the production of the production panel: the filter, else the production of the selection. */
 function facilityForPanel() {
   return ui.facility >= 0 ? ui.facility : ui.selected ? store.facilityOf(ui.selected) : 0;
 }
 
+/** Selects station `gid` in each view and asks the engine for its station view. */
 function select(gid: number) {
   if (!store.port(gid)) return;
   ui.selected = gid;
@@ -137,6 +150,7 @@ function select(gid: number) {
   if (facility.facility !== facilityForPanel()) facility.setFacility(facilityForPanel());
 }
 
+/** Sets the production filter (-1 = all) in each view. */
 function setFacility(f: number) {
   ui.facility = f;
   persist();
@@ -147,7 +161,8 @@ function setFacility(f: number) {
   if (f >= 0 && (!ui.selected || store.facilityOf(ui.selected) !== f)) select(store.gid(f, 1));
 }
 
-// ---- store wiring ------------------------------------------------------------------------------
+// ---- Store wiring ------------------------------------------------------------------------------
+/** True until the first snapshot. */
 let first = true;
 store.subscribe(topic => {
   switch (topic) {
@@ -216,5 +231,5 @@ store.subscribe(topic => {
 renderConn();
 void resolveEngine().then(() => client.connect());
 
-// debugging / automation hook
+// A hook for debugging and automation.
 (window as unknown as { mcom: unknown }).mcom = { store, client, select, setFacility, grid, monitor };

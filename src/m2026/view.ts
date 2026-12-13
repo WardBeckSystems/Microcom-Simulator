@@ -1,6 +1,13 @@
-// MicroCOM 2026 station / producer panel controller: owns the faceplate and its live parts (recently
-// said screen, map, LED ticker, production selector, talent strip) and keeps them in step with the store.
-// KeypanelView embeds it for panel models M2026 / M2026P and binds the paddle keys as usual.
+/**
+ * The controller of the MicroCOM 2026 station and producer panels.
+ *
+ * - It owns the faceplate and its live parts: the 'recently said' screen, the map, the LED ticker, the production
+ *   selector and the talent strip.
+ * - It keeps them the same as the store.
+ * - KeypanelView (src/matrix/keypanel.ts) embeds it for the panel models M2026 / M2026P and binds the paddle keys.
+ *
+ * Why a separate file: the 2026 panel is one job, apart from the classic key panels. `panel/main.ts` sets m2026Env.
+ */
 import { fmtF } from '../matrix/dom';
 import { r2, svg } from '../matrix/panelSvg';
 import type { Store, StoreTopic } from '../matrix/store';
@@ -13,15 +20,18 @@ import { StationMap } from './map';
 import { SaidScreen } from './screen';
 import { clipSrc } from '../local/mode';
 
-/** Page hooks (set by the panel page): is this station's intercom audio live right now? */
+/** The page hooks (the panel page sets them). `audioOn` gives true when the intercom audio of the station is live now. */
 export const m2026Env = {
-  audioOn: (_gid: number) => true,          // unknown (matrix page): never mark items missed
+  audioOn: (_gid: number) => true,          // Unknown (matrix page): never mark items as missed.
 };
 
+/** The number of VU segments on a talent tile. */
 const VU_N = 10;
 
+/** The built panel: its SVG, its key elements, and extra elements to bind to key slots. */
 export interface BuiltPanel { svg: SVGSVGElement; keys: Map<number, SVGGElement>; extra: [Element, number][] }
 
+/** One MicroCOM 2026 panel. Why: the 2026 panels show people, places and history beside the keys. */
 export class M2026View {
   readonly producer: boolean;
   facility: number;
@@ -37,6 +47,7 @@ export class M2026View {
   private requested = new Set<number>();
   private hlTimer: ReturnType<typeof setTimeout> | null = null;
 
+  /** Makes the screen and the map of station `gid`, subscribes to the store and asks for the history. */
   constructor(private store: Store, private client: MatrixClient, readonly gid: number, model: string) {
     this.producer = model === 'M2026P';
     this.facility = store.facilityOf(gid);
@@ -53,6 +64,7 @@ export class M2026View {
     if (store.role.admin) client.send({ t: 'near' });
   }
 
+  /** Stops the subscriptions, the animation, the screen and the map. */
   dispose() {
     this.unsub();
     cancelAnimationFrame(this.raf);
@@ -60,7 +72,8 @@ export class M2026View {
     this.map.dispose();
   }
 
-  // ---- data requests ---------------------------------------------------------------------------------
+  // ---- Data requests ---------------------------------------------------------------------------------
+  /** Asks the engine for the history of this station (or of the whole production for an admin producer). */
   private requestHistory(force = false) {
     if (!this.store.connected) return;
     if (force) this.requested.clear();
@@ -73,6 +86,7 @@ export class M2026View {
     }
   }
 
+  /** Shows production f on the selector, the screen and (when `moveMap`) the map. */
   setFacility(f: number, moveMap = true) {
     const n = this.store.facilityCount;
     this.facility = ((f % n) + n) % n;
@@ -82,7 +96,8 @@ export class M2026View {
     this.drawProd();
   }
 
-  // ---- build -------------------------------------------------------------------------------------------
+  // ---- Build -------------------------------------------------------------------------------------------
+  /** Draws the faceplate for station `st` and mounts its screens. Why: KeypanelView calls it on each station change. */
   build(st: Station): BuiltPanel {
     this.st = st;
     this.screen.dispose();
@@ -125,7 +140,7 @@ export class M2026View {
     return { svg: f.svg, keys: f.keys, extra };
   }
 
-  /** Keypad and keyboard navigation (arrows move on the map, PgUp/PgDn step the screen). */
+  /** Does the keypad and keyboard navigation (arrows move on the map, PgUp/PgDn step the screen). */
   act(a: string) {
     switch (a) {
       case 'prdprev': this.setFacility(this.facility - 1); break;
@@ -151,7 +166,8 @@ export class M2026View {
     return true;
   }
 
-  // ---- store -------------------------------------------------------------------------------------------
+  // ---- Store -------------------------------------------------------------------------------------------
+  /** Handles a store change: marks the parts to draw again. */
   private onStore(t: StoreTopic, d: unknown) {
     switch (t) {
       case 'snapshot': this.requestHistory(true); this.schedule('legends', 'map', 'ident', 'prod', 'screen'); if (this.store.role.admin) this.client.send({ t: 'near' }); break;
@@ -173,6 +189,7 @@ export class M2026View {
     }
   }
 
+  /** Draws the marked parts in the next animation frame. */
   private schedule(...parts: string[]) {
     for (const p of parts) this.dirty.add(p);
     if (this.raf) return;
@@ -192,6 +209,7 @@ export class M2026View {
     });
   }
 
+  /** Updates the LED legends of the keys. */
   private updateLegends() {
     const f = this.face, st = this.st;
     if (!f || !st) return;
@@ -213,6 +231,7 @@ export class M2026View {
     }
   }
 
+  /** Highlights the keys that reach station g for 2.5 s. Why: a pick on the map shows its keys. */
   private highlightKeysFor(g: number) {
     const f = this.face;
     if (!f) return;
@@ -221,6 +240,7 @@ export class M2026View {
     this.hlTimer = setTimeout(() => { for (const k of f.keys.values()) k.classList.remove('m26-hl'); }, 2500);
   }
 
+  /** Asks for the name and the emoji of this panel and sends them. */
   private editIdentity() {
     const m = this.store.personOf(this.gid);
     const name = prompt('Your name on this panel (shown on other stations’ keys and maps):', m.name ?? '');
@@ -230,7 +250,8 @@ export class M2026View {
     this.client.send({ t: 'meta', gid: this.gid, meta: { name: name.trim(), emoji: emoji.trim() } });
   }
 
-  // ---- small displays ------------------------------------------------------------------------------------
+  // ---- Small displays ------------------------------------------------------------------------------------
+  /** Draws the identity area: emoji, name, role and production. */
   private drawIdent() {
     const f = this.face, st = this.st;
     if (!f || !st) return;
@@ -249,6 +270,7 @@ export class M2026View {
       svg('text', { x: x + w - 1.5, y: y + 5, class: 'm26-ident-edit', 'text-anchor': 'end' }, '✎'));
   }
 
+  /** Draws the production selector. */
   private drawProd() {
     const f = this.face;
     if (!f) return;
@@ -267,6 +289,7 @@ export class M2026View {
         svg('text', { x: x + w / 2, y: y + h / 2 + 1.3, class: `m26-led m26-prod-t${home ? '' : ' away'}`, 'text-anchor': 'middle' }, clip(txt, 34))));
   }
 
+  /** Draws the LED ticker: who this station talks to, who it hears, and the count of items. */
   private drawTicker() {
     const f = this.face;
     if (!f) return;
@@ -301,17 +324,20 @@ export class M2026View {
     f.ticker.classList.toggle('live', out.length > 0);
   }
 
-  // ---- producer talent strip --------------------------------------------------------------------------
+  // ---- Producer talent strip --------------------------------------------------------------------------
+  /** Gives the IFB ports (max. 8) of this production. */
   private talentGids(): number[] {
     return this.store.facilityPorts(this.store.facilityOf(this.gid)).filter(p => p.kind === 'ifb').map(p => p.gid).slice(0, 8);
   }
 
+  /** Gives the key slot of this station that talks to talent t, or null. */
   private ifbSlot(t: number): number | null {
     const k = this.st?.keys.find(k => (k.kind === 'bus' && k.target === t && (k.mode ?? '').includes('T'))
       || (k.kind === 'ext' && k.targets?.length === 1 && k.targets[0] === t));
     return k ? k.slot : null;
   }
 
+  /** Draws the talent strip and gives the elements to bind to key slots. */
   private drawTalent(): [Element, number][] {
     const f = this.face;
     if (!f?.talent) return [];
@@ -346,7 +372,7 @@ export class M2026View {
         tile.append(svg('rect', { x: r2(x + 1.5 + j * lw), y: y + 16, width: r2(lw - 0.6), height: 2.6, rx: 0.4, class: `m26-lamp l-${l.toLowerCase()}` }),
           svg('text', { x: r2(x + 1.5 + j * lw + (lw - 0.6) / 2), y: y + 21.4, class: 'm26-tal-l', 'text-anchor': 'middle' }, l));
       });
-      // IFB talk paddle (bound by the keypanel to this station's key for the IFB, if any)
+      // The IFB talk paddle. The keypanel binds it to the key of this station for the IFB, if there is one.
       const px = x + 3, py = y + 23.5, pw = tw - 6, ph = 12.5;
       const pad = svg('g', { class: `wb-key m26-talk${slot === null ? ' k-empty' : ''}`, role: 'button', 'aria-label': `Talk to ${m.name ?? p?.label}` },
         svg('rect', { x: r2(px - 0.5), y: r2(py - 0.5), width: r2(pw + 1), height: ph + 1, rx: 0.8, fill: '#0b0b0c' }),
@@ -359,7 +385,7 @@ export class M2026View {
       kids.push(tile);
       this.talentEls.push({ gid: g, tile, segs, slot, pad });
     });
-    // ALL TALENT: hold to talk to every talent this panel has an IFB key for
+    // ALL TALENT: hold to talk to each talent for which this panel has an IFB key.
     const ax = box.x + box.w - allW - 0.5, ay = box.y + 1;
     const slots = this.talentEls.map(t => t.slot).filter((s): s is number => s !== null);
     const all = svg('g', { class: `wb-key m26-all${slots.length ? '' : ' k-empty'}`, role: 'button', 'aria-label': 'Talk to all talent (hold)' },
@@ -381,6 +407,7 @@ export class M2026View {
   }
 
   /** Talk paddles (one IFB, or ALL TALENT): hold > 300 ms = momentary; click = latch (all on → all off). */
+  /** Makes the ALL TALENT button press all the given key slots while it is held. */
   private bindAll(btn: SVGGElement, slots: number[]) {
     if (!slots.length) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -406,6 +433,7 @@ export class M2026View {
     btn.addEventListener('pointercancel', () => end(true));
   }
 
+  /** Updates the talent tiles (mic, cough, VU). */
   private updateTalent() {
     if (!this.talentEls.length) return;
     const s = this.store;
@@ -432,5 +460,6 @@ export class M2026View {
   }
 }
 
+/** Cuts a text to n characters with an ellipsis. */
 const clip = (s: string, n: number) => (Array.from(s).length > n ? `${Array.from(s).slice(0, n - 1).join('')}…` : s);
 

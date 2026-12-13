@@ -1,25 +1,35 @@
-// Real-mode x86 interpreter: the 8086 instruction set plus the 186/286 real-mode additions
-// (PUSH imm, IMUL imm, shifts by imm, ENTER/LEAVE, PUSHA/POPA, BOUND, INS/OUTS).
-//
-// It behaves like the Unicorn (QEMU) CPU that mcom-tui uses, so the two can be compared
-// instruction by instruction: 386-style details (PUSH SP pushes the old SP, shift counts masked
-// to 5 bits, FLAGS bits 12-14 writable and bit 15 clear) and QEMU's choice for flags the Intel
-// manual leaves undefined (AF=0 after logic ops, shifts and MUL; DIV leaves flags alone).
-//
-// Interrupts work like a Unicorn INTR hook: INT n (and CPU exceptions) do not vector by
-// themselves; they call onInt(n) with IP after the instruction (at it, for a fault) and the
-// host decides whether to service the call itself or enter the program's vector.
+/**
+ * The real-mode x86 interpreter: the 8086 instruction set plus the 186/286 real-mode additions (PUSH imm, IMUL imm,
+ * shifts by imm, ENTER/LEAVE, PUSHA/POPA, BOUND, INS/OUTS).
+ *
+ * - It acts as the Unicorn (QEMU) CPU that mcom-tui uses. Thus the test can compare the two, instruction by
+ *   instruction (test/emu-diff.test.ts).
+ * - It has the 386-style details: PUSH SP pushes the old SP, shift counts are masked to 5 bits, FLAGS bits 12-14 are
+ *   writable and bit 15 is clear.
+ * - It has the QEMU choice for the flags that the Intel manual does not define: AF=0 after logic operations, shifts
+ *   and MUL; DIV does not change the flags.
+ * - Interrupts work as a Unicorn INTR hook. INT n (and CPU exceptions) do not go to the vector by themselves. They
+ *   call onInt(n) with IP after the instruction (at it, for a fault). The host decides: it does the service itself
+ *   or it enters the program's vector.
+ *
+ * Why a separate file: the instruction set is one job. `machine.ts` puts the PC around it.
+ */
 
+/** The FLAGS bits. */
 export const CF = 0x0001, PF = 0x0004, AF = 0x0010, ZF = 0x0040, SF = 0x0080;
 export const TF = 0x0100, IF = 0x0200, DF = 0x0400, OF = 0x0800;
-const FLAGS_WRITABLE = 0x7FD5;           // CF PF AF ZF SF TF IF DF OF IOPL NT
+/** The FLAGS bits that POPF can write: CF PF AF ZF SF TF IF DF OF IOPL NT. */
+const FLAGS_WRITABLE = 0x7FD5;
 
-// register indices (ModRM order)
+/** The indices of the 16-bit registers (ModRM order). */
 export const AX = 0, CX = 1, DX = 2, BX = 3, SP = 4, BP = 5, SI = 6, DI = 7;
+/** The indices of the segment registers. */
 export const ES = 0, CS = 1, SS = 2, DS = 3;
 
+/** The size of memory: 1 MB + 64 KB (the HMA). */
 export const MEM_SIZE = 0x110000;
 
+/** Byte -> PF when the byte has even parity. */
 const PARITY = new Uint8Array(256);
 for (let i = 0; i < 256; i++) {
   let b = i, p = 1;
@@ -27,66 +37,82 @@ for (let i = 0; i < 256; i++) {
   PARITY[i] = p ? PF : 0;
 }
 
+/** Thrown for an opcode that the interpreter does not have. */
 export class CpuFault extends Error {}
 
+/** The CPU: registers, memory and the interpreter. */
 export class Cpu {
   readonly mem = new Uint8Array(MEM_SIZE + 16);
   readonly r = new Uint16Array(8);
   readonly s = new Uint16Array(4);
   ip = 0;
   flags = 0x0002;
-  /** Instructions executed (each REP iteration counts as one, like Unicorn's code hook). */
+  /** The number of instructions done (each REP iteration counts as one, as the code hook of Unicorn). */
   icount = 0;
-  /** Set by a host callback to end run() after the current instruction (Unicorn's emu_stop). */
+  /** A host callback sets it to end run() after the current instruction (emu_stop of Unicorn). */
   stopRequested = false;
 
+  /** Called for INT n and CPU exceptions. */
   onInt: (n: number) => void = () => {};
+  /** Called for IN. */
   portIn: (port: number, size: 1 | 2) => number = () => 0xFF;
+  /** Called for OUT. */
   portOut: (port: number, size: 1 | 2, value: number) => void = () => {};
   /** Optional: called before each instruction (for traces). */
   onStep: ((cpu: Cpu) => void) | null = null;
 
-  // decode state of the current instruction
+  // The decode state of the current instruction.
   private segOv = -1;
-  private rep = 0;               // 0, 0xF2 (REPNE), 0xF3 (REP/REPE)
+  private rep = 0;               // 0, 0xF2 (REPNE), 0xF3 (REP/REPE).
   private startIp = 0;
   private mod = 0; private reg = 0; private rm = 0;
   private eaSeg = 0; private eaOff = 0;
 
-  // ---- memory ------------------------------------------------------------------------------
+  // ---- Memory ------------------------------------------------------------------------------
+  /** Reads or writes memory by linear address (r8, r16, w8, w16). Addresses past MEM_SIZE read 0. */
   r8(a: number): number { return a < MEM_SIZE ? this.mem[a] : 0; }
   r16(a: number): number { return this.r8(a) | (this.r8(a + 1) << 8); }
   w8(a: number, v: number) { if (a < MEM_SIZE) this.mem[a] = v; }
   w16(a: number, v: number) { this.w8(a, v & 0xFF); this.w8(a + 1, (v >> 8) & 0xFF); }
 
+  /** Gives the 8-bit register i (AL, CL, DL, BL, AH, CH, DH, BH). */
   get8(i: number): number { return i < 4 ? this.r[i] & 0xFF : this.r[i - 4] >> 8; }
+  /** Sets the 8-bit register i. */
   set8(i: number, v: number) {
     if (i < 4) this.r[i] = (this.r[i] & 0xFF00) | (v & 0xFF);
     else this.r[i - 4] = (this.r[i - 4] & 0x00FF) | ((v & 0xFF) << 8);
   }
 
+  /** Reads the next byte at CS:IP. */
   private fetch8(): number {
     const v = this.r8(this.s[CS] * 16 + this.ip);
     this.ip = (this.ip + 1) & 0xFFFF;
     return v;
   }
+  /** Reads the next word at CS:IP. */
   private fetch16(): number { const lo = this.fetch8(); return lo | (this.fetch8() << 8); }
+  /** Reads the next byte at CS:IP as a signed number. */
   private fetchS8(): number { const v = this.fetch8(); return v & 0x80 ? v - 0x100 : v; }
 
+  /** Pushes a word. */
   push(v: number) {
     this.r[SP] = (this.r[SP] - 2) & 0xFFFF;
     this.w16(this.s[SS] * 16 + this.r[SP], v);
   }
+  /** Pops a word. */
   pop(): number {
     const v = this.r16(this.s[SS] * 16 + this.r[SP]);
     this.r[SP] = (this.r[SP] + 2) & 0xFFFF;
     return v;
   }
 
+  /** Sets or clears a flag. */
   setFlag(mask: number, on: boolean) { this.flags = on ? this.flags | mask : this.flags & ~mask; }
+  /** Writes FLAGS as POPF does. */
   writeFlags(v: number) { this.flags = (v & FLAGS_WRITABLE) | 0x0002; }
 
   // ---- ModRM ---------------------------------------------------------------------------------
+  /** Decodes the ModRM byte and the effective address. */
   private modrm() {
     const b = this.fetch8();
     this.mod = b >> 6; this.reg = (b >> 3) & 7; this.rm = b & 7;
@@ -108,7 +134,9 @@ export class Cpu {
     this.eaOff = off & 0xFFFF;
     this.eaSeg = this.segOv >= 0 ? this.segOv : seg;
   }
+  /** Gives the linear effective address. */
   private ea(): number { return this.s[this.eaSeg] * 16 + this.eaOff; }
+  /** Reads or writes the r/m operand or the reg operand (8 or 16 bits). */
   private rmRead8(): number { return this.mod === 3 ? this.get8(this.rm) : this.r8(this.ea()); }
   private rmRead16(): number { return this.mod === 3 ? this.r[this.rm] : this.r16(this.ea()); }
   private rmWrite8(v: number) { if (this.mod === 3) this.set8(this.rm, v); else this.w8(this.ea(), v); }
@@ -117,16 +145,20 @@ export class Cpu {
   private rmWrite(w: boolean, v: number) { if (w) this.rmWrite16(v); else this.rmWrite8(v); }
   private regRead(w: boolean) { return w ? this.r[this.reg] : this.get8(this.reg); }
   private regWrite(w: boolean, v: number) { if (w) this.r[this.reg] = v & 0xFFFF; else this.set8(this.reg, v); }
+  /** Gives the data segment (DS, or the override). */
   private dataSeg(): number { return this.s[this.segOv >= 0 ? this.segOv : DS]; }
 
-  // ---- flags / ALU -----------------------------------------------------------------------------
+  // ---- Flags and ALU -----------------------------------------------------------------------------
+  /** Gives SF, ZF and PF of a result. */
   private szp(res: number, bits: number): number {
     const mask = bits === 8 ? 0xFF : 0xFFFF;
     res &= mask;
     return (res === 0 ? ZF : 0) | (res & (bits === 8 ? 0x80 : 0x8000) ? SF : 0) | PARITY[res & 0xFF];
   }
+  /** Sets the arithmetic flags. */
   private setArith(f: number) { this.flags = (this.flags & ~(CF | PF | AF | ZF | SF | OF)) | f; }
 
+  /** Adds with carry `c` and sets the flags. */
   private add(a: number, b: number, c: number, bits: number): number {
     const mask = bits === 8 ? 0xFF : 0xFFFF, sign = bits === 8 ? 0x80 : 0x8000;
     const res = a + b + c;
@@ -135,6 +167,7 @@ export class Cpu {
       ((a ^ r) & (b ^ r) & sign ? OF : 0));
     return r;
   }
+  /** Subtracts with borrow `c` and sets the flags. */
   private sub(a: number, b: number, c: number, bits: number): number {
     const mask = bits === 8 ? 0xFF : 0xFFFF, sign = bits === 8 ? 0x80 : 0x8000;
     const res = a - b - c;
@@ -143,10 +176,12 @@ export class Cpu {
       ((a ^ b) & (a ^ r) & sign ? OF : 0));
     return r;
   }
+  /** Sets the flags of a logic result (CF=OF=AF=0). */
   private logic(r: number, bits: number): number {
     this.setArith(this.szp(r, bits));
     return r & (bits === 8 ? 0xFF : 0xFFFF);
   }
+  /** Does ALU operation `op` (ADD OR ADC SBB AND SUB XOR CMP). */
   private alu(op: number, a: number, b: number, bits: number): number {
     switch (op) {
       case 0: return this.add(a, b, 0, bits);
@@ -156,9 +191,10 @@ export class Cpu {
       case 4: return this.logic(a & b, bits);
       case 5: return this.sub(a, b, 0, bits);
       case 6: return this.logic(a ^ b, bits);
-      default: this.sub(a, b, 0, bits); return a;      // CMP
+      default: this.sub(a, b, 0, bits); return a;      // CMP.
     }
   }
+  /** Increments or decrements; CF does not change. */
   private inc(a: number, bits: number, d: number): number {
     const cf = this.flags & CF;
     const r = d > 0 ? this.add(a, 1, 0, bits) : this.sub(a, 1, 0, bits);
@@ -166,7 +202,7 @@ export class Cpu {
     return r;
   }
 
-  /** Shift/rotate group (C0/C1/D0-D3): op = ModRM reg field. */
+  /** Does the shift/rotate group (C0/C1/D0-D3): op = the ModRM reg field. */
   private shift(op: number, v: number, count: number, bits: number): number {
     count &= 0x1F;
     if (count === 0) return v;
@@ -208,7 +244,7 @@ export class Cpu {
         of = msb((src & mask) ^ r);
         break;
       }
-      default: {                                          // SAR
+      default: {                                          // SAR.
         const sv = v & (1 << top) ? v - (1 << bits) : v;
         const src = sv >> Math.min(count - 1, 31);
         r = (src >> 1) & mask;
@@ -220,10 +256,12 @@ export class Cpu {
     return r;
   }
 
+  /** Sets the flags after MUL or IMUL. */
   private mulFlags(low: number, carry: boolean, bits: number) {
     this.setArith(this.szp(low, bits) | (carry ? CF | OF : 0));
   }
 
+  /** Gives the result of condition code `c` (Jcc). */
   private cond(c: number): boolean {
     const f = this.flags;
     let v: boolean;
@@ -240,13 +278,14 @@ export class Cpu {
     return c & 1 ? !v : v;
   }
 
+  /** Raises CPU exception n with IP at the instruction. */
   private fault(n: number) {
     this.ip = this.startIp;
     this.onInt(n);
   }
 
-  // ---- string instructions ----------------------------------------------------------------------
-  /** One iteration (or the whole instruction without REP). Returns after re-pointing IP for REP. */
+  // ---- String instructions ----------------------------------------------------------------------
+  /** Does one iteration (or the whole instruction without REP). For REP, it sets IP back to the instruction. */
   private string(op: number) {
     const w = (op & 1) === 1, size = w ? 2 : 1;
     const r = this.r;
@@ -270,13 +309,13 @@ export class Cpu {
     if (!this.rep) return;
     r[CX]--;
     if (cmp && ((this.rep === 0xF3) !== !!(this.flags & ZF))) return;
-    // QEMU runs each iteration as a new instruction and tests CX = 0 only on entry, so the
-    // last iteration is followed by one more (empty) execution, as Unicorn's code hook shows
+    // QEMU runs each iteration as a new instruction and tests CX = 0 only on entry. Thus one more (empty) execution
+    // follows the last iteration, as the code hook of Unicorn shows.
     this.ip = this.startIp;
   }
 
-  // ---- execution ------------------------------------------------------------------------------------
-  /** Execute up to `count` instructions; stops early when a callback sets stopRequested. */
+  // ---- Execution ------------------------------------------------------------------------------------
+  /** Runs up to `count` instructions. It stops early when a callback sets stopRequested. */
   run(count: number): number {
     this.stopRequested = false;
     const start = this.icount;
@@ -290,6 +329,7 @@ export class Cpu {
     return this.icount - start;
   }
 
+  /** Runs one instruction. */
   step() {
     const r = this.r, s = this.s;
     this.startIp = this.ip;
@@ -303,7 +343,7 @@ export class Cpu {
       else if (op !== 0xF0) break;
     }
 
-    if (op < 0x40 && (op & 7) < 6) {                    // ALU group
+    if (op < 0x40 && (op & 7) < 6) {                    // ALU group.
       const aop = op >> 3, w = (op & 1) === 1, bits = w ? 16 : 8;
       switch (op & 7) {
         case 0: case 1: { this.modrm(); const v = this.alu(aop, this.rmRead(w), this.regRead(w), bits); if (aop !== 7) this.rmWrite(w, v); return; }
@@ -458,6 +498,7 @@ export class Cpu {
     throw new CpuFault(`unimplemented opcode ${op.toString(16).padStart(2, '0')} at ${this.where()}`);
   }
 
+  /** Does group 3 (TEST, NOT, NEG, MUL, IMUL, DIV, IDIV). */
   private grp3(w: boolean) {
     const r = this.r;
     this.modrm();
@@ -519,6 +560,7 @@ export class Cpu {
     }
   }
 
+  /** Does group 5 (INC, DEC, CALL, JMP, PUSH on r/m16). */
   private grp5() {
     const r = this.r, s = this.s;
     this.modrm();
@@ -535,6 +577,7 @@ export class Cpu {
     throw new CpuFault(`bad FF /7 at ${this.where()}`);
   }
 
+  /** Does DAA or DAS. */
   private daa(sub: boolean) {
     let al = this.r[AX] & 0xFF;
     const oldAl = al, oldCf = this.flags & CF;
@@ -545,6 +588,7 @@ export class Cpu {
     this.flags = (this.flags & ~(CF | PF | AF | ZF | SF)) | (cf ? CF : 0) | af | this.szp(al, 8);
   }
 
+  /** Does AAA or AAS. */
   private aaa(sub: boolean) {
     const r = this.r;
     if ((r[AX] & 0x0F) > 9 || this.flags & AF) {
@@ -555,6 +599,7 @@ export class Cpu {
     this.set8(0, r[AX] & 0x0F);
   }
 
+  /** Gives CS:IP of the instruction, for error texts. */
   where(): string {
     const h = (v: number) => v.toString(16).padStart(4, '0');
     return `${h(this.s[CS])}:${h(this.startIp)}`;

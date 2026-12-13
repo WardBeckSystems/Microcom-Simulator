@@ -1,5 +1,11 @@
-// 'Recently said' screen in the old vent grille: the focused segment (who, when, caption with word
-// highlight while replaying), the latest items, and a 10-minute scrubber with unread/missed markers.
+/**
+ * The 'recently said' screen in the old vent grille.
+ *
+ * - It shows the focused segment: who, when, and the caption with the word highlight during the replay.
+ * - It shows the latest items, and a 10-minute scrubber with unread and missed markers.
+ *
+ * Why a separate file: the screen is one job, apart from its pure mathematics (`history.ts`). `view.ts` mounts it.
+ */
 import { r2, svg } from '../matrix/panelSvg';
 import type { Store } from '../matrix/store';
 import type { SaidItem } from '../matrix/types';
@@ -8,25 +14,29 @@ import {
   type ReadState,
 } from './history';
 
+/** The settings of a screen. */
 export interface ScreenOpts {
-  /** station whose screen this is (said to / by it); producer screens show the whole production */
+  /** The station of this screen (said to it or by it). A producer screen shows the whole production. */
   gid: number;
   producer: boolean;
   facility: () => number;
-  /** WAV URL of a segment */
+  /** Gives the WAV URL of a segment. */
   clipUrl: (id: number) => string | Promise<string>;
 }
 
+/** The width of the focus area, in screen units. */
 const W_FOCUS = 190;
+/** The number of scrubber rows. */
 const LANES = 3;
 
+/** The 'recently said' screen of one panel. Why: the panel lists and plays what was said to it. */
 export class SaidScreen {
   private el: SVGSVGElement | null = null;
   private w = 282; private h = 50;
   items: SaidItem[] = [];
-  /** focused item id; null = follow the newest */
+  /** The id of the focused item; null = follow the newest. */
   focus: number | null = null;
-  /** scrub cursor time; null = live (right edge) */
+  /** The time of the scrub cursor; null = live (right edge). */
   cursor: number | null = null;
   rs: ReadState;
   private audio: HTMLAudioElement | null = null;
@@ -40,14 +50,18 @@ export class SaidScreen {
     this.rs = { seen: new Set(this.loadSeen()), missed: new Set() };
   }
 
+  /** The localStorage key of the seen set of this station. */
   private get storeKey() { return `m26-seen-${this.o.gid}`; }
+  /** Reads the seen set from localStorage. */
   private loadSeen(): string[] {
     try { return JSON.parse(localStorage.getItem(this.storeKey) ?? '[]'); } catch { return []; }
   }
+  /** Writes the last 400 seen keys to localStorage. */
   private saveSeen() {
-    try { localStorage.setItem(this.storeKey, JSON.stringify([...this.rs.seen].slice(-400))); } catch { /* ignore */ }
+    try { localStorage.setItem(this.storeKey, JSON.stringify([...this.rs.seen].slice(-400))); } catch { /* Ignore the error. */ }
   }
 
+  /** Attaches the screen to its SVG element and starts the redraw timer. */
   mount(el: SVGSVGElement) {
     this.el = el;
     const vb = el.viewBox.baseVal;
@@ -57,6 +71,7 @@ export class SaidScreen {
     this.refresh();
   }
 
+  /** Stops the timers and the audio. */
   dispose() {
     this.stop();
     if (this.tick) clearInterval(this.tick);
@@ -66,30 +81,33 @@ export class SaidScreen {
 
   private now() { return Date.now() / 1000; }
 
+  /** Gives true for an item of this screen. */
   private pred = (it: SaidItem) => {
     if (!this.o.producer) return it.src === this.o.gid || it.dsts.includes(this.o.gid);
     const f = this.o.facility();
     return this.store.facilityOf(it.src) === f || it.dsts.some(d => this.store.facilityOf(d) === f);
   };
 
-  /** Re-read items from the store (after history/said messages). */
+  /** Reads the items from the store again (after history and said messages). */
   refresh() {
     this.items = itemsFor(this.store.said.values(), this.pred, this.now());
     if (this.focus !== null && !this.items.some(i => i.id === this.focus)) this.focus = null;
     this.render();
   }
 
-  /** A live segment arrived: note it as missed when nobody was listening. */
+  /** Notes a live segment that came in: it is missed when nobody listened. */
   noteLive(it: SaidItem, heardLive: boolean) {
     if (!heardLive && it.src !== this.o.gid) this.rs.missed.add(itemKey(it));
   }
 
+  /** Gives the focused item, or the newest. */
   private focused(): SaidItem | null {
     if (this.focus !== null) return this.items.find(i => i.id === this.focus) ?? null;
     for (let i = this.items.length - 1; i >= 0; i--) if (this.items[i].src !== this.o.gid || this.o.producer) return this.items[i];
     return this.items[this.items.length - 1] ?? null;
   }
 
+  /** Marks an item as seen after `delay` ms. */
   private markSeen(it: SaidItem | null, delay = 1500) {
     if (this.seenTimer) clearTimeout(this.seenTimer);
     if (!it) return;
@@ -103,6 +121,7 @@ export class SaidScreen {
 
   onChange: (() => void) | null = null;
 
+  /** Marks all the items as seen (ACK key). */
   ackAll() {
     for (const it of this.items) this.rs.seen.add(itemKey(it));
     this.saveSeen();
@@ -110,6 +129,7 @@ export class SaidScreen {
     this.onChange?.();
   }
 
+  /** Focuses an item (null = follow the newest). */
   select(id: number | null) {
     this.focus = id;
     const it = this.focused();
@@ -119,7 +139,7 @@ export class SaidScreen {
     this.render();
   }
 
-  /** Step through items (keypad/arrow), -1 = older. */
+  /** Steps through the items (keypad or arrow); -1 = older. */
   step(d: number) {
     if (!this.items.length) return;
     const cur = this.focused();
@@ -128,6 +148,7 @@ export class SaidScreen {
     this.select(this.items[i].id);
   }
 
+  /** Plays the focused (or given) item, or stops it. */
   togglePlay(id?: number) {
     const it = id !== undefined ? this.items.find(i => i.id === id) : this.focused();
     if (!it) return;
@@ -161,6 +182,7 @@ export class SaidScreen {
     this.render();
   }
 
+  /** Stops the replay. */
   stop(keepStatus = false) {
     cancelAnimationFrame(this.raf);
     if (this.audio) { this.audio.pause(); this.audio.src = ''; }
@@ -172,7 +194,8 @@ export class SaidScreen {
 
   get playTime(): number { return this.audio?.currentTime ?? 0; }
 
-  // ---- interaction --------------------------------------------------------------------------------
+  // ---- Interaction --------------------------------------------------------------------------------
+  /** Gives the pointer position in screen units. */
   private toLocal(e: PointerEvent): { x: number; y: number } {
     const m = this.el!.getScreenCTM();
     if (!m) return { x: 0, y: 0 };
@@ -180,6 +203,7 @@ export class SaidScreen {
     return { x: p.x, y: p.y };
   }
 
+  /** Handles a pointer on the screen: scrub, or click a bar to play it. */
   private pointer(e: PointerEvent) {
     if (!this.el) return;
     const p = this.toLocal(e);
@@ -195,7 +219,7 @@ export class SaidScreen {
       return;
     }
     if (p.y < this.h - 15) return;
-    // scrubber: drag to scrub, click a bar to play it
+    // Scrubber: drag to scrub, click a bar to play it.
     e.preventDefault();
     this.el.setPointerCapture(e.pointerId);
     const x0 = 6, w = this.w - 12;
@@ -223,18 +247,21 @@ export class SaidScreen {
     this.el.addEventListener('pointerup', up);
   }
 
-  // ---- drawing ------------------------------------------------------------------------------------
+  // ---- Drawing ------------------------------------------------------------------------------------
+  /** Gives the emoji, name, role and mnemonic of a station. */
   private who(gid: number): { emoji: string; name: string; role: string; mn: string } {
     const m = this.store.personOf(gid);
     const p = this.store.port(gid);
     return { emoji: m.emoji ?? '', name: m.name ?? (p?.mnemonic.trim() || p?.label || `#${gid}`), role: m.role ?? '', mn: p?.mnemonic.trim() ?? '' };
   }
 
+  /** Gives a short name of a station. */
   private short(gid: number): string {
     const w = this.who(gid);
     return w.name.split(' ')[0];
   }
 
+  /** Draws the screen. */
   render() {
     const el = this.el;
     if (!el) return;
@@ -242,7 +269,7 @@ export class SaidScreen {
     const W = this.w, H = this.h;
     const kids: SVGElement[] = [svg('rect', { x: 0, y: 0, width: W, height: H, class: 'm26-scr-bg' })];
     const c = counts(this.items, this.rs, this.o.producer ? undefined : this.o.gid);
-    // header
+    // Header.
     kids.push(svg('text', { x: 3, y: 5, class: 'm26-scr-h' }, this.o.producer ? 'PRODUCTION · EVERYTHING SAID' : 'RECENTLY SAID TO YOU'));
     let hx = this.o.producer ? 62 : 50;
     const badge = (txt: string, cls: string, act?: string) => {
@@ -259,7 +286,7 @@ export class SaidScreen {
     kids.push(svg('g', { 'data-act': 'live', class: 'm26-btn' },
       svg('text', { x: W - 3, y: 5, class: `m26-scr-h ${live ? 'm26-live' : ''}`, 'text-anchor': 'end' },
         this.playing ? `▶ REPLAY ${this.status}` : live ? '● LIVE' : `◀ ${agoLabel(now - (this.cursor ?? now))} · LIVE ▸`)));
-    // focused item
+    // Focused item.
     const f = this.focused();
     if (!f) {
       kids.push(svg('text', { x: 3, y: 17, class: 'm26-cap dim' }, this.o.producer
@@ -275,7 +302,7 @@ export class SaidScreen {
         `${w.name}`, svg('tspan', { class: 'm26-role', dx: 1.5 }, `${w.role}${w.mn ? ` (${w.mn})` : ''}${dst}`),
         svg('tspan', { class: 'm26-ago', dx: 2 }, `${agoLabel(now - f.t1)} · ${(f.t1 - f.t0).toFixed(1)} s`),
         ...(unread ? [svg('tspan', { class: 'm26-newtag', dx: 1.5 }, this.rs.missed.has(itemKey(f)) ? 'MISSED' : 'NEW')] : [])));
-      // play button
+      // Play button.
       const pl = this.playing === f.id;
       kids.push(svg('g', { 'data-act': 'play', 'data-id': f.id, class: 'm26-btn' },
         svg('circle', { cx: W_FOCUS - 4, cy: 10.3, r: 3.2, class: 'm26-play' }),
@@ -294,7 +321,7 @@ export class SaidScreen {
         wrap(txt, cw, 3).forEach((ln, li) => kids.push(svg('text', { x: 3, y: r2(19 + li * 5.6), class: `m26-cap${f.text ? '' : ' dim'}` }, ln)));
       }
     }
-    // latest list (right column)
+    // Latest list (right column).
     kids.push(svg('line', { x1: W_FOCUS + 1, y1: 7.5, x2: W_FOCUS + 1, y2: H - 16, class: 'm26-rule' }));
     const recent = this.items.slice(-5).reverse();
     const lw = Math.floor((W - W_FOCUS - 5) / (2.8 * 0.56));
@@ -309,7 +336,7 @@ export class SaidScreen {
         svg('rect', { x: W_FOCUS + 2.5, y: r2(8 + i * 5.3), width: W - W_FOCUS - 4, height: 5, rx: 0.8, class: 'm26-row-bg' }),
         svg('text', { x: W_FOCUS + 4, y: r2(11.8 + i * 5.3), class: 'm26-row-t' }, `${missed ? '! ' : unread ? '• ' : ''}${w.emoji} ${txt}`)));
     });
-    // scrubber
+    // Scrubber.
     const x0 = 6, sw = W - 12, ty = H - 14;
     kids.push(svg('rect', { x: x0 - 1, y: ty - 0.5, width: sw + 2, height: 9.5, rx: 1, class: 'm26-scrub-bg' }));
     for (let m = 0; m <= 10; m++) {

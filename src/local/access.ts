@@ -1,18 +1,30 @@
-// Who may do what (port of mcommatrix/access.py). Everything in this browser is the local operator
-// (as loopback is for the Python server); a link carrying a panel token (?k=) is limited to that panel.
-// Tokens are HMACs of the port number with a per-installation secret kept in the engine's storage.
+/**
+ * The access rules: who can do what (the port of mcommatrix/access.py).
+ *
+ * - Each client in this browser is the local operator, as loopback is for the Python server.
+ * - A link with a panel token (?k=) can operate only that panel.
+ * - A token is an HMAC of the port number, with a secret of this installation in the engine's storage.
+ *
+ * Why a separate file: access is one job. `host.ts` makes the tokens and checks each request.
+ */
 
+/** The role of a client: the operator (admin), or one panel (gid). */
 export interface Role { admin: boolean; gid: number | null }
+/** The operator role. Why: each client in this browser is the operator by default. */
 export const ADMIN: Role = { admin: true, gid: null };
+/** Gives true when role `r` can operate port `gid`. Why: a panel link can operate only its panel. */
 export const mayOperate = (r: Role, gid: number) => r.admin || r.gid === gid;
 
+/** Gives base64url without padding. Why: the tokens go into URLs. */
 const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
+/** The tokens of this installation. Why: the host gives panel links and reads the role of each client. */
 export class Access {
   private byToken = new Map<string, number>();
   private tokens: string[] = [];
   private adminTok = '';
 
+  /** Makes the tokens for `ports` panels and the admin from `secret`. Why: the host makes them once at start. */
   static async create(secret: Uint8Array, ports: number): Promise<Access> {
     const a = new Access();
     const key = await crypto.subtle.importKey('raw', secret as BufferSource, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -23,10 +35,12 @@ export class Access {
     return a;
   }
 
+  /** Gives the token of panel `gid`. Why: the matrix page makes panel links with it. */
   panelToken(gid: number): string { return this.tokens[gid - 1]; }
+  /** Gives the admin token. */
   adminToken(): string { return this.adminTok; }
 
-  /** This browser is the local operator; a valid panel token narrows the role to that panel. */
+  /** Gives the role of a token. This browser is the local operator; a valid panel token limits the role to that panel. */
   role(token: string | null): Role {
     if (token) {
       if (token === this.adminTok) return ADMIN;
@@ -37,6 +51,7 @@ export class Access {
   }
 }
 
+/** Makes a new random secret of 32 bytes. Why: a new installation needs its own secret. */
 export function newSecret(): Uint8Array {
   return crypto.getRandomValues(new Uint8Array(32));
 }

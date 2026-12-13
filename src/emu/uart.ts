@@ -1,34 +1,44 @@
-// 8250/16450 UART with pluggable back-ends and a byte-level traffic log (port of mcomtui/uart.py).
+/**
+ * The 8250/16450 UART with back-ends that plug in, and a traffic log of each byte (the port of mcomtui/uart.py).
+ *
+ * Why a separate file: the serial port is one job. `pc.ts` makes COM1 and COM2; `link.ts` and `sim.ts` give back-ends.
+ */
 import type { Clock, Machine } from './machine';
 
+/** The register bits of the UART. */
 const LCR_DLAB = 0x80;
 const LSR_DR = 0x01, LSR_THRE = 0x20, LSR_TEMT = 0x40;
+/** The modem status bits. Why: the back-ends give these bits. */
 export const MSR_CTS = 0x10, MSR_DSR = 0x20, MSR_RI = 0x40, MSR_DCD = 0x80;
+/** LCR parity bits -> letter. */
 const PARITY: Record<number, string> = { 0: 'N', 1: 'O', 3: 'E', 5: 'M', 7: 'S' };
 
-/** What is plugged into the serial port. */
+/** What is plugged into the serial port. Why: the UART does not know if it talks to the engine or the simulator. */
 export interface Backend {
   name: string;
   write(data: Uint8Array): void;
   read(): Uint8Array;
-  modem(): number;                 // MSR status bits (CTS/DSR/DCD/RI)
+  modem(): number;                 // The MSR status bits (CTS/DSR/DCD/RI).
   configure?(baud: number, bits: number, parity: string, stop: number): void;
   close?(): void;
 }
 
+/** Gives a back-end with nothing plugged in. */
 export const nullBackend = (): Backend => ({
   name: 'none', write() {}, read: () => new Uint8Array(0), modem: () => 0,
 });
 
-/** serial.log lines: time, direction, up to 16 bytes as hex and text. */
+/** Writes the lines of serial.log: time, direction, up to 16 bytes as hex and text. Why: the page shows the serial traffic. */
 export class TrafficLog {
   private dir: string | null = null;
   private line: number[] = [];
   readonly t0: number;
   constructor(readonly clock: Clock, readonly out: (line: string) => void) { this.t0 = clock.now(); }
 
+  /** Gives the time since the start, in s. */
   private stamp() { return (this.clock.now() - this.t0).toFixed(3).padStart(10); }
 
+  /** Adds bytes in one direction; a change of direction or 16 bytes ends the line. */
   add(direction: string, data: Uint8Array) {
     if (direction !== this.dir || this.line.length >= 16) {
       this.flush();
@@ -36,10 +46,12 @@ export class TrafficLog {
     }
     this.line.push(...data);
   }
+  /** Writes a note line. */
   note(text: string) {
     this.flush();
     this.out(`${this.stamp()}  --  ${text}`);
   }
+  /** Writes the open line. */
   flush() {
     if (!this.line.length) return;
     const hexs = this.line.map(b => b.toString(16).padStart(2, '0')).join(' ');
@@ -49,14 +61,16 @@ export class TrafficLog {
   }
 }
 
+/** One UART (COM1 or COM2). */
 export class Uart {
-  private dll = 12; private dlm = 0;         // 9600 baud
+  private dll = 12; private dlm = 0;         // 9600 baud.
   private ier = 0; private lcr = 0; private mcr = 0; private scr = 0;
   private readonly rx: number[] = [];
   private lastMsr = 0;
   private thrEmptyPending = false;
   private config = '';
 
+  /** Connects the 8 registers at `base` to the machine's ports. */
   constructor(readonly m: Machine, readonly base: number, readonly irqInt: number, public backend: Backend,
               readonly log: TrafficLog, readonly name: string) {
     for (let i = 0; i < 8; i++) {
@@ -65,6 +79,7 @@ export class Uart {
     }
   }
 
+  /** Reads register r. */
   readReg(r: number): number {
     switch (r) {
       case 0: {
@@ -90,11 +105,12 @@ export class Uart {
     }
   }
 
+  /** Writes register r. */
   writeReg(r: number, v: number) {
     if (r === 0) {
       if (this.lcr & LCR_DLAB) { this.dll = v; this.reconfigure(); return; }
       this.log.add('TX', Uint8Array.of(v));
-      if (this.mcr & 0x10) this.rx.push(v);              // loopback mode
+      if (this.mcr & 0x10) this.rx.push(v);              // Loopback mode.
       else this.backend.write(Uint8Array.of(v));
       this.thrEmptyPending = true;
       if (this.ier & 2) this.m.raiseIrq(this.irqInt);
@@ -106,17 +122,20 @@ export class Uart {
     else if (r === 7) this.scr = v;
   }
 
+  /** Gives the modem status (from the back-end, or the loopback). */
   private msr(): number {
     let cur: number;
-    if (this.mcr & 0x10) {                                 // loopback: RTS->CTS, DTR->DSR, OUT1->RI, OUT2->DCD
+    if (this.mcr & 0x10) {                                 // Loopback: RTS->CTS, DTR->DSR, OUT1->RI, OUT2->DCD.
       cur = (this.mcr & 2 ? MSR_CTS : 0) | (this.mcr & 1 ? MSR_DSR : 0) | (this.mcr & 4 ? MSR_RI : 0) | (this.mcr & 8 ? MSR_DCD : 0);
     } else cur = this.backend.modem();
     const delta = ((cur ^ this.lastMsr) >> 4) & 0x0F;
     this.lastMsr = cur;
     return cur | delta;
   }
+  /** Gives true when a delta bit of the modem status is set. */
   private msrChanged() { return !!(this.msr() & 0x0F); }
 
+  /** Tells the back-end and the log the new line settings. */
   private reconfigure() {
     const div = (this.dlm << 8) | this.dll;
     if (!div) return;
@@ -132,12 +151,14 @@ export class Uart {
     }
   }
 
-  // ---- BIOS INT 14h (what MCOM.EXE actually uses, via _bios_serialcom) ----------------------
+  // ---- BIOS INT 14h (MCOM.EXE uses this, through _bios_serialcom) ----------------------
+  /** The baud rates of INT 14h, by code. */
   private static readonly BIOS_BAUDS = [110, 150, 300, 600, 1200, 2400, 4800, 9600];
 
+  /** Handles INT 14h for this port. Why: MCOM.EXE uses the BIOS, not the registers. */
   bios(m: Machine) {
     const ah = m.get8('ah'), al = m.get8('al');
-    if (ah === 0) {                                        // init: AL = baud<<5 | parity<<3 | stop<<2 | len
+    if (ah === 0) {                                        // Init: AL = baud<<5 | parity<<3 | stop<<2 | len.
       const div = Math.floor(115200 / Uart.BIOS_BAUDS[al >> 5]);
       this.lcr = 0x80;
       this.writeReg(0, div & 0xFF);
@@ -161,6 +182,7 @@ export class Uart {
     m.set8('al', this.msr());
   }
 
+  /** Reads the back-end and raises the IRQ when bytes came. Why: the host loop calls it each step. */
   poll() {
     const data = this.backend.read();
     if (data.length) {

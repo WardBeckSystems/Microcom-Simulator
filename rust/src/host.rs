@@ -1,7 +1,14 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The front door of the engine: hello, snapshot, request handling (`handle`), the per-panel view
-//! (`station_view`), persistence, and the operator connections the HTTP routes carry (open / send /
-//! poll / close), each with its own queue of broadcasts.
+//! The front door of the engine.
+//!
+//! - It sends hello and the snapshot, and it handles the requests (`handle`).
+//! - It filters the messages for one panel (`station_view`).
+//! - It loads and saves the state (microcom.json).
+//! - It keeps the operator connections that the HTTP routes carry (open / send / poll / close). Each connection has
+//!   its own queue of broadcasts.
+//!
+//! Why a separate file: the sessions are one job, apart from the matrix (`engine.rs`). It is the Rust copy of the
+//! request handling of the Python engine (server.py) and of src/local/host.ts. `lib.rs` and `plugin.rs` use it.
 
 use crate::demo;
 use crate::diff;
@@ -13,28 +20,35 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// Version of the message set, sent in 'hello' (the simulator's src/matrix/types.ts PROTOCOL).
+/// The version of the message set, sent in 'hello' (PROTOCOL in the simulator's src/matrix/types.ts).
+/// Why: a client checks that it speaks the same messages.
 pub const PROTOCOL: i64 = 1;
-/// A connection neither polled nor sent to for this long is dropped.
+/// The engine drops a connection that gets no poll and no send for this time. Why: closed browser tabs send no close.
 pub const IDLE: Duration = Duration::from_secs(150);
-/// The most a connection's queue holds; past it the queue is replaced by one fresh snapshot.
+/// The maximum length of the queue of a connection. A longer queue changes to one new snapshot.
+/// Why: a slow client must not fill the memory.
 pub const QUEUE_CAP: usize = 500;
 
-/// Requests of the browser engine this engine does not carry (audio, proximity, history, the serial
-/// FacilityLink, MCOM file import, panel links).
+/// The requests of the browser engine that this engine does not do (audio, proximity, history, the serial
+/// FacilityLink, MCOM file import, panel links). Why: the engine answers them with a clear error.
 pub const NOT_PORTED: [&str; 7] = ["audio", "history", "heard", "near", "panellink", "fault", "import"];
+/// The requests that a panel-link client can send. Why: a panel must not change the configuration.
 const STATION_OPS: [&str; 8] = ["key", "station", "panellink", "talent", "meta", "history", "heard", "near"];
+/// The panel models that see their whole production. Why: a producer panel shows all its production's ports.
 const PRODUCER_MODELS: [&str; 1] = ["M2026P"];
 
+/// The role of a client: an operator (admin) or one panel (gid). Why: `handle` limits a panel to its own requests.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Role {
     pub admin: bool,
     pub gid: Option<i64>,
 }
 
+/// The operator role. Why: the HTTP connections of the MicroCOM III screen are operators.
 pub const ADMIN: Role = Role { admin: true, gid: None };
 
-/// Ports a panel may observe: its own, or its whole production for a producer panel.
+/// Gives the ports that a panel can see: its own port, or its whole production for a producer panel.
+/// Why: `station_view` filters the messages to these ports.
 pub fn view_scope(engine: &Engine, gid: i64) -> HashSet<i64> {
     if engine.panel_models.get(&gid).map(|m| PRODUCER_MODELS.contains(&m.as_str())).unwrap_or(false) {
         if let Ok(p) = engine.profile.port(gid) {
@@ -46,7 +60,8 @@ pub fn view_scope(engine: &Engine, gid: i64) -> HashSet<i64> {
     HashSet::from([gid])
 }
 
-/// What a panel-link client may see of a message (None: nothing).
+/// Gives the part of a message that a panel-link client can see, or None for nothing.
+/// Why: a panel must not get the data of other panels.
 pub fn station_view(msg: &Value, gid: i64, scope: &HashSet<i64>) -> Option<Value> {
     let t = msg.get("t").and_then(|t| t.as_str()).unwrap_or("");
     let route_ok = |r: &&Value| {
@@ -81,39 +96,47 @@ pub fn station_view(msg: &Value, gid: i64, scope: &HashSet<i64>) -> Option<Value
         "routes" => Some(json!({"t": "routes", "routes": list(msg.get("routes"), &route_ok), "relays": [],
             "active": list(msg.get("active"), &mine), "xt": [], "talent": in_scope(msg.get("talent"))})),
         "meta" | "facmeta" => Some(msg.clone()),
-        _ => None, // events, links: operator only
+        _ => None, // Events and links: for the operator only.
     }
 }
 
+/// One operator connection: its queue of broadcasts and the time of its last poll or send.
+/// Why: HTTP has no push, so the broadcasts wait in the queue until the next poll.
 struct Conn {
     queue: VecDeque<Value>,
     seen: Instant,
 }
 
+/// The engine with its connections and its state file. Why: one value holds all that the API needs.
 pub struct Host {
     pub engine: Engine,
     store: Option<PathBuf>,
     conns: BTreeMap<u64, Conn>,
     next_id: u64,
-    /// the venues' programming as built, facilities keyed (what microcom.json patches)
+    /// The venues' programming as built, with `facilities` keyed (microcom.json patches it).
     base: Value,
 }
 
-/// What microcom.json's patch is against: the venues' programming, this version of it.
+/// The name of the base of the patch in microcom.json: this version of the venues' programming.
+/// Why: a patch against another base must not be applied.
 pub const BASE: &str = "venues-1";
 
+/// Makes an error message {t: 'error', message}. Why: the client shows this message.
 fn err(message: impl Into<String>) -> Value {
     json!({"t": "error", "message": message.into()})
 }
 
 impl Host {
-    /// The engine: the venues' programming (built again every start), with what was changed on it from `store`
-    /// (microcom.json: {"base": BASE, "patch": …}, diff.rs). A file of the older whole state (32 productions, the
-    /// classic demo) is set aside as microcom.classic.json and the venues start clean.
+    /// Makes the engine: the venues' programming (built again at each start) with the changes from `store`
+    /// (microcom.json: {"base": BASE, "patch": …}, diff.rs).
+    ///
+    /// A file of the older whole state (32 productions, the classic demo) goes to microcom.classic.json, and the
+    /// venues start clean. Why: `lib.rs` makes the one engine of the Tap with it.
     pub fn new(store: Option<PathBuf>) -> Host {
         Self::with_profile(store, Profile::new())
     }
 
+    /// Makes the engine with a given profile. Why: the tests and the parity test use the classic profile.
     pub fn with_profile(store: Option<PathBuf>, profile: Profile) -> Host {
         let saved: Option<Value> = store
             .as_ref()
@@ -165,14 +188,16 @@ impl Host {
         host
     }
 
-    /// What was changed from the venues' programming (microcom.json, the .WBS): {"base", "patch"}.
+    /// Gives the changes from the venues' programming (microcom.json, the .WBS): {"base", "patch"}.
+    /// Why: `save` writes it, and the whole-console .WBS file holds it.
     pub fn saved(&self) -> Value {
         let now = diff::facilities_keyed(&self.engine.state());
         let patch = diff::diff(&now, &self.base).unwrap_or(json!({}));
         json!({"base": BASE, "patch": patch})
     }
 
-    /// Save what was changed (microcom.json), written whole then renamed into place.
+    /// Saves the changes to microcom.json. It writes a new file, then renames it into place.
+    /// Why: a crash during the write must not destroy the old file.
     pub fn save(&self) {
         let Some(path) = &self.store else { return };
         if let Some(dir) = path.parent() {
@@ -185,7 +210,8 @@ impl Host {
         }
     }
 
-    /// One request (server.py handle()): the direct reply, if any. Errors come back as {t:'error'}.
+    /// Handles one request (server.py handle()) and gives the direct reply, if there is one. Errors come back as {t:'error'}.
+    /// Why: each client message goes through this one function, as in the Python engine.
     pub fn handle(&mut self, role: Role, msg: &Value) -> Result<Option<Value>, String> {
         let t = msg.get("t").and_then(|t| t.as_str()).unwrap_or("undefined").to_string();
         let empty = Map::new();
@@ -242,8 +268,9 @@ impl Host {
                 e.set_ext_keys(gid, keys)?;
             }
             "mcrvenue" => {
-                // MASTER CONTROL picks the venue it controls (user, 2026-12-12: "the operator should be able to change
-                // venues for control"): its panel's extended keys go to that production's panels and talent
+                // MASTER CONTROL picks the venue that it controls (user, 2026-12-12: "the operator should be able to
+                // change venues for control"). The extended keys of its panel go to the panels and talent of that
+                // production.
                 let f = num("facility")?;
                 e.set_mcr_venue(f)?;
             }
@@ -257,7 +284,8 @@ impl Host {
         Ok(None)
     }
 
-    /// handle() with errors as the {t:'error', message} reply the client sees.
+    /// Calls handle() and gives an error as the {t:'error', message} reply that the client sees.
+    /// Why: `send` must always give the client an answer.
     pub fn request(&mut self, msg: &Value) -> Option<Value> {
         if !msg.is_object() {
             return Some(err("a message is a JSON object with a 't'"));
@@ -268,7 +296,8 @@ impl Host {
         }
     }
 
-    /// Hand what the engine published to every connection's queue.
+    /// Puts each message that the engine published into the queue of each connection.
+    /// Why: each operator must get each broadcast.
     pub fn distribute(&mut self) {
         let out = std::mem::take(&mut self.engine.outbox);
         if out.is_empty() {
@@ -278,7 +307,7 @@ impl Host {
         for c in self.conns.values_mut() {
             c.queue.extend(out.iter().cloned());
             if c.queue.len() > QUEUE_CAP {
-                // a forgotten client: everything it missed is in one fresh snapshot
+                // A client that does not poll: one new snapshot holds all that it missed.
                 let s = fresh.get_or_insert_with(|| json!({"t": "snapshot", "state": self.engine.snapshot()}));
                 c.queue.clear();
                 c.queue.push_back(s.clone());
@@ -286,7 +315,8 @@ impl Host {
         }
     }
 
-    /// The 150 ms ticker: configuration broadcasts, the delayed save, idle connections dropped.
+    /// Runs one tick (150 ms): configuration broadcasts, the delayed save, and the drop of idle connections.
+    /// Why: `lib.rs` calls it from the ticker thread.
     pub fn tick(&mut self) {
         if self.engine.tick() {
             self.save();
@@ -295,8 +325,8 @@ impl Host {
         self.conns.retain(|_, c| c.seen.elapsed() < IDLE);
     }
 
-    // ---- operator connections over HTTP -------------------------------------------------------
-    /// A new operator connection: its id, and hello + snapshot.
+    // ---- Operator connections over HTTP -------------------------------------------------------
+    /// Opens an operator connection and gives its id, and hello + snapshot. Why: POST /api/microcom/open.
     pub fn open(&mut self) -> (u64, Vec<Value>) {
         self.distribute();
         let id = self.next_id;
@@ -309,6 +339,8 @@ impl Host {
         (id, msgs)
     }
 
+    /// Gives the direct reply `first` (if any) and then the queue of connection `id`, and empties the queue.
+    /// Why: `send` and `poll` give the same list form.
     fn drain(&mut self, id: u64, first: Option<Value>) -> Option<Vec<Value>> {
         let c = self.conns.get_mut(&id)?;
         c.seen = Instant::now();
@@ -317,7 +349,8 @@ impl Host {
         Some(msgs)
     }
 
-    /// A client message on connection `id`: the direct reply first, then its queue (None: no such id).
+    /// Handles a client message on connection `id` and gives the direct reply first, then its queue (None: no such id).
+    /// Why: POST /api/microcom/send.
     pub fn send(&mut self, id: u64, data: &Value) -> Option<Vec<Value>> {
         if !self.conns.contains_key(&id) {
             return None;
@@ -335,17 +368,19 @@ impl Host {
         self.drain(id, reply)
     }
 
-    /// What is queued for connection `id` (None: no such id).
+    /// Gives the queue of connection `id` (None: no such id). Why: GET /api/microcom/poll.
     pub fn poll(&mut self, id: u64) -> Option<Vec<Value>> {
         self.distribute();
         self.drain(id, None)
     }
 
+    /// Closes connection `id`. Why: POST /api/microcom/close.
     pub fn close(&mut self, id: u64) -> bool {
         self.conns.remove(&id).is_some()
     }
 
-    /// The matrix as a device (GET /api/plugins): its ports, productions, routes and clients.
+    /// Gives the matrix as a device (GET /api/plugins): its ports, productions, routes and clients.
+    /// Why: the plugin list shows the state of the engine.
     pub fn device(&self) -> wbs_plugin::Device {
         let (routes, active) = counts(&self.engine);
         wbs_plugin::Device {
@@ -356,6 +391,7 @@ impl Host {
         }
     }
 
+    /// Gives the status of the engine. Why: GET /api/microcom.
     pub fn status(&self) -> Value {
         let (routes, active) = counts(&self.engine);
         json!({"ok": true, "ports": self.engine.profile.ports, "productions": self.engine.profile.facilities,
@@ -364,7 +400,7 @@ impl Host {
     }
 }
 
-/// The MicroCOM III matrix engine, not running yet.
+/// Gives the MicroCOM III matrix engine as a device that does not run yet. Why: `devices` must not load the engine.
 pub fn idle_device() -> wbs_plugin::Device {
     wbs_plugin::Device {
         id: "microcom".into(),
@@ -416,7 +452,7 @@ mod tests {
         assert_eq!(ts, ["event", "routes"]);
         let other = h.poll(b).unwrap();
         assert_eq!(other.len(), 2);
-        // a direct reply goes first, before the queue
+        // A direct reply goes first, before the queue.
         let msgs = h.send(a, &json!({"t": "setcfg", "facility": 0, "changes": {"bogus": 1}})).unwrap();
         assert_eq!(msgs[0], json!({"t": "error", "message": "unknown configuration field 'bogus'"}));
         let msgs = h.send(a, &json!({"t": "history", "gid": 2})).unwrap();
@@ -477,14 +513,14 @@ mod tests {
         assert_eq!(e.fac_meta[&0]["name"], json!(vs[0].name));
         assert_eq!(e.facilities[0].mnemonic[&1].trim(), vs[0].ports[0].0);
         assert_eq!(e.fac_meta[&149]["name"], "SPARE 150");
-        // SUB MIC and AUX: in every venue, sourced from the descending sweep, routed nowhere
+        // SUB MIC and AUX: in each venue, with the descending sweep as source, routed nowhere.
         for f in 0..vs.len() as i64 {
             assert_eq!(e.facilities[f as usize].mnemonic[&33].trim(), "SUBM");
             assert_eq!(e.facilities[f as usize].mnemonic[&34].trim(), "AUX");
             assert_eq!(e.meta[&(f * 64 + 33)]["source"], "SWEEP DN");
         }
         assert!(e.routes.is_empty(), "no audio routed to any venue");
-        // the saved file is only what changed: nothing yet
+        // The saved file holds only the changes: nothing yet.
         assert_eq!(h.saved(), json!({"base": BASE, "patch": {}}));
     }
 

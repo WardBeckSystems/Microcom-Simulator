@@ -1,17 +1,27 @@
-// The page side of the local engine: a WebSocket look-alike (openEngineSocket) and the frame link
-// byte stream (openFrameLink), both multiplexed over one MessagePort to the engine's SharedWorker.
-// Without SharedWorker support the engine runs inside this page instead (other tabs then have their own).
+/**
+ * The page side of the local engine: a WebSocket look-alike (openEngineSocket) and the byte stream of the frame
+ * link (openFrameLink). Both share one MessagePort to the SharedWorker of the engine.
+ *
+ * Without SharedWorker support, the engine runs in this page (the other tabs then have their own engine).
+ *
+ * Why a separate file: the page side of the transport is one job. `mode.ts`, `frameLink.ts` and the COMS face use it.
+ */
 import type { FrameLink } from './frameLink';
 import type { FromEngine, ToEngine } from './wire';
 
+/** The port to the engine, opened on first use. */
 let port: MessagePort | null = null;
+/** The next connection id on the port. */
 let nextId = 1;
+/** The message handler of each connection id. */
 const handlers = new Map<number, (m: FromEngine) => void>();
 
+/** Gives 'shared' when the browser has SharedWorker, else 'inpage'. */
 function engineKind(): 'shared' | 'inpage' {
   return typeof SharedWorker !== 'undefined' ? 'shared' : 'inpage';
 }
 
+/** Gives the port to the engine. The first call starts the worker (or the engine in this page) and the keep-alive ping. */
 function getPort(): MessagePort {
   if (port) return port;
   if (engineKind() === 'shared') {
@@ -32,15 +42,20 @@ function getPort(): MessagePort {
   return port;
 }
 
+/** Sends a message to the engine. */
 function post(m: ToEngine, transfer: Transferable[] = []) { getPort().postMessage(m, transfer); }
 
-/** How the local engine is running: one SharedWorker for all tabs, or inside this page. */
+/** Gives how the local engine runs: one SharedWorker for all tabs, or in this page. Why: the pages show it. */
 export const localEngineKind = engineKind;
 
+/** The readyState values of a WebSocket. */
 const CONNECTING = 0, OPEN = 1, CLOSING = 2, CLOSED = 3;
 
-/** WebSocket-compatible connection to the local engine (what server.py's /ws is to a real one).
- * The url's ?k= panel token (if any) selects the role, exactly as on the Python server. */
+/**
+ * A WebSocket-compatible connection to the local engine (as /ws of server.py is to a real engine).
+ * The ?k= panel token of the URL (if there is one) selects the role, as on the Python server.
+ * Why: the pages use one WebSocket API for both engines.
+ */
 export class LocalSocket {
   static readonly CONNECTING = CONNECTING;
   static readonly OPEN = OPEN;
@@ -61,11 +76,12 @@ export class LocalSocket {
   constructor(url: string) {
     this.url = url;
     let token: string | null = null;
-    try { token = new URL(url, location.href).searchParams.get('k'); } catch { /* no token */ }
+    try { token = new URL(url, location.href).searchParams.get('k'); } catch { /* No token. */ }
     handlers.set(this.id, m => this.onEngine(m));
     post({ k: 'open', id: this.id, token, page: location.href });
   }
 
+  /** Handles a message from the engine for this connection. */
   private onEngine(m: FromEngine) {
     if (m.k === 'open') {
       if (this.readyState !== CONNECTING) return;
@@ -80,6 +96,7 @@ export class LocalSocket {
     }
   }
 
+  /** Sends text or binary data to the engine, as WebSocket.send. */
   send(data: string | ArrayBuffer | ArrayBufferView) {
     if (this.readyState !== OPEN) throw new DOMException('LocalSocket is not open', 'InvalidStateError');
     if (typeof data === 'string') { post({ k: 'msg', id: this.id, data }); return; }
@@ -88,12 +105,14 @@ export class LocalSocket {
     post({ k: 'msg', id: this.id, data: buf }, [buf]);
   }
 
+  /** Closes the connection, as WebSocket.close. */
   close() {
     if (this.readyState >= CLOSING) return;
     post({ k: 'close', id: this.id });
     this.finish();
   }
 
+  /** Marks the connection closed and calls onclose. */
   private finish() {
     if (this.readyState === CLOSED) return;
     this.readyState = CLOSED;
@@ -101,6 +120,7 @@ export class LocalSocket {
     queueMicrotask(() => this.onclose?.(new Event('close')));
   }
 
+  /** Adds a listener, as WebSocket.addEventListener (it chains the on<type> handler). */
   addEventListener(type: string, fn: (ev: Event) => void) {
     const key = `on${type}` as 'onopen';
     const prev = this[key];
@@ -108,11 +128,12 @@ export class LocalSocket {
   }
 }
 
+/** Opens a LocalSocket typed as a WebSocket. Why: `mode.ts` and the COMS face open sockets with it. */
 export function openEngineSocket(url: string): WebSocket {
   return new LocalSocket(url) as unknown as WebSocket;
 }
 
-/** A recorded talk segment from the local engine (server.py /api/clip/<id>.wav), as a blob: URL. */
+/** Gives a recorded talk segment from the local engine (server.py /api/clip/<id>.wav) as a blob: URL. */
 export function localClipUrl(clip: number, token: string | null): Promise<string> {
   return new Promise((res, rej) => {
     const id = nextId++;
@@ -126,7 +147,7 @@ export function localClipUrl(clip: number, token: string | null): Promise<string
   });
 }
 
-/** Byte stream to facility f's emulated frame (the TCP 7000+f link of the Python engine). */
+/** Opens the byte stream to the emulated frame of production f (the TCP 7000+f link of the Python engine). */
 export function openFrameLinkImpl(facility: number): FrameLink {
   const id = nextId++;
   const cbs: ((b: Uint8Array) => void)[] = [];

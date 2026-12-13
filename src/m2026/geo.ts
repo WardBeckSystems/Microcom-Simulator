@@ -1,25 +1,35 @@
-// MicroCOM 2026 map maths (pure): globe/world projections, great-circle distance and bearing, floor-plan
-// bearings, room packing and arrow-key navigation between plotted points.
+/**
+ * The map mathematics of MicroCOM 2026 (pure functions): globe and world projections, great-circle distance and
+ * bearing, floor-plan bearings, room packing, and arrow-key navigation between plotted points.
+ *
+ * Why a separate file: pure mathematics can be tested without a DOM (test/m2026/geo.test.ts). `map.ts` uses it.
+ */
 
+/** A position on the earth, in degrees. */
 export interface LatLon { lat: number; lon: number }
+/** A point on the screen or on a plan. */
 export interface XY { x: number; y: number }
+/** A projected point; `visible` is false on the far side of the globe. */
 export interface Projected extends XY { visible: boolean }
 
+/** Radians in one degree. */
 const RAD = Math.PI / 180;
+/** The radius of the earth, in km. */
 export const EARTH_KM = 6371;
 
-/** Wrap a longitude to [-180, 180). */
+/** Wraps a longitude to [-180, 180). */
 export const wrapLon = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180;
+/** Limits a latitude to ±89.9°. Why: the poles break the projections. */
 export const clampLat = (lat: number) => Math.max(-89.9, Math.min(89.9, lat));
 
-/** Great-circle distance in km (haversine). */
+/** Gives the great-circle distance in km (haversine). */
 export function distanceKm(a: LatLon, b: LatLon): number {
   const dLat = (b.lat - a.lat) * RAD, dLon = (b.lon - a.lon) * RAD;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin(dLon / 2) ** 2;
   return 2 * EARTH_KM * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/** Initial great-circle bearing from a to b, degrees clockwise from north, [0, 360). */
+/** Gives the initial great-circle bearing from a to b, in degrees clockwise from north, [0, 360). */
 export function bearingDeg(a: LatLon, b: LatLon): number {
   const φ1 = a.lat * RAD, φ2 = b.lat * RAD, Δλ = (b.lon - a.lon) * RAD;
   const y = Math.sin(Δλ) * Math.cos(φ2);
@@ -27,32 +37,36 @@ export function bearingDeg(a: LatLon, b: LatLon): number {
   return (Math.atan2(y, x) / RAD + 360) % 360;
 }
 
+/** The 16 points of the compass. */
 const POINTS16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
-/** 16-point compass name for a bearing. */
+/** Gives the 16-point compass name of a bearing. */
 export const compass = (deg: number) => POINTS16[Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
 
-/** Clock-face direction ("3 o'clock") for a bearing relative to straight ahead. */
+/** Gives the clock-face direction ("3 o'clock") of a bearing relative to straight ahead. */
 export function clockDir(deg: number): string {
   const h = Math.round((((deg % 360) + 360) % 360) / 30) % 12;
   return `${h === 0 ? 12 : h} o'clock`;
 }
 
-/** Floor-plan bearing (screen y grows downwards = towards the back of the room), clockwise from "ahead". */
+/** Gives the floor-plan bearing, clockwise from "ahead" (screen y increases downwards = towards the back of the room). */
 export function planBearing(from: XY, to: XY): number {
   return (Math.atan2(to.x - from.x, -(to.y - from.y)) / RAD + 360) % 360;
 }
+/** Gives the distance between two plan points, in m. */
 export const planDistance = (a: XY, b: XY) => Math.hypot(b.x - a.x, b.y - a.y);
 
+/** Gives a distance in km as text. */
 export function fmtKm(km: number): string {
   if (km < 1) return `${Math.round(km * 1000)} m`;
   if (km < 10) return `${km.toFixed(1)} km`;
   return `${Math.round(km).toLocaleString('en-US')} km`;
 }
+/** Gives a distance in m as text (1 decimal below 10 m). */
 export const fmtM = (m: number) => (m < 10 ? `${m.toFixed(1)} m` : `${Math.round(m)} m`);
 
 /**
- * Orthographic (globe) projection centred on (lat0, lon0) with radius r around (cx, cy); SVG y grows down.
- * Points on the far side are pulled onto the limb and flagged invisible (outline polygons stay closed).
+ * Gives the orthographic (globe) projection centred on (lat0, lon0), with radius r around (cx, cy). SVG y increases
+ * downwards. Points on the far side go onto the limb and are marked invisible (thus outline polygons stay closed).
  */
 export function ortho(p: LatLon, c: LatLon, r: number, cx: number, cy: number): Projected {
   const φ = p.lat * RAD, λ = p.lon * RAD, φ0 = c.lat * RAD, λ0 = c.lon * RAD;
@@ -67,13 +81,13 @@ export function ortho(p: LatLon, c: LatLon, r: number, cx: number, cy: number): 
   return { x: cx + r * x, y: cy - r * y, visible };
 }
 
-/** Equirectangular world map: lon0 at the centre, `scale` px per degree. */
+/** Gives the equirectangular world-map projection: lon0 at the centre, `scale` px for each degree. */
 export function equirect(p: LatLon, c: LatLon, scale: number, cx: number, cy: number): Projected {
   const dx = wrapLon(p.lon - c.lon);
   return { x: cx + dx * scale, y: cy - (p.lat - c.lat) * scale, visible: true };
 }
 
-/** Points along the great circle a→b (spherical linear interpolation), for drawing talk arcs. */
+/** Gives points along the great circle a→b (spherical linear interpolation). Why: the map draws talk arcs. */
 export function greatCircle(a: LatLon, b: LatLon, n = 24): LatLon[] {
   const v = (p: LatLon) => [Math.cos(p.lat * RAD) * Math.cos(p.lon * RAD), Math.cos(p.lat * RAD) * Math.sin(p.lon * RAD), Math.sin(p.lat * RAD)];
   const A = v(a), B = v(b);
@@ -90,12 +104,14 @@ export function greatCircle(a: LatLon, b: LatLon, n = 24): LatLon[] {
   return out;
 }
 
+/** An arrow-key direction. */
 export type Dir = 'up' | 'down' | 'left' | 'right';
+/** The screen angle of each direction, in degrees. */
 const DIR_ANGLE: Record<Dir, number> = { right: 0, down: 90, left: 180, up: 270 };
 
 /**
- * Arrow-key navigation: the index of the best point in direction `dir` from `pts[from]` (screen
- * coordinates), favouring near points close to the arrow's axis; -1 if nothing lies that way.
+ * Gives the index of the best point in direction `dir` from `pts[from]` (screen coordinates), or -1 when no point is
+ * in that direction. Near points close to the axis of the arrow win. Why: the arrow keys move the map selection.
  */
 export function nextInDirection(pts: XY[], from: number, dir: Dir): number {
   const o = pts[from];
@@ -114,11 +130,12 @@ export function nextInDirection(pts: XY[], from: number, dir: Dir): number {
   return best;
 }
 
+/** A room on the floor plan: its box, and the offset of its own coordinates. */
 export interface RoomBox { name: string; x: number; y: number; w: number; h: number; ox: number; oy: number }
 
 /**
- * Lay rooms side by side on a floor plan. Each room's own coordinates (metres) keep their scale;
- * `ox`/`oy` map a member's room coordinates to plan coordinates (planX = ox + x).
+ * Puts the rooms side by side on a floor plan. The own coordinates (m) of each room keep their scale.
+ * `ox`/`oy` change the room coordinates of a member to plan coordinates (planX = ox + x).
  */
 export function packRooms(rooms: { name: string; pts: XY[] }[], gap = 1.5, pad = 1): RoomBox[] {
   const out: RoomBox[] = [];
@@ -134,7 +151,7 @@ export function packRooms(rooms: { name: string; pts: XY[] }[], gap = 1.5, pad =
   return out;
 }
 
-/** Bounding box of points (with a minimum size) for fitting a plan into a viewport. */
+/** Gives the bounding box of points (with a minimum size). Why: the map fits a plan into its view. */
 export function bounds(pts: XY[], minSize = 1): { x: number; y: number; w: number; h: number } {
   if (!pts.length) return { x: 0, y: 0, w: minSize, h: minSize };
   const x0 = Math.min(...pts.map(p => p.x)), x1 = Math.max(...pts.map(p => p.x));

@@ -1,34 +1,53 @@
-// Real-mode PC around the CPU: MZ loader, interrupt and port dispatch, IRQs (port of mcomtui/machine.py).
+/**
+ * The real-mode PC around the CPU: the MZ loader, the dispatch of interrupts and ports, and the IRQs (the port of
+ * mcomtui/machine.py).
+ *
+ * Why a separate file: the machine is one job, apart from the instruction set (`cpu.ts`) and the services
+ * (`bios.ts`, `dos.ts`, `uart.ts`), which register their handlers on it. `pc.ts` makes it.
+ */
 import { AX, BP, BX, CS, CX, Cpu, DI, DS, DX, ES, IF, SI, SP, SS } from './cpu';
 
-export const BIOS_SEG = 0xF000;     // default vectors point at F000:n*4 (an IRET each)
-export const PSP_SEG = 0x0FF0;      // so the program loads at 1000:0000, matching the Ghidra addresses
+/** The segment of the default vectors: they point at F000:n*4 (an IRET each). */
+export const BIOS_SEG = 0xF000;
+/** The segment of the PSP. Thus the program loads at 1000:0000, as the Ghidra addresses. */
+export const PSP_SEG = 0x0FF0;
+/** The segment of the environment. */
 export const ENV_SEG = 0x0F00;
+/** The segment after the end of conventional memory. */
 export const TOP_SEG = 0xA000;
 
-/** Host clock: monotonic seconds and local wall time (both injectable so tests can freeze time). */
+/** The host clock: monotonic seconds and the local wall time. Why: the tests give their own clock to stop the time. */
 export interface Clock {
   now(): number;
   wall(): Date;
   sleep?(secs: number): void;
 }
 
+/** The clock of the browser. */
 export const realClock: Clock = {
   now: () => performance.now() / 1000,
   wall: () => new Date(),
 };
 
+/** Thrown when the program exits. Why: it stops the run from any depth. */
 export class Exit extends Error {
   constructor(readonly code: number) { super(`program exited with code ${code}`); }
 }
 
+/** A handler of a software interrupt. */
 type Handler = (m: Machine) => void;
+/** The 16-bit registers by name. */
 const REG16 = { ax: AX, bx: BX, cx: CX, dx: DX, si: SI, di: DI, bp: BP, sp: SP } as const;
+/** The segment registers by name. */
 const SEG = { cs: CS, ds: DS, es: ES, ss: SS } as const;
+/** The name of a 16-bit register. */
 export type Reg = keyof typeof REG16 | keyof typeof SEG | 'ip' | 'flags';
+/** The name of an 8-bit register. */
 export type Reg8 = 'al' | 'ah' | 'bl' | 'bh' | 'cl' | 'ch' | 'dl' | 'dh';
+/** The 8-bit registers by name -> CPU index. */
 const R8: Record<Reg8, number> = { al: 0, cl: 1, dl: 2, bl: 3, ah: 4, ch: 5, dh: 6, bh: 7 };
 
+/** The emulated machine. Why: BIOS, DOS and the UARTs need one place for memory, ports and interrupts. */
 export class Machine {
   readonly cpu = new Cpu();
   readonly intHandlers = new Map<number, Handler>();
@@ -38,6 +57,7 @@ export class Machine {
   waitRequested = false;
   exitCode: number | null = null;
 
+  /** Makes the machine with an IRET at each default vector and connects the CPU's interrupts and ports. */
   constructor(readonly log: (msg: string) => void, readonly clock: Clock = realClock) {
     const c = this.cpu;
     for (let n = 0; n < 256; n++) {
@@ -61,7 +81,8 @@ export class Machine {
     };
   }
 
-  // ---- registers / memory ----------------------------------------------------------------
+  // ---- Registers and memory ----------------------------------------------------------------
+  /** Gives a register by name. */
   get(reg: Reg): number {
     const c = this.cpu;
     if (reg === 'ip') return c.ip;
@@ -77,6 +98,7 @@ export class Machine {
   get es() { return this.cpu.s[ES]; } get ss() { return this.cpu.s[SS]; }
   get ip() { return this.cpu.ip; } get flags() { return this.cpu.flags; }
 
+  /** Sets registers by name (16 bits). */
   set(regs: Partial<Record<Reg, number>>) {
     const c = this.cpu;
     for (const [k, v0] of Object.entries(regs) as [Reg, number][]) {
@@ -87,16 +109,21 @@ export class Machine {
       else c.s[SEG[k as keyof typeof SEG]] = v;
     }
   }
+  /** Gives an 8-bit register. */
   get8(reg: Reg8): number { return this.cpu.get8(R8[reg]); }
+  /** Sets an 8-bit register. */
   set8(reg: Reg8, v: number) { this.cpu.set8(R8[reg], v); }
+  /** Sets or clears a flag. */
   setFlag(mask: number, on: boolean) { this.cpu.setFlag(mask, on); }
 
+  /** Reads or writes memory by linear address (r8, r16, w8, w16, read, write). */
   r8(a: number) { return this.cpu.r8(a); }
   r16(a: number) { return this.cpu.r16(a); }
   w8(a: number, v: number) { this.cpu.w8(a, v); }
   w16(a: number, v: number) { this.cpu.w16(a, v); }
   read(a: number, n: number): Uint8Array { return this.cpu.mem.slice(a, a + n); }
   write(a: number, data: ArrayLike<number>) { this.cpu.mem.set(data, a); }
+  /** Gives a zero-terminated string at seg:off (max. `limit` bytes). */
   asciiz(seg: number, off: number, limit = 256): Uint8Array {
     const d = this.read(seg * 16 + off, limit);
     const z = d.indexOf(0);
@@ -104,7 +131,8 @@ export class Machine {
   }
   push(v: number) { this.cpu.push(v); }
 
-  // ---- loading -------------------------------------------------------------------------------
+  // ---- Loading -------------------------------------------------------------------------------
+  /** Loads an MZ executable with its PSP and environment, and sets the registers. Gives the first free segment. */
   loadMz(data: Uint8Array, dosPath: string, args: string, env: Record<string, string>): number {
     const sig = String.fromCharCode(data[0], data[1]);
     if (sig !== 'MZ' && sig !== 'ZM') throw new Error('not an MZ executable');
@@ -141,15 +169,17 @@ export class Machine {
     return endSeg;
   }
 
-  // ---- interrupts ------------------------------------------------------------------------------
+  // ---- Interrupts ------------------------------------------------------------------------------
+  /** Gives [segment, offset] of vector n. */
   vector(n: number): [number, number] { return [this.r16(n * 4 + 2), this.r16(n * 4)]; }
 
+  /** Gives true when the program has set vector n. Why: the program's own handler then runs, not the host's. */
   programOwns(n: number): boolean {
     const [seg, off] = this.vector(n);
     return !(seg === BIOS_SEG && off === n * 4);
   }
 
-  /** What the CPU does for INT n: push FLAGS/CS/IP, clear IF/TF, jump. */
+  /** Does what the CPU does for INT n: push FLAGS/CS/IP, clear IF/TF, jump. */
   enterVector(n: number) {
     const [seg, off] = this.vector(n);
     this.push(this.flags);
@@ -158,6 +188,7 @@ export class Machine {
     this.set({ flags: this.flags & ~0x0300, cs: seg, ip: off });
   }
 
+  /** Runs INT n: the host handler, the program's vector, or a log line. */
   private onIntr(n: number) {
     try {
       const h = this.intHandlers.get(n);
@@ -173,8 +204,10 @@ export class Machine {
     if (this.waitRequested) this.cpu.stopRequested = true;
   }
 
+  /** Queues a hardware interrupt. */
   raiseIrq(n: number) { if (!this.pendingIrqs.includes(n)) this.pendingIrqs.push(n); }
 
+  /** Delivers one queued IRQ when interrupts are on. */
   deliverIrqs() {
     if (this.pendingIrqs.length && this.flags & IF) {
       const n = this.pendingIrqs.shift()!;
@@ -182,6 +215,7 @@ export class Machine {
     }
   }
 
+  /** Runs up to `count` instructions. Throws Exit when the program exits. */
   runSlice(count = 200_000): number {
     this.waitRequested = false;
     this.deliverIrqs();
@@ -191,4 +225,5 @@ export class Machine {
   }
 }
 
+/** Gives a number as hex with `w` digits. */
 export const hex = (v: number, w = 4) => v.toString(16).padStart(w, '0');

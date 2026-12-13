@@ -1,21 +1,35 @@
-// Intercom audio through the emulated crosspoints (port of mcommatrix/audio.py). Clients send their
-// station's microphone as binary frames (16 kHz mono int16, 320 samples = 20 ms). Every 20 ms the hub
-// takes one frame per live source and, for every station with a listening client, sums the sources
-// routed to it (route gain applied) and sends the mix back. Remote ports can carry a quiet synthetic
-// program tone so IFB/program feeds are audible without a second person.
+/**
+ * The intercom audio through the emulated crosspoints (the port of mcommatrix/audio.py).
+ *
+ * - Clients send the microphone of their station as binary frames (16 kHz mono int16, 320 samples = 20 ms).
+ * - Each 20 ms the hub takes one frame from each live source.
+ * - For each station with a listening client, it adds the sources routed to it (with the route gain) and sends
+ *   the mix back.
+ * - Remote ports can carry a quiet synthetic program tone. Thus IFB and program feeds are audible without a second
+ *   person.
+ *
+ * Why a separate file: the audio mix is one job. `host.ts` makes the hub and feeds it.
+ */
 import type { Engine } from './engine';
 import type { History } from './history';
 import { AUX, SUB_MIC } from './venues';
 
+/** The sample rate, in Hz. */
 export const RATE = 16000;
+/** The samples in one frame (20 ms). */
 export const FRAME = 320;
+/** The bytes in one frame (int16). */
 export const FRAME_BYTES = FRAME * 2;
+/** The maximum frames queued for one source. Why: a fast client must not add delay. */
 const MAX_QUEUE = 8;
 
+/** Sends one binary frame to one client. */
 export type Send = (data: ArrayBuffer) => void;
 
+/** Gives the RMS level of a frame. Why: the meters and the history detector use it. */
 export const rmsOf = (f: Float32Array) => { let s = 0; for (const v of f) s += v * v; return Math.sqrt(s / f.length); };
 
+/** The audio mixer of the matrix. Why: the panels hear the routes. */
 export class AudioHub {
   sources = new Map<number, Float32Array[]>();
   listeners = new Map<number, Set<Send>>();
@@ -26,13 +40,15 @@ export class AudioHub {
 
   constructor(private engine: Engine, private tones = true, private history: History | null = null) {}
 
-  // ---- clients ---------------------------------------------------------------------
+  // ---- Clients ---------------------------------------------------------------------
+  /** Adds a client that listens at station `gid`. */
   addListener(gid: number, send: Send) {
     let s = this.listeners.get(gid);
     if (!s) this.listeners.set(gid, s = new Set());
     s.add(send);
   }
 
+  /** Removes a client. When no client is left at the station, the station stops as a source. */
   removeListener(gid: number, send: Send) {
     const s = this.listeners.get(gid);
     if (!s) return;
@@ -44,6 +60,7 @@ export class AudioHub {
     }
   }
 
+  /** Queues one microphone frame from station `gid`. Frames of the wrong size are ignored. */
   micFrame(gid: number, data: ArrayBuffer) {
     if (data.byteLength !== FRAME_BYTES) return;
     let q = this.sources.get(gid);
@@ -55,13 +72,13 @@ export class AudioHub {
     if (q.length > MAX_QUEUE) q.shift();
   }
 
-  // ---- synthetic program sources ----------------------------------------------------------
-  /** A soft two-tone 'program' bed, pitch distinct per port. */
+  // ---- Synthetic program sources ----------------------------------------------------------
+  /** Gives one frame of a soft two-tone 'program' bed, with a different pitch for each port. */
   tone(gid: number): Float32Array {
     const out = new Float32Array(FRAME);
     const port = this.engine.profile.venues ? this.engine.profile.port(gid) : null;
     if (port && (port.local === SUB_MIC || port.local === AUX)) {
-      // a venue's SUB MIC / AUX: the Bit Spitter's descending sweep (SWEEP DN), 7 kHz down to 70 Hz every 10 s
+      // SUB MIC and AUX of a venue: the descending sweep of the Bit Spitter (SWEEP DN), 7 kHz down to 70 Hz each 10 s.
       for (let i = 0; i < FRAME; i++) {
         const n = this.t + i;
         const x = (n / RATE) % 10 / 10;
@@ -79,12 +96,13 @@ export class AudioHub {
     return out;
   }
 
+  /** Gives the ports that carry a synthetic tone (the remotes), or none when tones are off. */
   private synthetic(): Set<number> {
     if (!this.tones) return new Set();
     return new Set(this.engine.profile.portList.filter(p => p.kind === 'remote').map(p => p.gid));
   }
 
-  /** Publish live mic levels (called ~8 times a second). */
+  /** Publishes the live mic levels (called approx. 8 times a second). Why: the panels show the levels. */
   meters() {
     if (!this.levels.size) return;
     for (const g of [...this.levels.keys()]) {
@@ -96,12 +114,12 @@ export class AudioHub {
     this.engine.publish({ t: 'levels', levels: Object.fromEntries([...this.levels].map(([g, v]) => [String(g), Math.round(v * 1e4) / 1e4])) });
   }
 
-  // ---- mixer ---------------------------------------------------------------------------------
-  /** Run every few ms: mixes as many 20 ms frames as wall-clock time calls for. */
+  // ---- Mixer ---------------------------------------------------------------------------------
+  /** Mixes as many 20 ms frames as the clock time asks for. Run it each few ms. */
   pump(nowSec: number) {
     const period = FRAME / RATE;
     if (!this.nextT) this.nextT = nowSec;
-    if (nowSec - this.nextT > 0.2) this.nextT = nowSec;       // fell far behind (suspended?): resync
+    if (nowSec - this.nextT > 0.2) this.nextT = nowSec;       // Far behind (the page was suspended?): start again from now.
     while (this.nextT <= nowSec) {
       this.nextT += period;
       if (this.listeners.size) this.tick();
@@ -109,6 +127,7 @@ export class AudioHub {
     }
   }
 
+  /** Mixes one 20 ms frame for each listening station and sends it. */
   tick() {
     const frames = new Map<number, Float32Array>();
     for (const [gid, q] of this.sources) {
@@ -128,7 +147,7 @@ export class AudioHub {
       reach.get(r.src)?.add(r.dst);
       if (incoming.has(r.dst) && (frames.has(r.src) || synth.has(r.src))) incoming.get(r.dst)!.push(r);
     }
-    if (this.history) {                    // 'recently said' capture (2026 panel screens)
+    if (this.history) {                    // The 'recently said' capture (the 2026 panel screens).
       for (const [src, fr] of frames) this.history.frame(src, fr, rmsOf(fr), reach.get(src)!);
       for (const src of [...this.history.open.keys()]) {
         if (!frames.has(src)) this.history.frame(src, new Float32Array(FRAME), 0.0, new Set());
@@ -145,7 +164,7 @@ export class AudioHub {
       const v = new DataView(out);
       for (let i = 0; i < FRAME; i++) v.setInt16(i * 2, Math.trunc(Math.max(-1, Math.min(1, mix[i])) * 32767), true);
       for (const send of [...(this.listeners.get(dst) ?? [])]) {
-        try { send(out.slice(0)); } catch { /* a closing connection; removed on disconnect */ }
+        try { send(out.slice(0)); } catch { /* A connection that closes. The disconnect removes it. */ }
       }
     }
   }

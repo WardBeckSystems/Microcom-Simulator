@@ -1,11 +1,18 @@
-// Facility panel: relays, external triggers, IFB table, EPC list, serial link status + fault injection.
+/**
+ * The production (facility) panel: relays, external triggers, the IFB table, the EPC list, and the serial link status
+ * with fault injection.
+ *
+ * Why a separate file: the panel is one view of the matrix page (`main.ts`).
+ */
 import { el, fmtF, fmtTime } from './dom';
 import type { Store } from './store';
 import type { EpcEntry } from './types';
 import type { MatrixClient } from './ws';
 
+/** Gives true for a bus number (not 0 and not 0xff). */
 const isBus = (b: number) => !!b && b !== 0xff;
 
+/** Gives the name of an EPC type: PERM, INHIBIT, XTnn, EVnn with its mode, or the hex type. */
 export function epcTypeName(e: EpcEntry): string {
   const t = e.type;
   if (t === 0x40) return 'PERM';
@@ -18,15 +25,17 @@ export function epcTypeName(e: EpcEntry): string {
   return `type ${t.toString(16).toUpperCase().padStart(2, '0')}`;
 }
 
+/** The live state of an IFB. */
 export type IfbState = 'normal' | 'interrupted' | 'off';
 
-/** Live IFB state from the program-feed route (gain 1 = normal, dimmed = interrupted). */
+/** Gives the live IFB state from the program-feed route (gain 1 = normal, dimmed = interrupted). */
 export function ifbState(store: Store, pgmGid: number, busGid: number): IfbState {
   const r = store.route(pgmGid, busGid);
   if (!r || r.kind !== 'pgm') return 'off';
   return r.gain >= 1 ? 'normal' : 'interrupted';
 }
 
+/** The production panel of the matrix page. */
 export class FacilityView {
   readonly root: HTMLElement;
   private title: HTMLElement;
@@ -40,6 +49,7 @@ export class FacilityView {
   private faultNak: HTMLInputElement;
   facility = 0;
 
+  /** Makes the sections and the fault controls. */
   constructor(private store: Store, private client: MatrixClient) {
     this.title = el('div', { class: 'fac-title' });
     this.relays = el('div', { class: 'relays' });
@@ -77,11 +87,13 @@ export class FacilityView {
       sub('EPC', this.epc));
   }
 
+  /** Shows production f. */
   setFacility(f: number) {
     this.facility = f;
     this.render();
   }
 
+  /** Draws the whole panel. */
   render() {
     const s = this.store, f = this.facility;
     const cfg = s.facilities[f];
@@ -91,7 +103,7 @@ export class FacilityView {
     this.renderLink();
   }
 
-  /** Parts that change with every routes broadcast. */
+  /** Draws the parts that change with each routes broadcast. */
   renderLive() {
     const s = this.store, f = this.facility;
     const cfg = s.facilities[f];
@@ -143,6 +155,7 @@ export class FacilityView {
       : el('div', { class: 'muted' }, 'No EPC entries.'));
   }
 
+  /** Draws the serial link status and the fault controls. */
   renderLink() {
     const l = this.store.links.get(this.facility);
     if (!l) { this.link.replaceChildren(el('span', { class: 'muted' }, 'no link')); return; }

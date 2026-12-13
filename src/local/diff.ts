@@ -1,10 +1,23 @@
-// What the operator changed, and only that (rust/src/diff.rs, the same): a JSON merge patch against the venues'
-// programming; an object or null put in whole is {"$": value}; a key gone is null; facilities patched one by one.
+/**
+ * The patch of the changes that the operator made, and only those changes (the same as rust/src/diff.rs).
+ *
+ * - It is a JSON merge patch against the venues' programming.
+ * - An object or null that goes in whole is {"$": value}.
+ * - A key that is not there any more is null.
+ * - The facilities get one patch for each production.
+ *
+ * Why a separate file: the patch is one job. `host.ts` uses it to load and save the state.
+ */
+/** A JSON value. */
 type J = unknown;
+/** Gives true for a plain object (not null, not a list). */
 const isObj = (v: J): v is Record<string, J> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** Gives true when two values have the same JSON. */
 const same = (a: J, b: J) => JSON.stringify(a) === JSON.stringify(b);
+/** Wraps an object or null as {"$": value}. Why: `apply` must not read a whole value as a patch. */
 const whole = (v: J): J => (isObj(v) || v === null ? { $: v } : v);
 
+/** Gives the patch that changes `base` into `now`, or undefined when they are equal. Why: `host.ts` saves only the patch. */
 export function diff(now: J, base: J): J | undefined {
   if (same(now, base)) return undefined;
   if (!isObj(now) || !isObj(base)) return whole(now);
@@ -16,6 +29,7 @@ export function diff(now: J, base: J): J | undefined {
   return p;
 }
 
+/** Gives `base` with `patch` applied. Why: `host.ts` applies the saved patch at start. */
 export function apply(base: J, patch: J): J {
   if (isObj(patch) && Object.keys(patch).length === 1 && '$' in patch) return patch.$;
   if (!isObj(patch)) return patch;
@@ -26,11 +40,13 @@ export function apply(base: J, patch: J): J {
   return out;
 }
 
+/** Gives the state with `facilities` as {"<index>": facility}. Why: a change then patches one production only. */
 export function facilitiesKeyed(state: Record<string, J>): Record<string, J> {
   const fs = state.facilities;
   return Array.isArray(fs) ? { ...state, facilities: Object.fromEntries(fs.map((f, i) => [String(i), f])) } : state;
 }
 
+/** Gives the state with `facilities` as a list of `n` again. Why: it undoes `facilitiesKeyed`. */
 export function facilitiesListed(state: Record<string, J>, n: number): Record<string, J> {
   const fs = state.facilities;
   return isObj(fs) ? { ...state, facilities: Array.from({ length: n }, (_, i) => fs[String(i)] ?? null) } : state;

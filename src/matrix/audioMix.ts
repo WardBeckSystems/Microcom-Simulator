@@ -1,14 +1,22 @@
-// Pure audio-mix logic: which port inputs (and at what gain) feed a destination port's output.
+/**
+ * The pure audio-mix logic: the port inputs (and their gains) that feed the output of a destination port.
+ *
+ * Why a separate file: pure functions can be tested without Web Audio (test/matrix/audioMix.test.ts). `audio.ts`
+ * uses it.
+ */
 import type { Route } from './types';
 
+/** The test source of a port input. */
 export type SourceKind = 'tone' | 'speech' | 'noise' | 'off' | 'mic' | 'file';
+/** All the source kinds, in menu order. */
 export const SOURCE_KINDS: SourceKind[] = ['tone', 'speech', 'noise', 'off', 'mic', 'file'];
 
+/** One source in a mix: port, gain, route kind and cause. */
 export interface MixEntry { src: number; gain: number; kind: Route['kind']; via: string }
 
 /**
- * Mix heard at `dst`'s output: every route whose dst is that port, the source's input scaled by the route
- * gain. Sources whose input is switched off and muted routes (gain 0) are omitted. Sorted by src.
+ * Gives the mix at the output of `dst`: each route to that port, with the input of the source times the route gain.
+ * Sources with the input off, and muted routes (gain 0), are not in the mix. The list is sorted by src.
  */
 export function computeMix(routesToDst: Iterable<Route> | undefined, dst: number,
   sourceKind: (gid: number) => SourceKind = () => 'tone'): MixEntry[] {
@@ -22,9 +30,10 @@ export function computeMix(routesToDst: Iterable<Route> | undefined, dst: number
   return [...best.values()].sort((a, b) => a.src - b.src);
 }
 
+/** The changes between two mixes. */
 export interface MixDiff { add: MixEntry[]; change: MixEntry[]; remove: number[] }
 
-/** What changed between two mixes (by source). */
+/** Gives the changes between two mixes (by source). Why: the audio graph changes only the changed gains. */
 export function diffMix(prev: Map<number, number>, next: MixEntry[]): MixDiff {
   const out: MixDiff = { add: [], change: [], remove: [] };
   const seen = new Set<number>();
@@ -38,15 +47,15 @@ export function diffMix(prev: Map<number, number>, next: MixEntry[]): MixDiff {
   return out;
 }
 
-/** Distinct test pitch per port: semitone steps over 4 octaves from 110 Hz, detuned per facility. */
+/** Gives a different test pitch for each port: semitone steps over 4 octaves from 110 Hz, detuned for each production. */
 export function toneFrequency(gid: number, slice = 64): number {
   const local = (gid - 1) % slice;
   const facility = Math.floor((gid - 1) / slice);
-  const semis = (local * 7) % 48;            // fifths walk: neighbouring ports are far apart in pitch
+  const semis = (local * 7) % 48;            // A walk in fifths: adjacent ports are far apart in pitch.
   return 110 * 2 ** (semis / 12) * (1 + facility * 0.0029);
 }
 
-/** Linear gain -> dBFS (floored). */
+/** Gives a linear gain as dBFS (with a floor). */
 export function toDb(v: number, floor = -90): number {
   return v > 0 ? Math.max(floor, 20 * Math.log10(v)) : floor;
 }

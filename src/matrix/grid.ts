@@ -1,17 +1,26 @@
-// Canvas crosspoint view of the full matrix: rows = sources (inputs), columns = destinations (outputs).
-// Only routes are drawn (never the 4M cells); facility boundaries every `slice` ports.
+/**
+ * The canvas crosspoint view of the full matrix: rows = sources (inputs), columns = destinations (outputs).
+ *
+ * The view draws only the routes (never the 4M cells), and a production boundary each `slice` ports.
+ *
+ * Why a separate file: the grid is one view of the matrix page (`main.ts`). Its pure viewport mathematics is in
+ * `gridMath.ts`.
+ */
 import { cellAt, fitRange, hitRoute, pan, visibleRange, zoomAt, type Rect, type Viewport } from './gridMath';
 import type { Store } from './store';
 import { ROUTE_KINDS, type Route, type RouteKind } from './types';
 import { el, fmtF } from './dom';
 
+/** The width of the left gutter and the height of the top gutter, in px. */
 const GUTTER_L = 96;
 const GUTTER_T = 84;
 
+/** Gives the CSS colour of a route kind (a theme variable). */
 export function kindColor(kind: RouteKind): string {
   return `var(--rk-${kind})`;
 }
 
+/** The crosspoint grid. Why: the operator sees all the routes of the matrix at once. */
 export class GridView {
   readonly root: HTMLElement;
   private canvas: HTMLCanvasElement;
@@ -26,11 +35,12 @@ export class GridView {
   private hover: { src: number; dst: number } | null = null;
   private colors: Record<string, string> = {};
   private fitted = false;
-  /** focused facility (-1 = all) */
+  /** The focused production (-1 = all). */
   facility = -1;
   selected: number | null = null;
   onSelect: (gid: number) => void = () => {};
 
+  /** Makes the canvas, its tool bar and its input bindings. */
   constructor(private store: Store) {
     this.canvas = el('canvas', { class: 'grid-canvas', tabindex: '0', 'aria-label': 'Crosspoint matrix' });
     this.ctx = this.canvas.getContext('2d')!;
@@ -60,6 +70,7 @@ export class GridView {
   private get n() { return this.store.portCount || 2048; }
   private get plot(): Rect { return { x: GUTTER_L, y: GUTTER_T, w: this.w - GUTTER_L - 4, h: this.h - GUTTER_T - 4 }; }
 
+  /** Reads the route colours from the theme. */
   private readColors() {
     const cs = getComputedStyle(this.root);
     const get = (n: string) => cs.getPropertyValue(n).trim() || '#888';
@@ -68,6 +79,7 @@ export class GridView {
       '--text', '--muted', '--accent']) this.colors[n] = get(n);
   }
 
+  /** Sizes the canvas to its box (device pixels). */
   private resize(wrap: HTMLElement) {
     const r = wrap.getBoundingClientRect();
     if (r.width < 10 || r.height < 10) return;
@@ -82,12 +94,14 @@ export class GridView {
     this.drawNow();
   }
 
+  /** Gives the view that fits the focused production, or the whole matrix. */
   private fitView(): Viewport {
     const s = this.store.slice;
     return this.facility >= 0 ? fitRange(this.plot, this.facility * s + 1, (this.facility + 1) * s)
       : fitRange(this.plot, 1, this.n);
   }
 
+  /** Fits the view to the focused production. */
   fit() {
     if (!this.w) return;
     if (this.store.ports.length) this.fitted = true;
@@ -95,27 +109,32 @@ export class GridView {
     this.draw();
   }
 
+  /** Fits the view to the whole matrix. */
   fitAll() {
     this.vp = fitRange(this.plot, 1, this.n);
     this.draw();
   }
 
+  /** Zooms about the centre of the plot. */
   private zoomCenter(f: number) {
     const p = this.plot;
     this.vp = zoomAt(this.vp, p.x + p.w / 2, p.y + p.h / 2, f);
     this.draw();
   }
 
+  /** Focuses production f (-1 = all). */
   setFacility(f: number) {
     this.facility = f;
     this.fit();
   }
 
+  /** Marks the selected station. */
   setSelected(gid: number | null) {
     this.selected = gid;
     this.draw();
   }
 
+  /** Binds the pointer, wheel, touch and keyboard input. */
   private bind(wrap: HTMLElement) {
     const c = this.canvas;
     c.addEventListener('wheel', e => {
@@ -172,6 +191,7 @@ export class GridView {
     void wrap;
   }
 
+  /** Finds the route or cell under the pointer and shows its tooltip. */
   private updateHover(x: number, y: number) {
     const hit = hitRoute(this.vp, x, y, this.n, this.store.routeIndex);
     const cell = cellAt(this.vp, x, y, this.n);
@@ -196,12 +216,14 @@ export class GridView {
     this.draw();
   }
 
+  /** Draws in the next animation frame (once). */
   draw() {
     if (this.pending) return;
     this.pending = true;
     requestAnimationFrame(() => { this.pending = false; this.drawNow(); });
   }
 
+  /** Draws the grid now. */
   drawNow() {
     const { ctx, vp, w, h, colors: C } = this;
     if (!w) return;
@@ -213,19 +235,19 @@ export class GridView {
     const p = this.plot;
     ctx.save();
     ctx.beginPath(); ctx.rect(p.x, p.y, p.w, p.h); ctx.clip();
-    // matrix area
+    // Matrix area.
     ctx.fillStyle = C['--grid-area'];
     ctx.fillRect(vp.ox, vp.oy, n * s, n * s);
     const [x0, x1] = visibleRange(vp, p, n, 'x');
     const [y0, y1] = visibleRange(vp, p, n, 'y');
-    // fine port lines when zoomed in
+    // Fine port lines when zoomed in.
     if (s >= 6) {
       ctx.strokeStyle = C['--grid-line']; ctx.lineWidth = 1; ctx.beginPath();
       for (let i = x0 - 1; i <= x1; i++) { const x = Math.round(vp.ox + i * s) + 0.5; ctx.moveTo(x, vp.oy + (y0 - 1) * s); ctx.lineTo(x, vp.oy + y1 * s); }
       for (let i = y0 - 1; i <= y1; i++) { const y = Math.round(vp.oy + i * s) + 0.5; ctx.moveTo(vp.ox + (x0 - 1) * s, y); ctx.lineTo(vp.ox + x1 * s, y); }
       ctx.stroke();
     }
-    // section boundaries inside facilities (panels | IFB | remotes | util) when a facility is large
+    // Section boundaries in the productions (panels | IFB | remotes | util) when a production is large.
     if (s * slice > 260 && this.store.profile) {
       const cuts: number[] = []; let acc = 0;
       for (const sec of this.store.profile.sections) { acc += sec.count; if (acc < slice) cuts.push(acc); }
@@ -236,7 +258,7 @@ export class GridView {
         for (const c of cuts) { const y = Math.round(vp.oy + (f * slice + c) * s) + 0.5; ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); }
       ctx.stroke(); ctx.setLineDash([]);
     }
-    // facility boundaries
+    // Production boundaries.
     ctx.strokeStyle = C['--grid-fac']; ctx.lineWidth = 1; ctx.beginPath();
     for (let f = 0; f <= n / slice; f++) {
       const x = Math.round(vp.ox + f * slice * s) + 0.5, y = Math.round(vp.oy + f * slice * s) + 0.5;
@@ -244,13 +266,13 @@ export class GridView {
       ctx.moveTo(vp.ox, y); ctx.lineTo(vp.ox + n * s, y);
     }
     ctx.stroke();
-    // focused facility block
+    // Focused production block.
     if (this.facility >= 0) {
       ctx.strokeStyle = C['--accent']; ctx.lineWidth = 1.5;
       const a = this.facility * slice * s;
       ctx.strokeRect(vp.ox + a, vp.oy + a, slice * s, slice * s);
     }
-    // selected station row + column
+    // Selected station: row + column.
     const band = (gid: number, color: string) => {
       const k = Math.max(s, 2), off = (k - s) / 2;
       ctx.fillStyle = color;
@@ -264,7 +286,7 @@ export class GridView {
       ctx.fillRect(vp.ox, vp.oy + (this.hover.src - 1) * s, n * s, k);
       ctx.fillRect(vp.ox + (this.hover.dst - 1) * s, vp.oy, k, n * s);
     }
-    // routes, batched by kind
+    // Routes, in batches by kind.
     const size = Math.max(s * (s >= 6 ? 0.76 : 1), 2.2);
     const off = (s - size) / 2;
     const groups = new Map<string, Route[]>();
@@ -278,7 +300,7 @@ export class GridView {
       ctx.fillStyle = ctx.strokeStyle = C[kind];
       for (const r of g) {
         const x = vp.ox + (r.dst - 1) * s + off, y = vp.oy + (r.src - 1) * s + off;
-        if (r.gain <= 0) {             // muted (listen/mute while talking): hollow
+        if (r.gain <= 0) {             // Muted (listen/mute while talking): hollow.
           ctx.globalAlpha = 0.9; ctx.lineWidth = 1;
           ctx.strokeRect(x + 0.5, y + 0.5, Math.max(size - 1, 1.5), Math.max(size - 1, 1.5));
         } else {
@@ -293,7 +315,7 @@ export class GridView {
     this.info.textContent = `${Math.round(s * 100) / 100} px/port · ${x1 - x0 + 1}×${y1 - y0 + 1} visible`;
   }
 
-  /** Selected station's connections: who it feeds (by destination) and who feeds it (by source). */
+  /** Gives the connections of the selected station: the ports it feeds (by destination) and the ports that feed it. */
   private connections(): { out: Map<number, string>; inn: Map<number, string> } {
     const out = new Map<number, string>(), inn = new Map<number, string>();
     const sel = this.selected;
@@ -307,6 +329,7 @@ export class GridView {
     return { out, inn };
   }
 
+  /** Gives the label of a port for the gutters. */
   private portText(g: number): string {
     const port = this.store.port(g);
     if (!port) return '';
@@ -314,6 +337,7 @@ export class GridView {
     return `${port.label.split(' ').slice(1).join(' ')}${mn ? ' ' + mn : ''}`;
   }
 
+  /** Draws the gutters: production labels, port labels or sash ticks. */
   private drawGutters(x0: number, x1: number, y0: number, y1: number) {
     const { ctx, vp, colors: C } = this;
     const slice = this.store.slice, s = vp.scale, p = this.plot;
@@ -324,7 +348,7 @@ export class GridView {
       g === sel ? C['--accent'] : link.has(g) ? C[link.get(g)!] : hovered ? C['--text'] : C['--muted'];
     ctx.font = `10px ${mono}`;
     ctx.textBaseline = 'middle';
-    // ---- top gutter: facility labels, destination labels / sash ticks -------------------------
+    // ---- Top gutter: production labels, destination labels or sash ticks -------------------------
     const fs = slice * s;
     const every = fs >= 30 ? 1 : fs >= 14 ? 2 : fs >= 7 ? 4 : 8;
     ctx.save();
@@ -336,9 +360,9 @@ export class GridView {
       ctx.fillStyle = f === this.facility ? C['--accent'] : C['--muted'];
       ctx.fillText(fmtF(f), Math.max(x + 2, p.x + 2), 8);
     }
-    if (s >= 9) {                       // rotated destination labels (one per column)
+    if (s >= 9) {                       // Rotated destination labels (one for each column).
       ctx.font = `${Math.min(10, Math.floor(s))}px ${mono}`;
-      ctx.textAlign = 'left';            // rotated -90°: text runs upwards from the matrix edge
+      ctx.textAlign = 'left';            // Rotated -90°: the text goes up from the matrix edge.
       for (let g = x0; g <= x1; g++) {
         const txt = this.portText(g);
         if (!txt) continue;
@@ -350,7 +374,7 @@ export class GridView {
         ctx.fillText(txt, 0, 0);
         ctx.restore();
       }
-    } else {                            // zoomed out: sash ticks where the selected station connects
+    } else {                            // Zoomed out: sash ticks where the selected station connects.
       for (const [g, kind] of out) {
         if (g < x0 || g > x1) continue;
         ctx.fillStyle = C[kind];
@@ -362,7 +386,7 @@ export class GridView {
       }
     }
     ctx.restore();
-    // ---- left gutter: facility labels, source labels / sash ticks -----------------------------
+    // ---- Left gutter: production labels, source labels or sash ticks -----------------------------
     ctx.save();
     ctx.beginPath(); ctx.rect(0, p.y, GUTTER_L, p.h); ctx.clip();
     ctx.textAlign = 'left';

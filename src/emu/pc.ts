@@ -1,5 +1,9 @@
-// The whole emulated PC: CPU + BIOS + DOS + COM1/COM2 + LPT1, and one step of the host loop
-// (the body of mcomtui/__main__.py's main loop). Used by the page and by the node tests.
+/**
+ * The whole emulated PC: CPU + BIOS + DOS + COM1/COM2 + LPT1, and one step of the host loop (the body of the main
+ * loop of mcomtui/__main__.py).
+ *
+ * Why a separate file: the assembly of the PC is one job. The page (`main.ts`) and the node tests use it.
+ */
 import { Bios, VRAM } from './bios';
 import { Dos } from './dos';
 import { Drive } from './drive';
@@ -7,6 +11,7 @@ import { type Clock, Exit, Machine, realClock } from './machine';
 import { type Backend, nullBackend, TrafficLog, Uart } from './uart';
 import { CP437 } from '../mc3/core/cp437';
 
+/** The parts of a PC: the drive, MCOM.EXE, its arguments, the clock, the serial back-ends and the callbacks. */
 export interface PcOptions {
   drive: Drive;
   exe: Uint8Array;
@@ -20,6 +25,7 @@ export interface PcOptions {
   shell?: () => void;
 }
 
+/** The emulated PC that runs MCOM.EXE. */
 export class Pc {
   readonly m: Machine;
   readonly bios: Bios;
@@ -28,6 +34,7 @@ export class Pc {
   readonly traffic: TrafficLog;
   exitCode: number | null = null;
 
+  /** Assembles the PC and loads MCOM.EXE from C:\MICROCOM. */
   constructor(o: PcOptions) {
     const clock = o.clock ?? realClock;
     const log = o.log ?? (() => {});
@@ -49,8 +56,8 @@ export class Pc {
       { COMSPEC: 'C:\\COMMAND.COM', PATH: 'C:\\;C:\\MICROCOM', PROMPT: '$p$g' });
   }
 
-  /** One host-loop iteration: run a slice, deliver timer ticks, poll the serial ports.
-   *  Returns false once the program has exited. */
+  /** Runs one host-loop step: a slice of instructions, the timer ticks, and a poll of the serial ports.
+   *  Gives false after the program has exited. */
   step(count = 200_000): boolean {
     if (this.exitCode !== null) return false;
     try {
@@ -68,11 +75,13 @@ export class Pc {
     return true;
   }
 
-  /** True when the program is idle waiting for a key (the host may sleep). */
+  /** True when the program waits for a key (the host can sleep). */
   get waiting() { return this.m.waitRequested; }
 
+  /** Gives the 4000 bytes of the text screen (character, attribute). */
   vram(): Uint8Array { return this.m.read(VRAM, 4000); }
 
+  /** Gives the screen as 25 lines of text. Why: the tests read the screen. */
   screenText(): string {
     const v = this.vram();
     const rows: string[] = [];

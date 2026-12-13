@@ -1,12 +1,22 @@
-// WebAudio monitor: plays the mix a destination port's output receives. Source nodes are created lazily,
-// only for inputs that currently feed the monitored port; crosspoint gains ramp (~20 ms) on changes.
+/**
+ * The Web Audio monitor: it plays the mix that the output of a destination port receives.
+ *
+ * - It makes a source node only when the input feeds the monitored port.
+ * - The crosspoint gains ramp (approx. 20 ms) on a change.
+ *
+ * Why a separate file: the audio graph is one job, apart from the pure mix logic (`audioMix.ts`). `monitor.ts` uses it.
+ */
 import { toneFrequency, type MixEntry, type SourceKind } from './audioMix';
 
+/** The gain ramp time, in s. */
 const RAMP = 0.02;
 
+/** The audio node of one port input and its stop function. */
 interface SourceNode { kind: SourceKind; out: AudioNode; stop: () => void }
+/** One crosspoint in the monitor: its gain node, its source, and a pending dispose. */
 interface Crosspoint { gain: GainNode; src: SourceNode | null; target: number; dispose?: ReturnType<typeof setTimeout> }
 
+/** The audio monitor of the matrix page. Why: the operator hears what a port receives. */
 export class AudioEngine {
   ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -24,9 +34,10 @@ export class AudioEngine {
   volume = 0.5;
   muted = false;
 
+  /** True when the audio context exists. */
   get enabled() { return !!this.ctx; }
 
-  /** Must be called from a user gesture. */
+  /** Makes the audio context, the master gain and the limiter. Call it from a user gesture. */
   async enable() {
     if (this.ctx) { await this.ctx.resume(); return; }
     const ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -42,10 +53,11 @@ export class AudioEngine {
     await ctx.resume();
   }
 
+  /** Gives the source kind of port `gid` (its override, else the default). */
   sourceKind(gid: number): SourceKind {
     if (this.micGid === gid) return 'mic';
     const k = this.kinds.get(gid);
-    if (k === 'mic') return this.defaultKind;     // mic moved to another port
+    if (k === 'mic') return this.defaultKind;     // The mic moved to another port.
     return k ?? this.defaultKind;
   }
 
@@ -54,12 +66,13 @@ export class AudioEngine {
 
   setVolume(v: number) { this.volume = v; this.applyMaster(); }
   setMuted(m: boolean) { this.muted = m; this.applyMaster(); }
+  /** Applies the volume and the mute to the master gain. */
   private applyMaster() {
     if (!this.ctx) return;
     this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, RAMP / 3);
   }
 
-  /** Per-port source selection ('default' clears the override). */
+  /** Selects the source of a port ('default' clears the override). */
   async setSource(gid: number, kind: SourceKind | 'default') {
     if (kind === 'mic') {
       await this.ensureMic();
@@ -74,11 +87,13 @@ export class AudioEngine {
     this.rebuild(gid);
   }
 
+  /** Sets the default source kind of all ports. */
   setDefaultKind(kind: SourceKind) {
     this.defaultKind = kind;
     for (const gid of this.xps.keys()) if (!this.hasOverride(gid)) this.rebuild(gid);
   }
 
+  /** Loads an audio file as the source of port `gid`. */
   async loadFile(gid: number, file: File) {
     if (!this.ctx) await this.enable();
     const data = await file.arrayBuffer();
@@ -89,13 +104,14 @@ export class AudioEngine {
     this.rebuild(gid);
   }
 
+  /** Opens the microphone when it is not open. */
   private async ensureMic() {
     if (this.micStream) return;
     this.micStream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } });
   }
 
-  /** Apply a new mix for the monitored port (entries from computeMix). */
+  /** Applies a new mix for the monitored port (the entries from computeMix). */
   setMix(mix: MixEntry[]) {
     const ctx = this.ctx;
     if (!ctx) return;
@@ -133,7 +149,7 @@ export class AudioEngine {
     }
   }
 
-  /** Swap a port's source node (after a source-kind change) with a short dip. */
+  /** Replaces the source node of a port (after a change of source kind) with a short dip. */
   private rebuild(gid: number) {
     const xp = this.xps.get(gid);
     if (!xp || !this.ctx) return;
@@ -152,11 +168,13 @@ export class AudioEngine {
     }, RAMP * 1000 + 10);
   }
 
+  /** Connects a new source node to a crosspoint. */
   private attach(gid: number, xp: Crosspoint) {
     xp.src = this.makeSource(gid, this.sourceKind(gid));
     xp.src?.out.connect(xp.gain);
   }
 
+  /** Makes the source node of a port for a kind (tone, speech, noise, mic, file), or null for off. */
   private makeSource(gid: number, kind: SourceKind): SourceNode | null {
     const ctx = this.ctx!;
     const level = ctx.createGain();
@@ -171,7 +189,7 @@ export class AudioEngine {
         o.connect(level); start(o);
         break;
       }
-      case 'speech': {                          // speech-like: buzzy carrier, formant band, syllabic AM
+      case 'speech': {                          // Speech-like: a buzzy carrier, a formant band, syllabic AM.
         const o = ctx.createOscillator();
         o.type = 'sawtooth';
         o.frequency.value = 95 + ((gid * 37) % 120);
@@ -218,17 +236,18 @@ export class AudioEngine {
     }
     return {
       kind, out: level,
-      stop: () => { for (const n of nodes) { try { n.stop(); } catch { /* already stopped */ } n.disconnect(); } level.disconnect(); },
+      stop: () => { for (const n of nodes) { try { n.stop(); } catch { /* Already stopped. */ } n.disconnect(); } level.disconnect(); },
     };
   }
 
+  /** Gives a pink-noise buffer (made once). */
   private pinkNoise(): AudioBuffer {
     if (this.pink) return this.pink;
     const ctx = this.ctx!;
     const len = ctx.sampleRate * 4;
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = buf.getChannelData(0);
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;   // Paul Kellet's refined method
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;   // The refined method of Paul Kellet.
     for (let i = 0; i < len; i++) {
       const w = Math.random() * 2 - 1;
       b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759;
@@ -240,7 +259,7 @@ export class AudioEngine {
     return (this.pink = buf);
   }
 
-  /** Output level (after master + limiter): peak and RMS, linear. */
+  /** Gives the output level (after master + limiter): peak and RMS, linear. */
   level(): { peak: number; rms: number } {
     if (!this.ctx) return { peak: 0, rms: 0 };
     this.analyser.getFloatTimeDomainData(this.buf);

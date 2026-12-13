@@ -1,9 +1,12 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! MICROCOM: the MicroCOM intercom matrix engine running behind the scenes in the Tap, the same engine
-//! the MicroCOM simulator runs in the browser (9600 ports in 150 productions of 64, one a venue: panels, IFB/Mic,
-//! remotes, utility; keys, groups, call and camera arrays, ISOs, conferences, EPC pegboard events,
-//! extended cross-production keys, relays, talent mics, people and places). The XTM's MicroCOM III
-//! screen talks to it with the simulator's WebSocket messages, carried over HTTP:
+//! MICROCOM: the MicroCOM intercom matrix engine in the Tap.
+//!
+//! - It is the same engine that the MicroCOM simulator runs in the browser.
+//! - It has 9600 ports in 150 productions of 64 ports. Each production is a venue.
+//! - It holds panels, IFB/Mic, remotes and utility ports; keys, groups, call and camera arrays, ISOs, conferences,
+//!   EPC pegboard events, extended cross-production keys, relays, talent mics, people and places.
+//!
+//! The XTM's MicroCOM III screen sends the simulator's WebSocket messages to it, carried over HTTP:
 //!
 //! POST /api/microcom/open  {}                     {"id": n, "msgs": [hello, snapshot]}
 //! POST /api/microcom/send  {"id": n, "data": msg} {"msgs": [direct reply?, ...queued broadcasts]}
@@ -11,10 +14,15 @@
 //! POST /api/microcom/close {"id": n}              {"ok": true}
 //! GET  /api/microcom                              {"ok", "ports", "productions", "slice", "clients", "routes", "active", "proto"}
 //!
-//! A connection neither polled nor sent to for 150 s is dropped (404 after that: open a new one).
-//! Not carried here (answered {"t": "error", "message": "not in the Tap engine"}): intercom audio,
-//! proximity, said-history and clips, the serial FacilityLink (MCOM.EXE), MCOM setup import, panel links.
-//! Kept in microcom.json beside the log: only what was changed from the venues' programming, built at every start.
+//! - The engine drops a connection that gets no poll and no send for 150 s. After that, the API gives 404: open a
+//!   new connection.
+//! - The Tap engine does not do these items. It answers {"t": "error", "message": "not in the Tap engine"}: intercom
+//!   audio, proximity, said-history and clips, the serial FacilityLink (MCOM.EXE), MCOM setup import, panel links.
+//! - The engine keeps its state in microcom.json beside the log. The file holds only the changes from the venues'
+//!   programming. The engine builds the venues' programming again at each start.
+//!
+//! Why (user, 2026-12-12): "all the panels for all the events and the turrets always defined in the space … call it a
+//! nice 150 places". The INTERCOM tab of the XTM needs a matrix engine that runs with no browser open.
 
 pub mod config;
 pub mod demo;
@@ -23,10 +31,12 @@ pub mod engine;
 pub mod host;
 pub mod js;
 pub mod omap;
+pub mod people;
 pub mod plugin;
 pub mod profile;
 pub mod routing;
 pub mod venues;
+pub mod views;
 
 pub use plugin::plug;
 
@@ -35,17 +45,23 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-/// The engine's tick (state broadcasts are coalesced to this, as in the browser engine).
+/// The tick of the engine. Why: the engine collects state broadcasts and sends them once each tick, as the browser engine does.
 pub const TICK: Duration = Duration::from_millis(150);
 
-/// Where the engine state is kept.
+/// Gives the path of the state file, `microcom.json` beside the log.
+///
+/// Why: `host()` loads the state from this file and the host saves the changes to it.
 pub fn store_path() -> PathBuf {
     wbs_log::log_path().with_file_name("microcom.json")
 }
 
+/// The one engine of this Tap. It is empty until the first call to `host()`.
 static HOST: OnceLock<Mutex<Host>> = OnceLock::new();
 
-/// The engine as a device (GET /api/plugins). Cheap: never loads it; before it is up it is listed idle.
+/// Gives the engine as a device for GET /api/plugins.
+///
+/// Why: the plugin list shows each device. This call does not load the engine: before the engine starts, the list
+/// shows it as idle.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     match HOST.get() {
         Some(h) => vec![h.lock().unwrap_or_else(|e| e.into_inner()).device()],
@@ -53,12 +69,16 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
     }
 }
 
-/// The one engine of this Tap (loaded, or demo-programmed, on first use).
+/// Gives the one engine of this Tap. The first call loads the engine, or programs it with the demo.
+///
+/// Why: the API handlers in `plugin.rs` and the ticker all use the same engine.
 pub fn host() -> MutexGuard<'static, Host> {
     HOST.get_or_init(|| Mutex::new(Host::new(Some(store_path())))).lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Start the engine and its ticker.
+/// Starts the engine and its ticker thread.
+///
+/// Why: the engine must send broadcasts each `TICK` when no client sends. The host calls this through `Plugin::start`.
 pub fn start() {
     drop(host());
     std::thread::Builder::new()

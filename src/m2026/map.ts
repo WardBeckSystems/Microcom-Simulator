@@ -1,6 +1,13 @@
-// Map screen in the old speaker grille — "here, there, everywhere": this room (rows and seats), the
-// production's floor plan (rooms packed side by side), or the world (orthographic globe / flat map) with
-// every site. Stations are plotted with their emoji and live talk/listen state relative to this station.
+/**
+ * The map screen in the old speaker grille: "here, there, everywhere".
+ *
+ * - Here: this room (rows and seats).
+ * - There: the floor plan of the production (rooms side by side).
+ * - Everywhere: the world (orthographic globe or flat map) with each site.
+ * - The map plots each station with its emoji and its live talk/listen state relative to this station.
+ *
+ * Why a separate file: the map is one job, apart from its pure mathematics (`geo.ts`). `view.ts` mounts it.
+ */
 import { r2, svg } from '../matrix/panelSvg';
 import type { Store } from '../matrix/store';
 import { LISTEN_KINDS, TALK_KINDS, type Location } from '../matrix/types';
@@ -10,12 +17,17 @@ import {
 } from './geo';
 import { WORLD } from './world';
 
+/** The map level: this room, this production, or the world. */
 export type Level = 'here' | 'there' | 'everywhere';
+/** The map type: globe or world map (everywhere), building (there), room (here). */
 export type MapType = 'globe' | 'world' | 'building' | 'room';
+/** The relation of a station to this station: talks in, talks out, both, listens, busy, or none. */
 export type Rel = 'in' | 'out' | 'both' | 'listen' | 'busy' | null;
 
+/** Gives the level of a map type. */
 export const levelOf = (t: MapType): Level => (t === 'room' ? 'here' : t === 'building' ? 'there' : 'everywhere');
 
+/** One plotted point: a site, a station or a remote. */
 interface Pt {
   id: string; kind: 'site' | 'station' | 'remote';
   label: string; emoji: string; sub: string;
@@ -23,8 +35,10 @@ interface Pt {
   self?: boolean; x: number; y: number; visible: boolean; rel: Rel; near?: boolean;
 }
 
+/** The maximum zoom of each map type. */
 const MAXZ: Record<MapType, number> = { globe: 8, world: 10, building: 4, room: 3 };
 
+/** The map screen of one panel. Why: the operator sees who is where and who talks to this station. */
 export class StationMap {
   type: MapType = 'room';
   everywhere: 'globe' | 'world' = 'globe';
@@ -40,6 +54,7 @@ export class StationMap {
   private pts: Pt[] = [];
   private anim = 0;
 
+  /** Makes the map at the start level; it centres on this station when its position is known. */
   constructor(private store: Store, private self: number, facility: number, start: Level = 'here') {
     this.facility = facility;
     const me = this.loc(self);
@@ -48,8 +63,10 @@ export class StationMap {
     if (start === 'here' && !me?.room) this.type = 'building';
   }
 
+  /** The level of the current map type. */
   get level(): Level { return levelOf(this.type); }
 
+  /** Attaches the map to its SVG element, with pointer and wheel input. */
   mount(el: SVGSVGElement) {
     this.el = el;
     const vb = el.viewBox.baseVal;
@@ -59,10 +76,13 @@ export class StationMap {
     this.render();
   }
 
+  /** Stops the animation. */
   dispose() { cancelAnimationFrame(this.anim); }
 
+  /** Gives the location of a station. */
   private loc(gid: number): Location | undefined { return this.store.personOf(gid).location; }
 
+  /** Shows production f. */
   setFacility(f: number) {
     if (f === this.facility) return;
     this.facility = f;
@@ -73,6 +93,7 @@ export class StationMap {
     this.render();
   }
 
+  /** Shows level l. */
   setLevel(l: Level) {
     const t: MapType = l === 'here' ? 'room' : l === 'there' ? 'building' : this.everywhere;
     if (t === this.type) return;
@@ -81,6 +102,7 @@ export class StationMap {
     this.render();
   }
 
+  /** Goes to the next map type (MAP key). */
   cycleType() {
     const order: MapType[] = ['globe', 'world', 'building', 'room'];
     this.type = order[(order.indexOf(this.type) + 1) % order.length];
@@ -89,7 +111,7 @@ export class StationMap {
     this.render();
   }
 
-  /** Keypad / keyboard actions. */
+  /** Does a keypad or keyboard action. */
   act(a: string) {
     switch (a) {
       case 'up': case 'down': case 'left': case 'right': this.move(a); break;
@@ -110,6 +132,7 @@ export class StationMap {
     }
   }
 
+  /** Selects this station (ME key). */
   private selectSelf() {
     const sf = this.store.facilityOf(this.self);
     if (this.level !== 'everywhere' && sf !== this.facility) { this.onFacility?.(sf); this.setFacility(sf); }
@@ -122,6 +145,7 @@ export class StationMap {
     this.render();
   }
 
+  /** Moves the selection in a direction. */
   private move(d: Dir) {
     this.build();
     const vis = this.pts.filter(p => p.visible);
@@ -139,12 +163,13 @@ export class StationMap {
     this.render();
   }
 
+  /** Turns the globe or the world map to the selection. */
   private recentre() {
     const p = this.pts.find(x => x.id === this.sel);
     if (p?.ll && (this.type === 'globe' || this.type === 'world')) this.flyTo(p.ll);
   }
 
-  /** Drill in: site → its production's floor; station on the floor → its room; in a room → pick. */
+  /** Goes in: site → the floor of its production; station on the floor → its room; in a room → pick. */
   private enter() {
     this.build();
     const p = this.pts.find(x => x.id === this.sel);
@@ -163,6 +188,7 @@ export class StationMap {
     }
   }
 
+  /** Animates the centre to a target. */
   private flyTo(target: LatLon) {
     cancelAnimationFrame(this.anim);
     const from = { ...this.center };
@@ -178,7 +204,8 @@ export class StationMap {
     this.anim = requestAnimationFrame(stepFn);
   }
 
-  // ---- relations -------------------------------------------------------------------------------------
+  // ---- Relations -------------------------------------------------------------------------------------
+  /** Gives the relation of station g to this station. Why: the markers and arcs show it. */
   rel(g: number): Rel {
     const s = this.store, me = this.self;
     if (g === me) return s.getTally(me).talking ? 'out' : null;
@@ -192,6 +219,7 @@ export class StationMap {
     return s.getTally(g).talking ? 'busy' : null;
   }
 
+  /** Gives the stations near this station, with their score in dB. */
   private nearSet(): Map<number, number> {
     const m = new Map<number, number>();
     for (const [a, b, db] of this.store.near) {
@@ -200,11 +228,13 @@ export class StationMap {
     return m;
   }
 
-  // ---- model -----------------------------------------------------------------------------------------
+  // ---- Model -----------------------------------------------------------------------------------------
+  /** Gives the stations of production f. */
   private stationsOf(f: number) {
     return this.store.facilityPorts(f).filter(p => this.store.meta.has(p.gid));
   }
 
+  /** Gives the point data of a station (without its position). */
   private stationPt(gid: number, near: Map<number, number>): Omit<Pt, 'x' | 'y' | 'visible'> {
     const m = this.store.personOf(gid);
     const p = this.store.port(gid);
@@ -218,7 +248,7 @@ export class StationMap {
     };
   }
 
-  /** Points of the current view, projected to map coordinates. */
+  /** Makes the points of the current view, projected to map coordinates. */
   private build() {
     const W = this.w, H = this.h;
     const py0 = 7, ph = H - py0 - 12;
@@ -232,7 +262,7 @@ export class StationMap {
         const s = sites.get(k) ?? sites.set(k, { ll: { lat: fm.lat, lon: fm.lon }, facs: [] }).get(k)!;
         s.facs.push(f);
       }
-      // live: which productions talk with this station
+      // Live: the productions that talk with this station.
       const live = new Map<number, Rel>();
       for (const r of [...(this.store.byDst.get(this.self) ?? []), ...(this.store.bySrc.get(this.self) ?? [])]) {
         if (r.gain <= 0 || r.src === r.dst) continue;
@@ -288,7 +318,7 @@ export class StationMap {
           }
         }
       }
-      // fit plan → screen
+      // Fit the plan to the screen.
       const area = this.type === 'building' && this.boxes.length
         ? this.boxes.flatMap(b => [{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y + b.h }])
         : pts.map(p => p.plan!).concat(pts.length ? [] : [{ x: 0, y: 0 }]);
@@ -308,13 +338,18 @@ export class StationMap {
     if (this.sel && !pts.some(p => p.id === this.sel)) this.sel = null;
   }
 
+  /** The room boxes of the current plan. */
   private boxes: ReturnType<typeof packRooms> = [];
+  /** The transform from plan to screen. */
   private planTx = { scale: 1, ox: 0, oy: 0 };
 
+  /** Gives the globe radius at the current zoom. */
   private globeR() { return (Math.min(this.w, this.h - 19) / 2) * 0.94 * this.zoom; }
+  /** Gives the world-map scale at the current zoom. */
   private worldS() { return (this.w / 360) * this.zoom; }
 
-  // ---- interaction ---------------------------------------------------------------------------------
+  // ---- Interaction ---------------------------------------------------------------------------------
+  /** Handles a pointer on a point (select; a second click goes in) or on a header chip (its action). */
   private pointer(e: PointerEvent) {
     const t = (e.target as Element).closest('[data-act],[data-pt]');
     if (!t) return;
@@ -326,7 +361,8 @@ export class StationMap {
     if (this.sel === id) this.enter(); else { this.sel = id; this.recentre(); this.render(); }
   }
 
-  // ---- drawing -------------------------------------------------------------------------------------
+  // ---- Drawing -------------------------------------------------------------------------------------
+  /** Draws the map. */
   render() {
     const el = this.el;
     if (!el) return;
@@ -336,9 +372,9 @@ export class StationMap {
     if (this.type === 'globe') kids.push(...this.drawGlobe());
     else if (this.type === 'world') kids.push(...this.drawWorld());
     else kids.push(...this.drawPlan());
-    // talk arcs to live sites (everywhere)
+    // Talk arcs to the live sites (everywhere).
     if (this.level === 'everywhere') kids.push(...this.drawArcs());
-    // markers
+    // Markers.
     const selP = this.pts.find(p => p.id === this.sel);
     const me = this.pts.find(p => p.self);
     const plan = this.level !== 'everywhere';
@@ -370,6 +406,7 @@ export class StationMap {
     el.replaceChildren(...kids);
   }
 
+  /** Draws the globe: the sea and the world outline. */
   private drawGlobe(): SVGElement[] {
     const W = this.w, H = this.h;
     const cx = W / 2, cy = 7 + (H - 19) / 2, R = this.globeR();
@@ -401,6 +438,7 @@ export class StationMap {
     return out;
   }
 
+  /** Draws the flat world map. */
   private drawWorld(): SVGElement[] {
     const W = this.w, H = this.h;
     const cx = W / 2, cy = 7 + (H - 19) / 2, s = this.worldS();
@@ -422,6 +460,7 @@ export class StationMap {
     return out;
   }
 
+  /** Draws the great-circle talk arcs from this site to the live sites. */
   private drawArcs(): SVGElement[] {
     const me = this.pts.find(p => p.self && p.kind === 'site');
     const out: SVGElement[] = [];
@@ -434,7 +473,7 @@ export class StationMap {
       for (const ll of greatCircle(me.ll, p.ll, 32)) {
         const q = this.type === 'globe' ? ortho(ll, this.center, this.globeR(), cx, cy) : equirect(ll, this.center, this.worldS(), cx, cy);
         if (!q.visible) { pen = false; continue; }
-        const jump = this.type === 'world' && pen && Math.abs(q.x - lastX) > W / 2;   // crossed the map edge
+        const jump = this.type === 'world' && pen && Math.abs(q.x - lastX) > W / 2;   // The line crossed the map edge.
         d += `${pen && !jump ? 'L' : 'M'} ${r2(q.x)} ${r2(q.y)} `;
         pen = true; lastX = q.x;
       }
@@ -443,6 +482,7 @@ export class StationMap {
     return out;
   }
 
+  /** Draws the floor plan or the room. */
   private drawPlan(): SVGElement[] {
     const out: SVGElement[] = [svg('rect', { x: 0, y: 0, width: this.w, height: this.h, class: 'm26-floor' })];
     const { scale, ox, oy } = this.planTx;
@@ -452,7 +492,7 @@ export class StationMap {
           svg('text', { x: r2(ox + b.x * scale + 1), y: r2(oy + b.y * scale + 3), class: 'm26-room-t' }, b.name.toUpperCase()));
       }
     } else {
-      // room view: walls around the plotted area, row bands; this station's row highlighted
+      // Room view: walls around the plotted area, row bands; the row of this station is highlighted.
       const ps = this.pts.map(p => ({ x: p.x, y: p.y }));
       if (ps.length) {
         const bb = bounds(ps, 6);
@@ -471,7 +511,7 @@ export class StationMap {
     return out;
   }
 
-  /** Header (level chips, map type) and the info lines for the selection, relative to this station. */
+  /** Draws the header (level chips, map type) and the info lines of the selection, relative to this station. */
   private drawChrome(sel: Pt | null): SVGElement[] {
     const W = this.w, H = this.h;
     const out: SVGElement[] = [svg('rect', { x: 0, y: 0, width: W, height: 6.2, class: 'm26-map-head' })];
@@ -487,7 +527,7 @@ export class StationMap {
     const tname = { globe: 'GLOBE', world: 'WORLD MAP', building: 'FLOOR PLAN', room: (this.room ?? 'ROOM').toUpperCase() }[this.type];
     out.push(svg('g', { 'data-act': 'map', class: 'm26-chip type' },
       svg('text', { x: W - 1.2, y: 4.2, 'text-anchor': 'end' }, `${tname} ⟳`)));
-    // info
+    // Info.
     out.push(svg('rect', { x: 0, y: H - 11.5, width: W, height: 11.5, class: 'm26-map-info' }));
     const lines = this.describe(sel);
     out.push(svg('text', { x: 1.5, y: H - 6.8, class: 'm26-info1' }, clip(lines[0], 62)),
@@ -495,6 +535,7 @@ export class StationMap {
     return out;
   }
 
+  /** Gives the two info lines: help or the people near, or (with a selection) what it is and where it is. */
   private describe(sel: Pt | null): [string, string] {
     const near = this.nearSet();
     const names = (gs: number[]) => gs.map(g => (this.store.personOf(g).name ?? `#${g}`).split(' ')[0]).join(', ');
@@ -529,5 +570,7 @@ export class StationMap {
   }
 }
 
+/** Gives the sort rank of a room: control rooms, then studios, then others. */
 const roomRank = (n: string) => (/control/i.test(n) ? 0 : /studio/i.test(n) ? 1 : 2);
+/** Cuts a text to n characters with an ellipsis. */
 const clip = (s: string, n: number) => (Array.from(s).length > n ? `${Array.from(s).slice(0, n - 1).join('')}…` : s);

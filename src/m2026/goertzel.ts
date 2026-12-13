@@ -1,7 +1,12 @@
-// Proximity blip detection (pure): Goertzel tone power across the calibration band, and the SNR of a
-// blip window against the noise floor measured just before it.
+/**
+ * The detection of the proximity blip (pure functions): the Goertzel tone power across the calibration band, and the
+ * SNR of a blip window against the noise floor measured just before it.
+ *
+ * Why a separate file: the signal mathematics can be tested without audio (test/m2026/goertzel.test.ts).
+ * `proximity.ts` uses it.
+ */
 
-/** Power (amplitude²) of frequency `f` in x[start, start+len) at `rate` Hz (a sine of amplitude A → ≈A²). */
+/** Gives the power (amplitude²) of frequency `f` in x[start, start+len) at `rate` Hz (a sine of amplitude A → ≈A²). */
 export function goertzel(x: ArrayLike<number>, f: number, rate: number, start = 0, len = x.length - start): number {
   if (len <= 0) return 0;
   const k = Math.round((len * f) / rate);
@@ -16,14 +21,16 @@ export function goertzel(x: ArrayLike<number>, f: number, rate: number, start = 
   return Math.max(0, p) * (2 / len) ** 2;
 }
 
-/** Frequencies probed across a band: every DFT bin of a `len`-sample block that falls inside it. */
+/** Gives the frequencies to probe across a band: each DFT bin of a `len`-sample block that is in the band. */
 export function bandFreqs(band: [number, number], rate: number, len: number): number[] {
   const out: number[] = [];
   for (let k = Math.ceil((band[0] * len) / rate); k <= Math.floor((band[1] * len) / rate); k++) out.push((k * rate) / len);
   return out;
 }
 
+/** The Hann windows, by length. */
 const hann = new Map<number, Float32Array>();
+/** Gives the Hann window of length n (made once). */
 function hannOf(n: number): Float32Array {
   let w = hann.get(n);
   if (!w) {
@@ -34,17 +41,18 @@ function hannOf(n: number): Float32Array {
   return w;
 }
 
-/** The blip tone every MicroCOM 2026 panel plays: the centre of the calibration band. */
+/** Gives the blip tone that each MicroCOM 2026 panel plays: the centre of the calibration band. */
 export const blipFreq = (band: [number, number]) => (band[0] + band[1]) / 2;
 
 /**
- * Tonal power of one block: the strongest bin within ±`focusHz` of `focus` (default: the whole band) minus
- * the band's median bin (Hann-windowed Goertzel over every bin in band). A tone there scores ≈ its
- * amplitude²; broadband clicks and noise, which lift all bins alike, and blocks whose strongest tone lies
- * elsewhere in the band score 0.
+ * Gives the tonal power of one block: the strongest bin within ±`focusHz` of `focus` (default: the whole band) minus
+ * the median bin of the band (Hann-windowed Goertzel over each bin in the band).
+ * - A tone there scores ≈ its amplitude².
+ * - Broadband clicks and noise lift all bins the same, so they score 0.
+ * - A block with its strongest tone at another frequency in the band scores 0.
  */
 export function bandPower(x: ArrayLike<number>, rate: number, band: [number, number], focus?: number, focusHz = 80): number {
-  if (rate < 2 * band[1] || x.length < 16) return 0;      // the device cannot carry the band
+  if (rate < 2 * band[1] || x.length < 16) return 0;      // The device cannot carry the band.
   const n = x.length, w = hannOf(n), y = new Float32Array(n);
   for (let i = 0; i < n; i++) y[i] = x[i] * w[i];
   const fs = bandFreqs(band, rate, n);
@@ -55,19 +63,20 @@ export function bandPower(x: ArrayLike<number>, rate: number, band: [number, num
     if (focus === undefined || Math.abs(f - focus) <= focusHz) peak = Math.max(peak, p[i]);
     else elsewhere = Math.max(elsewhere, p[i]);
   });
-  if (elsewhere > peak) return 0;                          // the band's strongest tone is not ours
+  if (elsewhere > peak) return 0;                          // The strongest tone of the band is not ours.
   const median = [...p].sort((a, b) => a - b)[Math.floor(p.length / 2)];
-  return Math.max(0, peak - median) * 4;                   // Hann coherent gain 0.5 → amplitude²
+  return Math.max(0, peak - median) * 4;                   // Hann coherent gain 0.5 → amplitude².
 }
 
-/** Noise floor for SNRs (amplitude², ≈ -90 dBFS): digital silence must not make any blip look loud. */
+/** The noise floor for SNRs (amplitude², ≈ -90 dBFS). Why: digital silence must not make a blip look loud. */
 export const NOISE_FLOOR = 1e-9;
 
+/** The band power `p` of the block at time `t` (s). */
 export interface BlockPower { t: number; p: number }
 
 /**
- * SNR (dB) of a blip: the strongest block inside [t0, t1] against the median block power in the
- * baseline window [b0, b1). Returns null if either window has no blocks.
+ * Gives the SNR (dB) of a blip: the strongest block in [t0, t1] against the median block power in the baseline window
+ * [b0, b1). Gives null when a window has no blocks.
  */
 export function blipSnr(blocks: BlockPower[], b0: number, b1: number, t0: number, t1: number): number | null {
   const base = blocks.filter(b => b.t >= b0 && b.t < b1).map(b => b.p).sort((a, b) => a - b);
@@ -78,7 +87,7 @@ export function blipSnr(blocks: BlockPower[], b0: number, b1: number, t0: number
   return Math.round(10 * Math.log10(sig / noise) * 10) / 10;
 }
 
-/** Synthetic test/emission signal: a sine burst plus optional white noise (deterministic LCG). */
+/** Gives a synthetic signal for tests and emission: a sine burst plus optional white noise (deterministic LCG). */
 export function synth(rate: number, seconds: number, opts: { f?: number; amp?: number; from?: number; to?: number; noise?: number; seed?: number } = {}): Float32Array {
   const n = Math.round(rate * seconds);
   const x = new Float32Array(n);
@@ -93,7 +102,7 @@ export function synth(rate: number, seconds: number, opts: { f?: number; amp?: n
   return x;
 }
 
-/** Cut a signal into consecutive blocks and measure each block's band power (what the panel does live). */
+/** Cuts a signal into blocks and measures the band power of each block (as the panel does live). Why: the tests. */
 export function measureBlocks(x: Float32Array, rate: number, band: [number, number], focus?: number, block = 1024): BlockPower[] {
   const out: BlockPower[] = [];
   for (let i = 0; i + block <= x.length; i += block) {

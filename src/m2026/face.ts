@@ -1,26 +1,41 @@
-// MicroCOM 2026 faceplate (M2026 station, M2026P producer): the 7800-series look — brushed 19" plate,
-// gooseneck mic, paddle keys with red LED legends — with the vent grille turned into a 'recently said'
-// screen, the speaker grille into a map, per-key 3-line LED windows (emoji, name, role) and the 4x4 keypad
-// relabelled for map/screen navigation. Pure geometry in layoutM2026; DOM in renderFace.
+/**
+ * The faceplate of MicroCOM 2026 (M2026 station, M2026P producer).
+ *
+ * - It has the 7800-series look: a brushed 19" plate, a gooseneck mic, and paddle keys with red LED legends.
+ * - The vent grille is a 'recently said' screen, and the speaker grille is a map.
+ * - Each key has a 3-line LED window (emoji, name, role).
+ * - The 4x4 keypad has new labels for the map and screen navigation.
+ * - layoutM2026 holds the pure geometry; renderFace makes the DOM.
+ *
+ * Why a separate file: the faceplate drawing is one job. `view.ts` builds the panel with it.
+ */
 import { defs, keyMode, micBlock, r2, RACK_W, rackEars, svg, U } from '../matrix/panelSvg';
 import type { Station, StationKey } from '../matrix/types';
 import { keyLegend, ledChars, type KeyLegend } from './labels';
 
+/** A box in panel units. */
 export interface Box { x: number; y: number; w: number; h: number }
+/** One key: its slot, its key data, its LED window, its paddle, and its number 1-32. */
 export interface KeyCell { slot: number; key: StationKey; win: Box; paddle: Box; n: number }
+/** The boxes of all the parts of the faceplate. */
 export interface M26Layout {
   producer: boolean; units: number; height: number;
   ident: Box; screen: Box; talent: Box | null; keys: KeyCell[]; ticker: Box;
   prod: Box; map: Box; pad: Box; knobs: Box; micY: number;
 }
 
+/** The number of keys. */
 export const KEYS = 32;
+/** The keys in one row. */
 export const PER_ROW = 16;
-const KX0 = 64, KX1 = 346;          // key / screen area
-const RX0 = 349, RX1 = 470;         // right zone (map, keypad)
+/** The x limits of the key and screen area. */
+const KX0 = 64, KX1 = 346;
+/** The x limits of the right zone (map, keypad). */
+const RX0 = 349, RX1 = 470;
+/** The font size of the LED legends. */
 export const LED_FS = 3.1;
 
-/** The 32 keys in order: MCOM-programmed keys, then matrix keys, then blanks (as M7832). */
+/** Gives the 32 keys in order: MCOM-programmed keys, then matrix keys, then blanks (as M7832). */
 export function m2026Keys(st: Station): StationKey[] {
   const real = st.keys.filter(k => k.kind !== 'ext' && k.kind !== 'empty');
   const ext = st.keys.filter(k => k.kind === 'ext');
@@ -29,6 +44,7 @@ export function m2026Keys(st: Station): StationKey[] {
   return seq;
 }
 
+/** Gives the layout of the faceplate (pure geometry): 4 U for a station, 5 U for a producer (with a talent strip). */
 export function layoutM2026(st: Station, producer: boolean): M26Layout {
   const units = producer ? 5 : 4;
   const H = units * U;
@@ -56,7 +72,7 @@ export function layoutM2026(st: Station, producer: boolean): M26Layout {
   };
 }
 
-/** Keypad legends (row-major) and the action each key performs. */
+/** The keypad legends (row by row) and the action of each key. */
 export const PAD: [string, string][] = [
   ['HERE', 'here'], ['▲', 'up'], ['THERE', 'there'], ['ZM+', 'zin'],
   ['◀', 'left'], ['OK', 'ok'], ['▶', 'right'], ['ZM−', 'zout'],
@@ -64,6 +80,7 @@ export const PAD: [string, string][] = [
   ['◀PRD', 'prdprev'], ['ACK', 'ack'], ['PRD▶', 'prdnext'], ['PLAY', 'play'],
 ];
 
+/** The elements of a drawn faceplate that `view.ts` updates. */
 export interface FaceHandles {
   svg: SVGSVGElement;
   layout: M26Layout;
@@ -78,9 +95,10 @@ export interface FaceHandles {
   pad: Map<string, SVGGElement>;
 }
 
+/** The counter for unique clip-path ids. */
 let clipSeq = 0;
 
-/** A line of LED text that scrolls back and forth when it does not fit (CSS marquee on the text). */
+/** Gives a line of LED text. It scrolls back and forth when it does not fit (a CSS marquee on the text). */
 export function ledLine(text: string, x: number, y: number, w: number, fs: number, cls: string, scroll: boolean, anchor: 'start' | 'middle' | 'end' = 'middle'): SVGElement {
   if (!scroll) {
     const ax = anchor === 'middle' ? x + w / 2 : anchor === 'end' ? x + w : x;
@@ -96,7 +114,7 @@ export function ledLine(text: string, x: number, y: number, w: number, fs: numbe
   return g;
 }
 
-/** The 3-line LED window of one key: status LED + emoji + mnemonic / name / role. */
+/** Gives the 3-line LED window of one key: status LED + emoji + mnemonic / name / role. */
 export function legendGroup(b: KeyCell, lg: KeyLegend): SVGGElement {
   const { x, y, w } = b.win;
   const fs = LED_FS;
@@ -109,6 +127,7 @@ export function legendGroup(b: KeyCell, lg: KeyLegend): SVGGElement {
   return g;
 }
 
+/** Draws one key: its LED window, its paddle and its title. */
 function keyCell(b: KeyCell, lg: KeyLegend, title: string): { g: SVGGElement; legend: SVGGElement } {
   const k = b.key;
   const g = svg('g', { class: `wb-key m26-key k-${k.kind}`, 'data-slot': b.slot, role: 'button',
@@ -130,6 +149,7 @@ function keyCell(b: KeyCell, lg: KeyLegend, title: string): { g: SVGGElement; le
   return { g, legend };
 }
 
+/** Draws one knob with its label. */
 function knob(g: SVGGElement, kx: number, ky: number, lbl: string) {
   g.append(svg('text', { x: kx, y: ky - 7, class: 'wb-silk', 'text-anchor': 'middle' }, lbl));
   for (let i = 0; i <= 10; i++) {
@@ -142,11 +162,13 @@ function knob(g: SVGGElement, kx: number, ky: number, lbl: string) {
 }
 
 /** Screen bezel: dark glass framed by the old vent slots (a nod to the grille it replaces). */
+/** Draws a screen bezel. */
 function bezel(g: SVGGElement, b: Box, cls: string) {
   g.append(svg('rect', { x: r2(b.x - 1.6), y: r2(b.y - 1.6), width: r2(b.w + 3.2), height: r2(b.h + 3.2), rx: 2.2, class: 'm26-frame' }),
     svg('rect', { x: r2(b.x - 0.5), y: r2(b.y - 0.5), width: r2(b.w + 1), height: r2(b.h + 1), rx: 1.2, class: `m26-glass ${cls}` }));
 }
 
+/** Draws the faceplate and gives the elements to update. Why: `view.ts` builds the panel with it. */
 export function renderFace(st: Station, producer: boolean, legendOf: (k: StationKey, maxChars: number) => KeyLegend,
   titleOf: (k: StationKey) => string): FaceHandles {
   const L = layoutM2026(st, producer);
@@ -163,13 +185,13 @@ export function renderFace(st: Station, producer: boolean, legendOf: (k: Station
   g.append(svg('rect', { x: 0, y: 0, width: RACK_W, height: H, rx: 1.6, fill: 'url(#wb-face)', stroke: '#7d8185', 'stroke-width': 0.7 }),
     svg('rect', { x: 0, y: 0, width: RACK_W, height: H, fill: 'url(#wb-brush)', opacity: 0.5 }));
   rackEars(g, 0, H);
-  // vent-slot texture around the screen (the grille it replaced)
+  // The vent-slot texture around the screen (the grille that it replaced).
   g.append(svg('rect', { x: L.screen.x - 4, y: 2.5, width: L.screen.w + 8, height: L.screen.h + 9, fill: 'url(#m26-slots)', opacity: 0.6 }));
   bezel(g, L.screen, 'm26-said-glass');
   if (L.talent) bezel(g, L.talent, 'm26-talent-glass');
   bezel(g, L.map, 'm26-map-glass');
   bezel(g, L.ticker, 'm26-ticker-glass');
-  // nested screens (their own coordinate systems)
+  // The nested screens (with their own coordinate systems).
   const screen = svg('svg', { x: L.screen.x, y: L.screen.y, width: L.screen.w, height: L.screen.h,
     viewBox: `0 0 ${L.screen.w} ${L.screen.h}`, class: 'm26-screen', overflow: 'hidden' });
   const map = svg('svg', { x: L.map.x, y: L.map.y, width: L.map.w, height: L.map.h,
@@ -180,7 +202,7 @@ export function renderFace(st: Station, producer: boolean, legendOf: (k: Station
   const ident = svg('g', { class: 'm26-ident', role: 'button', 'aria-label': 'Station name (click to set your name and emoji)' });
   g.append(screen, map, ticker, prod, ident);
   if (talent) g.append(talent);
-  // identity, mic, keypad, knobs, badge
+  // Identity, mic, keypad, knobs, badge.
   micBlock(g, L.micY);
   const pad = new Map<string, SVGGElement>();
   PAD.forEach(([lbl, act], i) => {
@@ -203,7 +225,7 @@ export function renderFace(st: Station, producer: boolean, legendOf: (k: Station
     svg('text', { x: kx + 9, y: L.knobs.y + 30.4, class: 'wb-badge', 'text-anchor': 'middle' }, 'WBS'),
     svg('text', { x: kx + 19, y: L.knobs.y + 30.6, class: 'wb-modeltxt' }, model),
     svg('text', { x: kx + 2, y: L.knobs.y + 37, class: 'wb-silk' }, producer ? 'MICROCOM 2026 PRODUCER' : 'MICROCOM 2026'));
-  // keys
+  // Keys.
   const keys = new Map<number, SVGGElement>();
   const legends = new Map<number, SVGGElement>();
   const max = ledChars(L.keys[0].win.w - 1.2, LED_FS);

@@ -1,10 +1,15 @@
-// Extended (matrix-level, cross-facility) keys editor for the selected station.
+/**
+ * The editor of the extended keys (matrix-level, cross-production) of the selected station.
+ *
+ * Why a separate file: the editor is one view of the matrix page (`main.ts`).
+ */
 import { button, el } from './dom';
 import { PortPicker } from './portPicker';
 import type { Store } from './store';
 import type { ExtKey } from './types';
 import type { MatrixClient } from './ws';
 
+/** The extended-key editor. Why: the operator gives a panel keys to ports in other productions. */
 export class ExtKeysView {
   readonly root: HTMLElement;
   private list: HTMLElement;
@@ -13,6 +18,7 @@ export class ExtKeysView {
   private gid: number | null = null;
   private dirty = false;
 
+  /** Makes the tool bar (+ Key, Save, Revert) and the list. */
   constructor(private store: Store, private client: MatrixClient) {
     this.list = el('div', { class: 'ek-list' });
     this.status = el('span', { class: 'muted small' });
@@ -27,6 +33,7 @@ export class ExtKeysView {
     this.root = el('div', { class: 'extkeys' }, bar, this.list);
   }
 
+  /** Edits the keys of station `gid` (null = none). */
   setStation(gid: number | null) {
     if (gid === this.gid) return;
     this.gid = gid;
@@ -34,20 +41,23 @@ export class ExtKeysView {
     this.load();
   }
 
-  /** Called on snapshot: refresh from the server unless the user is editing. */
+  /** Reads the keys from the store again after a snapshot, unless the user edits them. */
   refresh() { if (!this.dirty) this.load(); }
 
+  /** Copies the keys of the station from the store into the draft. */
   private load() {
     const keys = this.gid ? this.store.extKeys.get(this.gid) ?? [] : [];
     this.draft = keys.map(k => ({ label: k.label, targets: [...k.targets], talk: k.talk !== false, listen: !!k.listen }));
     this.render();
   }
 
+  /** Marks the draft as changed. */
   private markDirty() {
     this.dirty = true;
     this.status.textContent = 'unsaved changes';
   }
 
+  /** Sends the draft keys that have targets (`extkeys`). */
   private save() {
     if (!this.gid) return;
     const keys = this.draft.filter(k => k.targets.length).map(k => ({ ...k, label: k.label.trim().slice(0, 8) || 'EXT' }));
@@ -59,6 +69,7 @@ export class ExtKeysView {
     }
   }
 
+  /** Draws the list of draft keys. */
   private render() {
     if (!this.gid) {
       this.status.textContent = '';
@@ -70,6 +81,7 @@ export class ExtKeysView {
     if (!this.draft.length) this.list.append(el('div', { class: 'muted small' }, 'No extended keys. Extended keys can reach any of the 2048 ports.'));
   }
 
+  /** Makes the editor row of one key: label, talk, listen, targets, target picker. */
   private row(k: ExtKey, i: number): HTMLElement {
     const lbl = el('input', { class: 'inp lbl', value: k.label, maxlength: '8', 'aria-label': 'Key label' });
     lbl.addEventListener('input', () => { k.label = lbl.value; this.markDirty(); });

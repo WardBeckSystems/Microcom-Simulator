@@ -1,11 +1,18 @@
-// Keeps drive C: in this browser's IndexedDB, so the visitor's own MCOM.EXE and setup files
-// survive a reload. Nothing leaves the browser.
+/**
+ * Keeps drive C: in the IndexedDB of this browser. The visitor's own MCOM.EXE and setup files then stay after a
+ * reload. Nothing leaves the browser.
+ *
+ * Why a separate file: storage is one job, apart from the drive (`drive.ts`). `main.ts` uses it.
+ */
 import { type DirNode, Drive, type Node, newDir, newFile } from './drive';
 
+/** One stored file or directory, by DOS path. */
 interface Entry { path: string; dir: boolean; mtime: number; data?: ArrayBuffer }
 
+/** The database, the store and the key of drive C:. */
 const DB = 'mcom-emu', STORE = 'drive', KEY = 'C';
 
+/** Opens the database and makes the store on the first open. */
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB, 1);
@@ -15,6 +22,7 @@ function open(): Promise<IDBDatabase> {
   });
 }
 
+/** Gives the tree as a flat list of entries. */
 function flatten(dir: DirNode, prefix = ''): Entry[] {
   const out: Entry[] = [];
   for (const [name, node] of dir.entries) {
@@ -25,6 +33,7 @@ function flatten(dir: DirNode, prefix = ''): Entry[] {
   return out;
 }
 
+/** Loads drive C:, or null when nothing is stored or storage is blocked. Why: the page starts with the saved drive. */
 export async function loadDrive(): Promise<Drive | null> {
   try {
     const db = await open();
@@ -49,10 +58,11 @@ export async function loadDrive(): Promise<Drive | null> {
     }
     return drive;
   } catch {
-    return null;                                 // storage unavailable (private window, blocked)
+    return null;                                 // No storage (private window, blocked).
   }
 }
 
+/** Saves drive C: (null deletes it). Gives false when storage is blocked. */
 export async function saveDrive(drive: Drive | null): Promise<boolean> {
   try {
     const db = await open();
@@ -69,7 +79,7 @@ export async function saveDrive(drive: Drive | null): Promise<boolean> {
   }
 }
 
-/** Calls saveDrive at most every `ms` while the drive keeps changing. */
+/** Calls saveDrive at most once each `ms` while the drive changes. Why: each write of MCOM.EXE must not save at once. */
 export function autosave(drive: Drive, ms = 600, onSaved: (ok: boolean) => void = () => {}) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   drive.onChange = () => {

@@ -1,29 +1,42 @@
-// Pure viewport math for the crosspoint grid: world = cells (x = dst-1, y = src-1), screen = CSS px.
+/**
+ * The pure viewport mathematics of the crosspoint grid. World = cells (x = dst-1, y = src-1); screen = CSS px.
+ *
+ * Why a separate file: pure functions can be tested without a canvas (test/matrix/gridMath.test.ts). `grid.ts` uses it.
+ */
 import { routeKey } from './store';
 import type { Route } from './types';
 
+/** The view of the grid. */
 export interface Viewport {
-  scale: number;   // px per cell
-  ox: number;      // screen x of world x=0
-  oy: number;      // screen y of world y=0
+  /** Pixels for each cell. */
+  scale: number;
+  /** The screen x of world x=0. */
+  ox: number;
+  /** The screen y of world y=0. */
+  oy: number;
 }
 
+/** A rectangle in screen px. */
 export interface Rect { x: number; y: number; w: number; h: number }
 
+/** The minimum and maximum pixels for each cell. */
 export const MIN_SCALE = 0.05;
 export const MAX_SCALE = 64;
 
+/** Limits v to [lo, hi]. */
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
+/** Gives the screen point of a world point. */
 export function worldToScreen(v: Viewport, wx: number, wy: number): [number, number] {
   return [v.ox + wx * v.scale, v.oy + wy * v.scale];
 }
 
+/** Gives the world point of a screen point. */
 export function screenToWorld(v: Viewport, sx: number, sy: number): [number, number] {
   return [(sx - v.ox) / v.scale, (sy - v.oy) / v.scale];
 }
 
-/** Port numbers (gid) under a screen point, or null if outside 1..n. */
+/** Gives the port numbers (gid) under a screen point, or null outside 1..n. */
 export function cellAt(v: Viewport, sx: number, sy: number, n: number): { src: number; dst: number } | null {
   const [wx, wy] = screenToWorld(v, sx, sy);
   const dst = Math.floor(wx) + 1;
@@ -32,18 +45,19 @@ export function cellAt(v: Viewport, sx: number, sy: number, n: number): { src: n
   return { src, dst };
 }
 
-/** Zoom by `factor` keeping the world point under (sx, sy) fixed. */
+/** Zooms by `factor` and keeps the world point under (sx, sy) fixed. */
 export function zoomAt(v: Viewport, sx: number, sy: number, factor: number): Viewport {
   const scale = clamp(v.scale * factor, MIN_SCALE, MAX_SCALE);
   const k = scale / v.scale;
   return { scale, ox: sx - (sx - v.ox) * k, oy: sy - (sy - v.oy) * k };
 }
 
+/** Moves the view by (dx, dy) px. */
 export function pan(v: Viewport, dx: number, dy: number): Viewport {
   return { scale: v.scale, ox: v.ox + dx, oy: v.oy + dy };
 }
 
-/** Fit ports first..last (inclusive, both axes) into the plot rect, centred. */
+/** Fits ports first..last (inclusive, both axes) into the plot rectangle, centred. */
 export function fitRange(plot: Rect, first: number, last: number): Viewport {
   const cells = last - first + 1;
   const scale = clamp(Math.min(plot.w, plot.h) / cells, MIN_SCALE, MAX_SCALE);
@@ -55,7 +69,7 @@ export function fitRange(plot: Rect, first: number, last: number): Viewport {
   };
 }
 
-/** Visible world cell range [first, last] (1-based ports) for an axis. */
+/** Gives the visible cell range [first, last] (1-based ports) of an axis. */
 export function visibleRange(v: Viewport, plot: Rect, n: number, axis: 'x' | 'y'): [number, number] {
   const o = axis === 'x' ? v.ox : v.oy;
   const a = axis === 'x' ? plot.x : plot.y;
@@ -66,8 +80,8 @@ export function visibleRange(v: Viewport, plot: Rect, n: number, axis: 'x' | 'y'
 }
 
 /**
- * Route nearest to a screen point. When cells are smaller than `slopPx`, routes within that radius
- * count as hits (so tiny dots at full-matrix zoom stay hoverable).
+ * Gives the route nearest to a screen point. When the cells are smaller than `slopPx`, routes in that radius count
+ * as hits. Why: the small dots at full-matrix zoom must stay hoverable.
  */
 export function hitRoute(v: Viewport, sx: number, sy: number, n: number,
   index: Map<number, Route>, slopPx = 4): Route | null {

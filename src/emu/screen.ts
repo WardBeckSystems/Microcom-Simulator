@@ -1,19 +1,32 @@
-// 80x25 colour text screen on a canvas: CP437 with box-drawing and block characters drawn as
-// geometry so lines join cleanly (as the episode-3.1 screenshots were rendered), blink or bright
-// background for attribute bit 7, and the hardware cursor.
+/**
+ * The 80x25 colour text screen on a canvas.
+ *
+ * - CP437, with the box-drawing and block characters drawn as geometry. Thus the lines join cleanly (as in the
+ *   episode-3.1 screenshots).
+ * - Attribute bit 7 gives blink or a bright background.
+ * - The hardware cursor.
+ *
+ * Why a separate file: the drawing of the screen is one job. `main.ts` draws the VRAM with it.
+ */
 import { CP437 } from '../mc3/core/cp437';
 
+/** The 16 CGA colours. */
 export const CGA = ['#000000', '#0000aa', '#00aa00', '#00aaaa', '#aa0000', '#aa00aa', '#aa5500', '#aaaaaa',
   '#555555', '#5555ff', '#55ff55', '#55ffff', '#ff5555', '#ff55ff', '#ffff55', '#ffffff'];
 
-const S = 2;                               // canvas pixels per VGA pixel
+/** Canvas pixels for each VGA pixel. */
+const S = 2;
+/** The width and the height of a character cell, in canvas pixels. */
 export const CW = 9 * S, CH = 16 * S;
-const T = S;                               // line thickness
-const D = 2 * S;                           // half spacing of double lines
+/** The line thickness. */
+const T = S;
+/** The half spacing of double lines. */
+const D = 2 * S;
 
+/** The arms of a box-drawing character: up, down, left, right; 1 single, 2 double. */
 type Arms = Partial<Record<'U' | 'D' | 'L' | 'R', 1 | 2>>;
 
-// Box-drawing arms for CP437 0xB3-0xDA: [up, down, left, right], 0 none, 1 single, 2 double
+/** The box-drawing arms of CP437 0xB3-0xDA: [up, down, left, right]; 0 none, 1 single, 2 double. */
 const BOX: Record<string, [number, number, number, number]> = {
   '│': [1, 1, 0, 0], '┤': [1, 1, 1, 0], '╡': [1, 1, 2, 0], '╢': [2, 2, 1, 0], '╖': [0, 2, 1, 0], '╕': [0, 1, 2, 0],
   '╣': [2, 2, 2, 0], '║': [2, 2, 0, 0], '╗': [0, 2, 2, 0], '╝': [2, 0, 2, 0], '╜': [2, 0, 1, 0], '╛': [1, 0, 2, 0],
@@ -23,6 +36,7 @@ const BOX: Record<string, [number, number, number, number]> = {
   '╤': [0, 1, 2, 2], '╥': [0, 2, 1, 1], '╙': [2, 0, 0, 1], '╘': [1, 0, 0, 2], '╒': [0, 1, 0, 2], '╓': [0, 2, 0, 1],
   '╫': [2, 2, 1, 1], '╪': [1, 1, 2, 2], '┘': [1, 0, 1, 0], '┌': [0, 1, 0, 1],
 };
+/** Character -> arms, made from BOX. */
 const ARMS: Record<string, Arms> = {};
 for (const [ch, [u, d, l, r]] of Object.entries(BOX)) {
   const a: Arms = {};
@@ -33,6 +47,7 @@ for (const [ch, [u, d, l, r]] of Object.entries(BOX)) {
   ARMS[ch] = a;
 }
 
+/** Draws a box-drawing character as lines. */
 function drawBox(g: CanvasRenderingContext2D, x: number, y: number, arms: Arms) {
   const cx = x + CW / 2, cy = y + CH / 2;
   const off = (a: keyof Arms) => (arms[a] === 2 ? D : 0);
@@ -62,6 +77,7 @@ function drawBox(g: CanvasRenderingContext2D, x: number, y: number, arms: Arms) 
   }
 }
 
+/** Draws a shade or block character as a dot pattern. */
 function drawShade(g: CanvasRenderingContext2D, x: number, y: number, level: number) {
   for (let j = 0; j < 16; j++) {
     for (let i = 0; i < 9; i++) {
@@ -72,13 +88,15 @@ function drawShade(g: CanvasRenderingContext2D, x: number, y: number, level: num
   }
 }
 
+/** What the screen shows: VRAM, cursor and blink mode. */
 export interface ScreenState {
   vram: Uint8Array;
   cursor: [number, number];
   cursorVisible: boolean;
-  blink: boolean;                          // attribute bit 7 = blink (false: bright background)
+  blink: boolean;                          // Attribute bit 7 = blink (false: bright background).
 }
 
+/** The canvas text screen. It draws only the cells that changed. */
 export class Screen {
   readonly canvas: HTMLCanvasElement;
   private readonly g: CanvasRenderingContext2D;
@@ -87,6 +105,7 @@ export class Screen {
   private prevCursor = -1;
   private font = '';
 
+  /** Sizes the canvas for 80x25 cells. */
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     canvas.width = 80 * CW;
@@ -96,7 +115,7 @@ export class Screen {
     this.prev.fill(0xFF);
   }
 
-  /** Redraw what changed. `phase` toggles text blink (~1.9 Hz) and the cursor. */
+  /** Draws again what changed. `phase` switches the text blink (approx. 1.9 Hz) and the cursor. */
   draw(st: ScreenState, phase: number, force = false) {
     const g = this.g, v = st.vram;
     const blinkChanged = phase !== this.prevPhase;
@@ -126,6 +145,7 @@ export class Screen {
     this.prevCursor = cur;
   }
 
+  /** Draws one character: a box line, a shade, or a font glyph. */
   private glyph(x: number, y: number, ch: string, fg: string) {
     const g = this.g;
     g.fillStyle = fg;

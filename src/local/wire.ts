@@ -1,4 +1,10 @@
-// Messages between pages and the engine worker (one MessagePort per page, multiplexed by id).
+/**
+ * The messages between the pages and the engine worker. Each page has one MessagePort; the `id` multiplexes the
+ * connections on it.
+ *
+ * Why a separate file: the page side (`socket.ts`) and the worker side (`serve.ts`) must use the same types.
+ */
+/** A message from a page to the engine. Why: `socket.ts` sends it and `serve.ts` handles it. */
 export type ToEngine =
   | { k: 'open'; id: number; token: string | null; page: string }
   | { k: 'msg'; id: number; data: string | ArrayBuffer }
@@ -10,6 +16,7 @@ export type ToEngine =
   | { k: 'ping' }
   | { k: 'bye' };
 
+/** A message from the engine to a page. Why: `serve.ts` sends it and `socket.ts` handles it. */
 export type FromEngine =
   | { k: 'open'; id: number }
   | { k: 'msg'; id: number; data: string | ArrayBuffer }

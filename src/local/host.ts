@@ -1,6 +1,13 @@
-// The front door of the in-browser engine: what mcommatrix/server.py does for WebSocket clients
-// (hello, snapshot, per-role views, request handling, intercom audio), plus the frame links and the
-// engine's timers. Transport-agnostic: worker.ts carries it over MessagePorts.
+/**
+ * The front door of the engine in the browser. It does what mcommatrix/server.py does for WebSocket clients:
+ * hello, snapshot, the view of each role, request handling and intercom audio. It also holds the frame links and the
+ * timers of the engine.
+ *
+ * It does not know the transport: `serve.ts` carries it over MessagePorts.
+ *
+ * Why a separate file: the sessions are one job, apart from the matrix (`engine.ts`). The Rust copy is
+ * rust/src/host.rs.
+ */
 import { apply, diff, facilitiesKeyed, facilitiesListed } from './diff';
 import { Access, mayOperate, type Role } from './access';
 import { AudioHub, type Send } from './audio';
@@ -12,9 +19,10 @@ import { Profile, type ProfileRaw } from './profile';
 import { PERIOD, Proximity } from './proximity';
 import { PROTOCOL } from '../matrix/types';
 
+/** The panel models that see their whole production. */
 const PRODUCER_MODELS = new Set(['M2026P']);
 
-/** Ports a panel link may observe: its own, or its whole production for a producer panel. */
+/** Gives the ports that a panel link can see: its own port, or its whole production for a producer panel. */
 export function viewScope(engine: Engine, gid: number): Set<number> {
   if (PRODUCER_MODELS.has(engine.panelModels[gid])) {
     const f = engine.profile.port(gid).facility, n = engine.profile.slice;
@@ -23,9 +31,11 @@ export function viewScope(engine: Engine, gid: number): Set<number> {
   return new Set([gid]);
 }
 
+/** A JSON object. */
 type R = Record<string, unknown>;
 
-/** What a panel-link client may see (server.py station_view). */
+/** Gives the part of a message that a panel-link client can see, or null (server.py station_view).
+ * Why: a panel must not get the data of other panels. */
 export function stationView(msg: Msg, gid: number, scope: Set<number>): Msg | null {
   const t = msg.t;
   const routeOk = (r: number[]) => scope.has(r[0]) || scope.has(r[1]);
@@ -53,23 +63,29 @@ export function stationView(msg: Msg, gid: number, scope: Set<number>): Msg | nu
     const lv = inScope(msg.levels as R);
     return Object.keys(lv).length ? { t: 'levels', levels: lv } : null;
   }
-  return null;                                    // events, links: operator only
+  return null;                                    // Events and links: for the operator only.
 }
 
+/** The output of one connection: JSON messages and binary audio frames. */
 export interface Out { json(m: Msg): void; binary(b: ArrayBuffer): void }
+/** One client connection: messages in, and close. */
 export interface Conn { message(data: string | ArrayBuffer): void; close(): void }
 
-/** what the saved patch is against: the venues' programming, this version of it (rust/src/host.rs BASE) */
+/** The name of the base of the saved patch: this version of the venues' programming (BASE in rust/src/host.rs). */
 export const BASE = 'venues-1';
 
+/** The requests that a panel-link client can send. */
 const STATION_OPS = new Set(['key', 'station', 'panellink', 'talent', 'meta', 'history', 'heard', 'near']);
+/** Reads a number from a request; throws when it is not a number. */
 const num = (x: unknown) => {
   const n = typeof x === 'string' && /^\s*[+-]?\d+\s*$/.test(x) ? parseInt(x, 10) : x;
   if (typeof n !== 'number' || !Number.isFinite(n)) throw new Error(`invalid number ${JSON.stringify(x)}`);
   return Math.trunc(n);
 };
+/** Gives the bytes of a base64 string. */
 const b64bytes = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
+/** The engine with its audio, history, proximity, frame links and timers. Why: one value serves all the pages. */
 export class Host {
   readonly engine: Engine;
   readonly history: History;
@@ -78,10 +94,11 @@ export class Host {
   readonly links = new Map<number, FacilityLink>();
   private timers: ReturnType<typeof setTimeout>[] = [];
 
+  /** Makes the engine (the venues' programming plus the saved patch, or the classic state) and its parts. */
   constructor(readonly access: Access, profile: Profile, store: StateStore | null, state: unknown, tones = true) {
     if (profile.venues) {
-      // the venues' programming, built again at every start, with what was changed on it (rust/src/host.rs):
-      // the store keeps {base, patch} (diff.ts), an older whole state is left behind
+      // The venues' programming, built again at each start, with the changes on it (as rust/src/host.rs).
+      // The store keeps {base, patch} (diff.ts). An older whole state is left behind.
       const saver: StateStore | null = store ? { save: s => store.save(this.saved(s as Record<string, unknown>)) } : null;
       this.engine = new Engine(profile, saver, null);
       [this.engine.facilities, this.engine.extKeys, this.engine.panelModels] = demo.build(profile);
@@ -120,17 +137,18 @@ export class Host {
       'running in this browser (local engine), serial links in-browser');
   }
 
-  /** the venues' programming as built, facilities keyed (what the saved patch is against) */
+  /** The venues' programming as built, with `facilities` keyed (the saved patch is against it). */
   private base: Record<string, unknown> = {};
 
-  /** What was changed from the venues' programming: {base, patch}. */
+  /** Gives the changes from the venues' programming: {base, patch}. Why: the store saves only this. */
   saved(state: Record<string, unknown> = this.engine.state()) {
     return { base: BASE, patch: diff(facilitiesKeyed(state), this.base) ?? {} };
   }
 
+  /** Makes a profile. Why: `serve.ts` needs the port count before it makes the host. */
   static profileFrom(raw?: Partial<ProfileRaw>) { return new Profile(raw); }
 
-  /** Start the engine's clocks (ticker, mixer, meters, proximity). */
+  /** Starts the clocks of the engine (ticker, mixer, meters, proximity). */
   start() {
     this.timers.push(setInterval(() => this.engine.tick(), 150));
     this.timers.push(setInterval(() => this.audio.pump(performance.now() / 1000), 10));
@@ -141,13 +159,15 @@ export class Host {
     prox();
   }
 
+  /** Stops the clocks. Why: the tests stop the host. */
   stop() {
     for (const t of this.timers) { clearInterval(t); clearTimeout(t); }
     this.timers = [];
     this.engine.save();
   }
 
-  // ---- a client connection (server.py ws_handler) --------------------------------------------
+  // ---- A client connection (server.py ws_handler) --------------------------------------------
+  /** Connects a client with its token: sends hello and the snapshot, and subscribes it to the broadcasts. */
   connect(token: string | null, pageUrl: string, out: Out): Conn {
     const engine = this.engine;
     const role = this.access.role(token);
@@ -193,7 +213,7 @@ export class Host {
     };
   }
 
-  /** Panel URL for a station: same site as the page asking, panel.html?p=PROD01/PNL01&k=<token>. */
+  /** Gives the panel URL of a station on the site of the page that asks: panel.html?p=PROD01/PNL01&k=<token>. */
   panelLink(gid: number, pageUrl: string): string {
     const [fac, name] = this.engine.profile.port(gid).label.split(' ');
     const u = new URL('panel.html', pageUrl);
@@ -201,7 +221,7 @@ export class Host {
     return u.href;
   }
 
-  /** server.py handle(). */
+  /** Handles one request and gives the direct reply, if there is one (server.py handle()). */
   handle(role: Role, msg: R, pageUrl = 'http://localhost/'): Msg | null {
     const engine = this.engine;
     const t = msg.t as string;
@@ -244,7 +264,7 @@ export class Host {
         break;
       }
       case 'import': {
-        // the browser engine has no file system: send the setup's files (base64) instead of a directory
+        // The browser engine has no file system: the client sends the files of the setup (base64), not a directory.
         const files = msg.files as Record<string, string> | undefined;
         if (!files?.mtx) throw new Error('import: the browser engine needs files {mtx, ova?, tma?, epc?} (base64), not a directory');
         const dec = (k: string) => (files[k] ? b64bytes(files[k]) : undefined);
@@ -257,7 +277,7 @@ export class Host {
     return null;
   }
 
-  /** server.py api_clip: a recorded talk segment as WAV, for the operator or a station that received it. */
+  /** Gives a recorded talk segment as WAV, for the operator or a station that received it (server.py api_clip). */
   clip(token: string | null, id: number): ArrayBuffer | null {
     const role = this.access.role(token);
     const seg = this.history.get(id);
@@ -267,16 +287,17 @@ export class Host {
     return History.wav(seg);
   }
 
-  /** Attach a PC (MCOM.EXE's COM1) to facility f's frame link. */
+  /** Attaches a PC (COM1 of MCOM.EXE) to the frame link of production f. */
   attachLink(f: number, toPc: (b: Uint8Array) => void): { send(b: Uint8Array): void; close(): void } {
     const link = this.links.get(f);
     if (!link) throw new Error(`no such facility ${f}`);
     const reader = new ByteReader();
-    queueMicrotask(() => void link.serve(reader, toPc));     // after the caller holds the handle
+    queueMicrotask(() => void link.serve(reader, toPc));     // After the caller has the handle.
     return { send: b => reader.push(b), close: () => reader.end() };
   }
 }
 
+/** Gives an object as Python prints a dict. Why: the event texts equal the Python engine's. */
 function pyDict(o: object): string {
   const v = (x: unknown) => (x === true ? 'True' : x === false ? 'False' : typeof x === 'string' ? `'${x}'` : String(x));
   return `{${Object.entries(o).map(([k, x]) => `'${k}': ${v(x)}`).join(', ')}}`;

@@ -1,11 +1,18 @@
-// Runs one Host and serves pages over MessagePorts (used by the SharedWorker, or in-page as fallback).
+/**
+ * Runs one Host and serves the pages over MessagePorts.
+ *
+ * Why a separate file: the SharedWorker (`worker.ts`) uses it, and so does the page itself when the browser has no
+ * SharedWorker (`socket.ts`).
+ */
 import { Access, newSecret } from './access';
 import { Host } from './host';
 import { kvGet, kvSet } from './store';
 import type { FromEngine, ToEngine } from './wire';
 
-const IDLE_MS = 150_000;         // a page silent this long (closed without 'bye') is dropped
+/** A page that sends nothing for this time (closed without 'bye') is dropped, in ms. */
+const IDLE_MS = 150_000;
 
+/** Starts the host with the saved secret and state. Why: the worker needs one host before it serves pages. */
 export async function startHost(): Promise<Host> {
   let secret = await kvGet<Uint8Array>('secret');
   if (!(secret instanceof Uint8Array) || secret.length < 16) {
@@ -18,13 +25,14 @@ export async function startHost(): Promise<Host> {
   let host: Host;
   try {
     host = new Host(access, profile, { save: s => void kvSet('state', s) }, state);
-  } catch {                       // unreadable saved state: start over with the demo
+  } catch {                       // The saved state cannot be read: start again with the demo.
     host = new Host(access, profile, { save: s => void kvSet('state', s) }, null);
   }
   host.start();
   return host;
 }
 
+/** One page: its port, the time of its last message, its sockets and its frame links. */
 interface Page {
   port: MessagePort;
   seen: number;
@@ -32,9 +40,10 @@ interface Page {
   links: Map<number, { send(b: Uint8Array): void; close(): void }>;
 }
 
+/** Gives the function that attaches a page's MessagePort to the host. Why: each page connects through its own port. */
 export function servePorts(hostP: Promise<Host>) {
   const pages = new Set<Page>();
-  const post = (p: Page, m: FromEngine, transfer: Transferable[] = []) => { try { p.port.postMessage(m, transfer); } catch { /* gone */ } };
+  const post = (p: Page, m: FromEngine, transfer: Transferable[] = []) => { try { p.port.postMessage(m, transfer); } catch { /* The page is gone. */ } };
   const drop = (p: Page) => {
     for (const c of p.socks.values()) c.close();
     for (const l of p.links.values()) l.close();
@@ -53,14 +62,14 @@ export function servePorts(hostP: Promise<Host>) {
       let host: Host;
       try {
         host = await hostP;
-      } catch (e) {                // the engine could not start: tell the page why
+      } catch (e) {                // The engine could not start: tell the page why.
         if ('id' in m) post(page, { k: 'closed', id: m.id, reason: `local engine failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}` });
         return;
       }
       if (!pages.has(page) && m.k !== 'bye') pages.add(page);
       switch (m.k) {
         case 'open': {
-          post(page, { k: 'open', id: m.id });          // before hello/snapshot, as a WebSocket opens first
+          post(page, { k: 'open', id: m.id });          // Before hello/snapshot, as a WebSocket opens first.
           const conn = host.connect(m.token, m.page, {
             json: msg => post(page, { k: 'msg', id: m.id, data: JSON.stringify(msg) }),
             binary: b => post(page, { k: 'msg', id: m.id, data: b }, [b]),

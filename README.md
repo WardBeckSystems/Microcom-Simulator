@@ -54,6 +54,143 @@ APK.audio's TRUNK-CASTER pins this repo and builds it into its own tracked `inte
 - **Bring your own original.** The emulator runs the visitor's own MCOM.EXE; nothing of Ward-Beck's program is in this repo, and `tools/publish-sim.sh` in the archive deletes MCOM.EXE, MCOM.HLP and MCOMFILE.* from anything it publishes.
 - **The CPU is checked against a reference.** `test/emu-diff.test.ts` steps the TypeScript 8086 against Unicorn on MCOM.EXE (skipped without them).
 
+## In the XTM
+
+The XTM shows MICROCOM III on the INTERCOM tab ([COMS.WBSps.ca](https://github.com/WardBeckSystems/COMS.WBSps.ca),
+`web/mc3.ts`). COMS.WBSps.ca holds this repo as its submodule `Microcom-Simulator/`. The XTM imports `src/mc3`
+and `src/local` from there. The matrix engine of the INTERCOM tab runs in the Tap (`rust/`). Without the Tap, the
+engine of this simulator runs in the browser.
+
+## API of the Tap engine (`rust/`, crate `wbs-microcom`)
+
+The Tap carries the WebSocket messages of the simulator over HTTP:
+
+| Request | Body / query | Reply |
+|---|---|---|
+| `POST /api/microcom/open` | `{}` | `{"id": n, "msgs": [hello, snapshot]}` |
+| `POST /api/microcom/send` | `{"id": n, "data": msg}` | `{"msgs": [direct reply?, ...queued broadcasts]}` |
+| `GET /api/microcom/poll` | `?id=n` | `{"msgs": [...queued broadcasts]}` |
+| `POST /api/microcom/close` | `{"id": n}` | `{"ok": true}` |
+| `GET /api/microcom` | | `{"ok", "ports", "productions", "slice", "clients", "routes", "active", "proto"}` |
+
+- The engine drops a connection that gets no poll and no send for 150 s. After that, the API gives 404: open a new
+  connection.
+- The Tap engine does not do intercom audio, proximity, said-history and clips, the serial FacilityLink (MCOM.EXE),
+  MCOM setup import and panel links. It answers these requests with `{"t": "error", "message": "not in the Tap engine"}`.
+- The engine keeps its state in `microcom.json` beside the Tap log. The file holds only the changes from the venues'
+  programming (`{"base", "patch"}`, `rust/src/diff.rs`).
+
+## Files
+
+Each file has one job. The module comment at the top of each file gives the details.
+
+| File | Job |
+|---|---|
+| `rust/build.rs` | Writes the endpoint catalogue of the plugin |
+| `rust/src/lib.rs` | The crate root: the one engine of the Tap, its ticker and its state file |
+| `rust/src/plugin.rs` | The HTTP API (`/api/microcom`) |
+| `rust/src/host.rs` | The front door: requests, panel views, storage, the operator connections and their queues |
+| `rust/src/engine.rs` | The matrix state and each change of it |
+| `rust/src/views.rs` | The views of the state: snapshot, station view, the JSON of each part |
+| `rust/src/routing.rs` | The crosspoint routing: routes and relays from the configuration and the live keys |
+| `rust/src/config.rs` | The MicroCOM II configuration of one production and its JSON |
+| `rust/src/profile.rs` | How the matrix is cut into productions; the port list |
+| `rust/src/demo.rs` | The demo programming (classic, and the venues' matrix) |
+| `rust/src/people.rs` | The MicroCOM 2026 people and places |
+| `rust/src/venues.rs` | The venues from `data/venues.json` |
+| `rust/src/diff.rs` | The patch of the operator's changes against the venues' programming |
+| `rust/src/js.rs` | The JavaScript and Python value rules of the replies |
+| `rust/src/omap.rs` | A map with the insertion order of a JavaScript Map |
+| `rust/tests/parity.rs` | The parity test against the recorded trace of the browser engine |
+| `src/local/worker.ts` | The SharedWorker entry: one engine for all the pages |
+| `src/local/serve.ts` | Runs one host and serves the pages over MessagePorts |
+| `src/local/socket.ts` | The page side: a WebSocket look-alike and the frame-link byte stream |
+| `src/local/wire.ts` | The message types between the pages and the worker |
+| `src/local/mode.ts` | Selects the engine (local or remote) and makes the page links |
+| `src/local/host.ts` | The front door of the browser engine |
+| `src/local/engine.ts` | The matrix state and each change of it |
+| `src/local/routing.ts` | The crosspoint routing |
+| `src/local/config.ts` | The configuration of one production and its decoders (serial blocks, MCOM files) |
+| `src/local/profile.ts` | How the matrix is cut into productions |
+| `src/local/demo.ts` | The demo programming |
+| `src/local/people.ts` | The MicroCOM 2026 people and places |
+| `src/local/venues.ts` | The venues from `data/venues.json` |
+| `src/local/diff.ts` | The patch of the operator's changes |
+| `src/local/access.ts` | The access rules and the panel tokens |
+| `src/local/store.ts` | The storage of the engine in IndexedDB |
+| `src/local/audio.ts` | The intercom audio mix through the crosspoints |
+| `src/local/history.ts` | 'Recently said': the talk segments of the last 10 minutes |
+| `src/local/proximity.ts` | The acoustic proximity rounds and scores |
+| `src/local/link.ts` | The matrix side of the MCOM serial link |
+| `src/local/frameLink.ts` | The frame-link API for the emulator |
+| `src/emu/main.ts` | The entry of `emu.html` |
+| `src/emu/pc.ts` | The whole emulated PC and one step of the host loop |
+| `src/emu/machine.ts` | The real-mode machine: MZ loader, interrupts, ports, IRQs |
+| `src/emu/cpu.ts` | The 8086/186/286 real-mode interpreter |
+| `src/emu/bios.ts` | The BIOS services and the BIOS data area |
+| `src/emu/dos.ts` | The INT 21h services that MCOM.EXE uses |
+| `src/emu/drive.ts` | Drive C: in memory |
+| `src/emu/store.ts` | Drive C: in IndexedDB |
+| `src/emu/uart.ts` | The 8250/16450 UART and the serial traffic log |
+| `src/emu/link.ts` | The COM1 back-ends |
+| `src/emu/sim.ts` | The simulated MicroCOM II frame (serial side) |
+| `src/emu/keys.ts` | The BIOS key codes and the browser key map |
+| `src/emu/screen.ts` | The 80x25 colour text screen on a canvas |
+| `src/m2026/view.ts` | The controller of the MicroCOM 2026 station and producer panels |
+| `src/m2026/face.ts` | The MicroCOM 2026 faceplate |
+| `src/m2026/screen.ts` | The 'recently said' screen |
+| `src/m2026/history.ts` | The pure mathematics of the 'recently said' screen |
+| `src/m2026/map.ts` | The map screen (here, there, everywhere) |
+| `src/m2026/geo.ts` | The pure map mathematics |
+| `src/m2026/world.ts` | The world outline (data) |
+| `src/m2026/labels.ts` | The LED key legends |
+| `src/m2026/proximity.ts` | The panel side of the acoustic proximity |
+| `src/m2026/goertzel.ts` | The pure blip detection |
+| `src/matrix/main.ts` | The entry of `matrix.html` |
+| `src/matrix/grid.ts` | The canvas crosspoint view |
+| `src/matrix/gridMath.ts` | The pure viewport mathematics of the grid |
+| `src/matrix/keypanel.ts` | The emulated key panel of a station |
+| `src/matrix/panelSvg.ts` | The SVG drawing of the 7800-series stations |
+| `src/matrix/turret.ts` | The talent turret of an IFB/Mic position |
+| `src/matrix/extkeys.ts` | The editor of the extended keys |
+| `src/matrix/facility.ts` | The production panel: relays, triggers, IFB, EPC, serial link |
+| `src/matrix/monitor.ts` | The monitor panel |
+| `src/matrix/audio.ts` | The Web Audio graph of the monitor |
+| `src/matrix/audioMix.ts` | The pure mix logic of the monitor |
+| `src/matrix/log.ts` | The event log view |
+| `src/matrix/ports.ts` | The ports list |
+| `src/matrix/portPicker.ts` | The port search box |
+| `src/matrix/store.ts` | The state store of a page |
+| `src/matrix/ws.ts` | The WebSocket client of a page |
+| `src/matrix/types.ts` | The wire types of the engine API |
+| `src/matrix/dom.ts` | Small DOM helpers and name formats |
+| `src/mc3/web.ts` | The entry of `mc3.html` |
+| `src/mc3/canvas.ts` | The canvas renderer of the 80 × 25 cell buffer |
+| `src/mc3/webkeys.ts` | The browser key map of MicroCOM III |
+| `src/mc3/ansi.ts` | The ANSI terminal adapter (for `bin/mc3.mjs`) |
+| `src/mc3/core/app.ts` | The MicroCOM III app: start, title screen, status panel, main menu |
+| `src/mc3/core/engine.ts` | The client of the engine WebSocket |
+| `src/mc3/core/model.ts` | The working data of MicroCOM III |
+| `src/mc3/core/runtime.ts` | The "PC" of the app: screen, key queue, timers, speaker, printer |
+| `src/mc3/core/screen.ts` | The 80 × 25 cell buffer |
+| `src/mc3/core/tcxl.ts` | The TCXL 5.5 work-alike: windows, menus, forms, pick lists |
+| `src/mc3/core/boxes.ts` | The box types and the joining of lines |
+| `src/mc3/core/cp437.ts` | Code page 437 and the CGA palette |
+| `src/mc3/core/ctx.ts` | The context of the screens and the status panel |
+| `src/mc3/core/help.ts` | The help texts |
+| `src/mc3/core/keys.ts` | The abstract key events |
+| `src/mc3/core/printer.ts` | The printouts |
+| `src/mc3/core/screens/*.ts` | One screen (or editor) of MicroCOM III in each file |
+| `src/panel/main.ts` | The entry of `panel.html` |
+| `src/panel/route.ts` | The panel URLs |
+| `src/panel/voice.ts` | The real intercom audio of a panel |
+| `src/strip/main.ts` | The entry of `strip.html` |
+| `src/strip/model.ts` | The decisions of the key strip |
+| `src/strip/wire.ts` | The messages between the strip and its frame |
+| `tools/venues.mjs` | Makes `data/venues.json` from the placements |
+| `bin/mc3.mjs` | MicroCOM III in a Linux terminal |
+| `test/` | The vitest tests (see [TEST.md](TEST.md)) |
+
 ## Copyright
 
 MicroCOM II and its software are © 1991–93 Ward-Beck Systems Ltd., developed by Weitech Computer Solutions.

@@ -1,13 +1,19 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The venues the productions are (user, 2026-12-12: "all the panels for all the events and the turrets always
-//! defined in the space … call it a nice 150 places"): data/venues.json (tools/venues.mjs, from the placements), in
-//! order, production n = venue n; past the last venue the productions are spare. Each venue's intercom show names its
-//! 32 panels and talent (ports 1-32) and says who each panel's keys talk to.
+//! The venues of the productions, read from data/venues.json.
+//!
+//! - `tools/venues.mjs` makes data/venues.json from the placements.
+//! - Production n is venue n, in order. The productions after the last venue are spare.
+//! - The intercom show of each venue names its 32 panels and talent (ports 1-32). It also gives the ports that the keys
+//!   of each panel talk to.
+//!
+//! Why (user, 2026-12-12): "all the panels for all the events and the turrets always defined in the space … call it a
+//! nice 150 places". Why a separate file: the venue data is one job. `profile.rs`, `demo.rs` and `engine.rs` use it.
 
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+/// One venue: its key, name, rack, ports and keys. Why: the demo programs one production from each venue.
 pub struct Venue {
     pub key: String,
     pub name: String,
@@ -18,19 +24,27 @@ pub struct Venue {
     pub keys: BTreeMap<String, Vec<String>>,
 }
 
-/// SUB MIC and AUX: every venue's two default inputs (user: "each place has a sub mic and an aux", "those should be
-/// default inputs"), the first two remote ports, routed nowhere ("no audio should be routed to any venue at this
-/// time"), their source the Bit Spitter's descending sweep (SWEEP DN).
+/// SUB MIC: the first default input of each venue, on the first remote port.
+///
+/// Why (user): "each place has a sub mic and an aux", "those should be default inputs". The engine routes it nowhere
+/// ("no audio should be routed to any venue at this time").
 pub const SUB_MIC: i64 = 33;
+/// AUX: the second default input of each venue, on the second remote port. Why: see `SUB_MIC`.
 pub const AUX: i64 = 34;
+/// The source of SUB MIC and AUX: the descending sweep of the Bit Spitter (SWEEP DN). Why: the inputs need a test source.
 pub const INPUT_SOURCE: &str = "SWEEP DN";
-/// The venue whose panel 1 is MASTER CONTROL: it picks the venue it controls (Engine::set_mcr_venue).
+/// The key of the venue with MASTER CONTROL on panel 1. Why: MASTER CONTROL picks the venue that it controls
+/// (`Engine::set_mcr_venue`).
 pub const MASTER_CONTROL: &str = "mastercontrol";
 
+/// Gives a JSON string, or an empty string. Why: the venue file can omit a field.
 fn s(v: &Value) -> String {
     v.as_str().unwrap_or("").to_string()
 }
 
+/// Gives all the venues, in order. The first call reads data/venues.json.
+///
+/// Why: production n is venue n, so the demo and the profile need the list in order.
 pub fn all() -> &'static [Venue] {
     static V: OnceLock<Vec<Venue>> = OnceLock::new();
     V.get_or_init(|| {
@@ -61,7 +75,7 @@ pub fn all() -> &'static [Venue] {
     })
 }
 
-/// The production MASTER CONTROL is (0-based), if the venues carry it.
+/// Gives the production (0-based) of MASTER CONTROL, if a venue has it. Why: the engine sends MASTER CONTROL's venue pick to it.
 pub fn master_control() -> Option<usize> {
     all().iter().position(|v| v.key == MASTER_CONTROL)
 }

@@ -1,4 +1,9 @@
-// Emulated keypanel of the selected station. Click = toggle latch; hold > 300 ms = momentary.
+/**
+ * The emulated key panel of the selected station. Click = toggle latch; hold > 300 ms = momentary.
+ *
+ * Why a separate file: the key panel is one view. The matrix page and the panel page (src/panel/) use it; it embeds
+ * the MicroCOM 2026 panel (src/m2026/view.ts) for the models M2026 / M2026P.
+ */
 import { el, fmtF } from './dom';
 import type { Store } from './store';
 import type { StationKey } from './types';
@@ -6,9 +11,10 @@ import { isM2026, PANEL_MODEL_NAMES, PANEL_MODELS, renderPanel, unitModels } fro
 import type { MatrixClient } from './ws';
 import { M2026View } from '../m2026/view';
 
+/** A press longer than this (ms) is momentary. */
 export const HOLD_MS = 300;
 
-/** Keyboard key -> physical key label ('1'..'9', '0' = key 10, 'a'..'d' = A..D). */
+/** Gives the physical key label of a keyboard key ('1'..'9', '0' = key 10, 'a'..'d' = A..D), or null. */
 export function labelForKeyboard(k: string): string | null {
   if (/^[1-9]$/.test(k)) return k;
   if (k === '0') return '10';
@@ -16,10 +22,12 @@ export function labelForKeyboard(k: string): string | null {
   return null;
 }
 
+/** Phantom prefix -> short description, for key titles. */
 const PHANTOM_DESC: Record<string, string> = {
   GRP: 'group', CA: 'call', CMA: 'cams', CNF: 'conf', EV: 'event', IS: 'iso',
 };
 
+/** The key panel of one station. */
 export class KeypanelView {
   readonly root: HTMLElement;
   private head: HTMLElement;
@@ -27,11 +35,12 @@ export class KeypanelView {
   private keyEls = new Map<number, Element>();
   private held = new Set<number>();
   private sig = '';
-  /** end handler of the key currently held down (window-level safety net if the element loses capture) */
+  /** The end handler of the key held down now (a window-level safety net when the element loses the capture). */
   private ending: ((cancel: boolean) => void) | null = null;
-  /** MicroCOM 2026 panel (models M2026 / M2026P): screens, map, rich key legends */
+  /** The MicroCOM 2026 panel (models M2026 / M2026P): screens, map, rich key legends. */
   m2026: M2026View | null = null;
 
+  /** Makes the panel area and the keyboard shortcuts. */
   constructor(private store: Store, private client: MatrixClient) {
     this.head = el('div', { class: 'kp-head' }, el('span', { class: 'muted' }, 'No station selected — click a port or crosspoint.'));
     this.body = el('div', { class: 'kp-body' });
@@ -50,7 +59,7 @@ export class KeypanelView {
     });
   }
 
-  /** Rebuild the panel only when the station's layout/programming changed (lamps update in place). */
+  /** Builds the panel again only when the layout or programming of the station changed (the lamps update in place). */
   render() {
     const st = this.store.station;
     const sig = st ? JSON.stringify({ ...st, keys: st.keys.map(k => ({ ...k, on: null })) }) : '';
@@ -100,7 +109,7 @@ export class KeypanelView {
     this.updateLamps();
   }
 
-  /** Panel model chooser: the MCOM terminal type, or a matrix-only 32/64-key station. */
+  /** Makes the panel model chooser: the MCOM terminal type, or a matrix-only 32/64-key station. */
   private modelPicker(st: NonNullable<Store['station']>): HTMLElement {
     const mcom = st.type && st.type !== '0' ? unitModels(st.type, st.typeName)[0] : 'no terminal';
     const sel = el('select', { class: 'inp kp-model', 'aria-label': 'Panel model',
@@ -108,11 +117,12 @@ export class KeypanelView {
       el('option', { value: '' }, `${mcom} (MCOM)`),
       ...Object.entries(PANEL_MODELS).map(([m, n]) => el('option', { value: m }, PANEL_MODEL_NAMES[m] ?? `${m} — ${n} keys`))) as HTMLSelectElement;
     sel.value = st.panelModel ?? '';
-    if (!this.store.role.admin) sel.disabled = true;      // panel links cannot change the model (engine refuses too)
+    if (!this.store.role.admin) sel.disabled = true;      // A panel link cannot change the model (the engine also refuses).
     sel.addEventListener('change', () => this.client.panelModel(st.gid, sel.value || null));
     return sel;
   }
 
+  /** Gives the tooltip of a key: its label, kind, target and mode. */
   private keyTitle(k: StationKey): string {
     const s = this.store;
     if (k.kind === 'bus') return `${k.label}: ${k.name.trim()} ${k.mode} → ${k.target ? s.portName(k.target) : `bus ${k.bus}`}`;
@@ -124,11 +134,12 @@ export class KeypanelView {
     return `${k.label}: unassigned`;
   }
 
+  /** Binds the pointer events of a key element: click = latch, hold = momentary. */
   private bindKey(e: Element, slot: number) {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let pressed = false;
     let down = false;
-    let downGid = 0;                       // station the press started on
+    let downGid = 0;                       // The station on which the press started.
     const gid = () => downGid;
     e.addEventListener('pointerdown', raw => {
       const ev = raw as PointerEvent;
@@ -167,7 +178,7 @@ export class KeypanelView {
     e.addEventListener('pointercancel', () => end(true));
   }
 
-  /** Lamps follow the live `active` set of the routes broadcast (authoritative, sent on every change). */
+  /** Updates the lamps from the live `active` set of the routes broadcast (it is sent on each change). */
   updateLamps() {
     const st = this.store.station;
     if (!st) return;

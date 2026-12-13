@@ -1,28 +1,38 @@
-// Simulated MicroCOM II frame, serial side (port of mcomtui/matrix_sim.py; protocol in
-// specs/05-serial-protocol.md §8).
-//
-// Idle: ENQ (05h) every ~400 ms. PC answers ACK (06h) -> we send SYN (16h) and collect a 35-byte
-// block `01 TYPE BLK ~BLK DATA[30] CHK`. Valid -> ACK (06h), invalid -> CR (0Dh). TYPE AAh is the
-// Data Link Test: we answer with 33 bytes (echo of block[1..33]) and expect EOT (04h).
+/**
+ * The simulated MicroCOM II frame, serial side (the port of mcomtui/matrix_sim.py; the protocol is in
+ * specs/05-serial-protocol.md §8).
+ *
+ * - Idle: ENQ (05h) each approx. 400 ms.
+ * - The PC answers ACK (06h). The frame sends SYN (16h) and collects a 35-byte block `01 TYPE BLK ~BLK DATA[30] CHK`.
+ * - A valid block gets ACK (06h); an invalid block gets CR (0Dh).
+ * - TYPE AAh is the Data Link Test: the frame answers with 33 bytes (the echo of block[1..33]) and expects EOT (04h).
+ *
+ * Why a separate file: the simulated frame is one job. It lets MCOM.EXE upload without the matrix engine. `link.ts`
+ * opens it.
+ */
 import type { Clock } from './machine';
 import { type Backend, MSR_CTS, MSR_DCD, MSR_DSR } from './uart';
 
+/** The control bytes of the protocol. */
 const ENQ = 0x05, ACK = 0x06, SYN = 0x16, SOH = 0x01, CR = 0x0D, EOT = 0x04;
 
+/** The names of the block types, for the log. */
 export const BLOCK_TYPES: Record<number, string> = {
   0x0F: 'Index', 0x0A: 'Keypad', 0x0D: 'Overlay', 0x50: 'Relay', 0xA6: 'IFB/PGM',
   0xA5: 'Camera/ISO', 0xA9: 'Call Array', 0xA0: 'EPC', 0xF0: 'Terminal', 0xAA: 'Link test',
 };
 
+/** Gives the checksum of a block's 30 data bytes. */
 export function checksum(data: Uint8Array): number {
   let s = 0;
   for (const b of data) s += b;
   return s === 0 ? 0 : ((s - 1) % 128) + 1;
 }
 
+/** Gives bytes as hex, with spaces. */
 const hexs = (d: Uint8Array) => Array.from(d, b => b.toString(16).padStart(2, '0')).join(' ');
 
-/** Options (comma separated): offline, nak=N (reject every Nth block), busy. */
+/** The simulated frame. Options (comma separated): offline, nak=N (reject each Nth block), busy. */
 export class MatrixSim implements Backend {
   name = 'simulated matrix';
   offline: boolean;
@@ -44,14 +54,17 @@ export class MatrixSim implements Backend {
     this.note('simulator started' + (options ? ` (${options})` : ''));
   }
 
+  /** Writes a log line with the time. */
   private note(text: string) {
     const t = this.clock.wall();
     const p = (n: number) => String(n).padStart(2, '0');
     this.log(`${p(t.getHours())}:${p(t.getMinutes())}:${p(t.getSeconds())} ${text}`);
   }
 
+  /** Gives the modem status: CTS, DSR and DCD on, or nothing when offline. */
   modem() { return this.offline ? 0 : MSR_CTS | MSR_DSR | MSR_DCD; }
 
+  /** Gives the bytes from the frame (ENQ when idle) and ends a timed-out block. */
   read(): Uint8Array {
     const now = this.clock.now();
     if (this.offline) return new Uint8Array(0);
@@ -69,11 +82,13 @@ export class MatrixSim implements Backend {
     return data;
   }
 
+  /** Takes the bytes from the PC. */
   write(data: Uint8Array) {
     if (this.offline) return;
     for (const b of data) this.byte(b);
   }
 
+  /** Handles one byte from the PC in the current state. */
   private byte(b: number) {
     const now = this.clock.now();
     if (this.state === 'idle') {
@@ -94,6 +109,7 @@ export class MatrixSim implements Backend {
     }
   }
 
+  /** Checks a whole block, logs it and answers ACK or CR (or the link-test echo). */
   private blockDone(blk: Uint8Array) {
     this.blocksSeen++;
     const typ = blk[1], num = blk[2], comp = blk[3], data = blk.subarray(4, 34), chk = blk[34];

@@ -1,21 +1,27 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! MICROCOM plugs in /api/microcom (the engine's operator sessions over HTTP).
+//! The HTTP API of MICROCOM: /api/microcom (the operator sessions of the engine over HTTP).
+//!
+//! Why a separate file: the API is one job, apart from the engine (`engine.rs`) and its sessions (`host.rs`).
+//! `lib.rs` re-exports `plug`; the Tap host calls it.
 
 use serde_json::{json, Value};
 use wbs_plugin::reply::{json_error, loads_obj, qs_first};
 use wbs_plugin::{Plugin, Reply, RouteResult};
 
+/// The plugin. Why: `wbs_plugin::register` needs one value that implements `Plugin`.
 struct Microcom;
 
-/// 200 with compact JSON (snapshots are large).
+/// Gives 200 with compact JSON. Why: the snapshots are large, so the reply has no spaces.
 fn reply(v: &Value) -> Reply {
     Reply::Json(200, serde_json::to_vec(v).unwrap_or_default())
 }
 
+/// Gives 404 for an unknown connection. Why: the client must open a new connection after a timeout.
 fn no_such(id: u64) -> Reply {
     json_error(404, &format!("no MicroCOM connection {id}: open a new one"))
 }
 
+/// Reads a connection id from a number or a string. Why: clients send the id in both forms.
 fn id_of(v: Option<&Value>) -> Option<u64> {
     match v? {
         Value::Number(n) => n.as_u64(),
@@ -79,7 +85,7 @@ impl Plugin for Microcom {
     }
 }
 
-/// Plug the MicroCOM matrix engine into the host.
+/// Plugs the MicroCOM matrix engine into the host. Why: the Tap host calls this at start to add /api/microcom.
 pub fn plug() {
     wbs_plugin::register(&Microcom);
 }

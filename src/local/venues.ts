@@ -1,18 +1,29 @@
-// The venues the productions are (rust/src/venues.rs; user, 2026-12-12: "all the panels for all the events and the
-// turrets always defined in the space … call it a nice 150 places"): data/venues.json (tools/venues.mjs, from the
-// placements), production n = venue n, past the last venue the productions are spare.
+/**
+ * The venues of the productions, read from data/venues.json (the same as rust/src/venues.rs).
+ *
+ * - `tools/venues.mjs` makes data/venues.json from the placements.
+ * - Production n is venue n. The productions after the last venue are spare.
+ *
+ * Why (user, 2026-12-12): "all the panels for all the events and the turrets always defined in the space … call it
+ * a nice 150 places". Why a separate file: the venue data is one job. `demo.ts`, `engine.ts` and the COMS face use it.
+ */
 import DATA from '../../data/venues.json';
 
+/** One venue: key, name, rack, ports 1-32 as [mnemonic, role], and the targets of each panel's keys. */
 export interface Venue { key: string; name: string; rack: string; ports: [string, string][]; keys: Record<string, string[]> }
 
+/** All the venues, in production order. Why: production n is venue n. */
 export const VENUES = DATA as unknown as Venue[];
-/** every venue's two default inputs, routed nowhere, their source the Bit Spitter's descending sweep */
+/** SUB MIC: the first default input of each venue, routed nowhere. Why: the user asked for a sub mic in each place. */
 export const SUB_MIC = 33;
+/** AUX: the second default input of each venue, routed nowhere. Why: the user asked for an aux in each place. */
 export const AUX = 34;
+/** The source of SUB MIC and AUX: the descending sweep of the Bit Spitter. Why: the inputs need a test source. */
 export const INPUT_SOURCE = 'SWEEP DN';
-/** the venue whose panel 1 is MASTER CONTROL: it picks the venue it controls */
+/** The key of the venue with MASTER CONTROL on panel 1. Why: MASTER CONTROL picks the venue that it controls. */
 export const MASTER_CONTROL = 'mastercontrol';
 
+/** Gives the production (0-based) of MASTER CONTROL, or null. Why: the engine and the COMS face find it. */
 export function masterControl(): number | null {
   const i = VENUES.findIndex(v => v.key === MASTER_CONTROL);
   return i < 0 ? null : i;

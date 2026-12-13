@@ -1,10 +1,16 @@
-// "Monitor" panel: hear a destination port's output (mix of its routes), per-port input sources, meter.
+/**
+ * The "Monitor" panel: it plays the output of a destination port (the mix of its routes), with a source selection for
+ * each input port and a meter.
+ *
+ * Why a separate file: the panel is one view of the matrix page (`main.ts`). The audio graph is in `audio.ts`.
+ */
 import { AudioEngine } from './audio';
 import { computeMix, SOURCE_KINDS, toDb, type MixEntry, type SourceKind } from './audioMix';
 import { button, el } from './dom';
 import { PortPicker } from './portPicker';
 import type { Store } from './store';
 
+/** The monitor panel. Why: the operator hears what a port receives. */
 export class MonitorView {
   readonly root: HTMLElement;
   readonly engine = new AudioEngine();
@@ -22,6 +28,7 @@ export class MonitorView {
   private mixSig = '';
   private peakHold = 0;
 
+  /** Makes the controls (enable, volume, default source) and the mix table. */
   constructor(private store: Store) {
     this.enableBtn = button('Enable audio', () => this.enable(), { class: 'btn primary' });
     this.target = el('span', { class: 'mono b' }, '—');
@@ -56,6 +63,7 @@ export class MonitorView {
     this.renderTable([]);
   }
 
+  /** Starts the audio (from the user's click). */
   private async enable() {
     try {
       await this.engine.enable();
@@ -70,18 +78,20 @@ export class MonitorView {
     }
   }
 
+  /** Follows the station selected in the grid. */
   setSelected(gid: number | null) {
     this.selected = gid;
     if (this.follow.checked) this.setDst(gid);
   }
 
+  /** Sets the monitored port. */
   private setDst(gid: number | null) {
     this.dst = gid;
     this.target.textContent = gid ? this.store.portName(gid) : '—';
     this.update(true);
   }
 
-  /** Recompute the mix (after routes or source changes) and push it to the audio graph. */
+  /** Computes the mix again (after a change of routes or sources) and gives it to the audio graph. */
   update(force = false) {
     const mix: MixEntry[] = this.dst
       ? computeMix(this.store.byDst.get(this.dst), this.dst, g => this.engine.sourceKind(g)) : [];
@@ -91,6 +101,7 @@ export class MonitorView {
     if (force || sig !== this.mixSig) { this.mixSig = sig; this.renderTable(all); }
   }
 
+  /** Sets the source kind of an input port. */
   private async assign(gid: number, kind: SourceKind | 'default') {
     try {
       await this.engine.setSource(gid, kind);
@@ -101,6 +112,7 @@ export class MonitorView {
     this.update(true);
   }
 
+  /** Draws the mix table: each source with its gain, kind and file picker. */
   private renderTable(mix: MixEntry[]) {
     if (!this.dst) { this.table.replaceChildren(el('div', { class: 'muted small' }, 'Select a port to monitor.')); return; }
     if (!mix.length) { this.table.replaceChildren(el('div', { class: 'muted small' }, 'Nothing routed to this output (silence).')); return; }
@@ -134,6 +146,7 @@ export class MonitorView {
       el('tbody', {}, ...rows)));
   }
 
+  /** Updates the meter (peak with hold, RMS), each animation frame. */
   private meter() {
     const { peak, rms } = this.engine.level();
     this.peakHold = Math.max(peak, this.peakHold * 0.97);

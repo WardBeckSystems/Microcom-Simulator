@@ -1,32 +1,50 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! Demo programming for every production, so a fresh matrix has something to route. Within each
-//! production: 1-24 panels (1 = director, 2 = producer, 3 = TD, 4 = audio, 5-12 cameras CAM1-8,
-//! 13-24 misc), 25-32 IFB/Mic, 33-48 remotes, 49-64 utility. Plus the MicroCOM 2026 people and places.
+//! The demo programming of each production. A new matrix then has something to route.
+//!
+//! In each classic production:
+//! - 1-24 panels (1 = director, 2 = producer, 3 = TD, 4 = audio, 5-12 cameras CAM1-8, 13-24 other crew)
+//! - 25-32 IFB/Mic
+//! - 33-48 remotes
+//! - 49-64 utility
+//!
+//! In the venues' matrix, `build_venues` programs each production from its venue.
+//! The MicroCOM 2026 people and places are in `people.rs` (re-exported here as `build_meta` and `Meta`).
+//!
+//! Why a separate file: the programming of the productions is one job. `host.rs` calls `build` and `build_meta`;
+//! `engine.rs` calls `mcr_keys`.
 
 use crate::config::{key_labels, Epc, FacilityConfig};
-use crate::js::num;
 use crate::profile::{pad2, pad3, Profile};
 use crate::routing::ExtKey;
 use crate::venues::{self, AUX, SUB_MIC};
-use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
+pub use crate::people::{build_meta, Meta};
+
+/// The mnemonics of panels 1-24 in a classic production. Why: the demo names the panels by role.
 const ROLES: [&str; 24] = [
     "DIR", "PRD", "TD", "AUD", "CAM1", "CAM2", "CAM3", "CAM4", "CAM5", "CAM6", "CAM7", "CAM8", "FM1", "FM2", "GFX",
     "VTR", "LD", "EVS", "SHD", "TX", "ENG", "RF", "CAP", "STG",
 ];
+/// The attribute byte of a talk/listen key. Why: the demo keys are talk/listen keys.
 const TL: i64 = 0xc0;
 
+/// Gives the text padded or cut to 4 characters. Why: MicroCOM mnemonics have 4 characters.
 fn ljust4(s: &str) -> String {
     format!("{s:<4}").chars().take(4).collect()
 }
 
+/// The demo: (configurations, extended keys by port, panel models by port). Why: `host.rs` loads all three.
 pub type Demo = (Vec<FacilityConfig>, BTreeMap<i64, Vec<ExtKey>>, BTreeMap<i64, String>);
 
+/// Makes an extended key that talks (and listens when `listen`). Why: all the demo extended keys talk.
 fn ext(label: String, targets: Vec<i64>, listen: bool) -> ExtKey {
     ExtKey { label, targets, talk: Some(true), listen: Some(listen) }
 }
 
+/// Gives the demo programming for the profile. The venues' profile goes to `build_venues`.
+///
+/// Why: a new matrix needs programming to route. `host.rs` calls it when no state is saved.
 pub fn build(profile: &Profile) -> Demo {
     if profile.venues {
         return build_venues(profile);
@@ -50,7 +68,7 @@ pub fn build(profile: &Profile) -> Demo {
             c.desc.insert(b, format!("{} {}", p.label, p.kind));
             c.term.insert(b, "0".into());
         }
-        // panels: one of every 7800-series station across the production
+        // Panels: one of each 7800-series station across the production.
         let types: [(i64, &str); 8] =
             [(1, "6"), (2, "4"), (3, "2"), (4, "8"), (13, "3"), (14, "9"), (15, "7"), (16, "5")];
         for b in 1..=24i64 {
@@ -100,13 +118,13 @@ pub fn build(profile: &Profile) -> Demo {
         c.cam_flags = vec![0x81, 0, 0, 0, 0, 0, 0, 0];
         c.iso[..8].copy_from_slice(&[5, 6, 7, 8, 9, 10, 11, 12]);
         for i in 0..8 {
-            // IFB n -> bus 25+n, program from remote 41+n
+            // IFB n -> bus 25+n, program from remote 41+n.
             c.ifb_bus[i] = 25 + i as i64;
             c.ifb_pgm[i] = 41 + i as i64;
         }
         c.ifb_mode = 1;
         c.pgm_limit = 48;
-        c.relay_out[0] = 49; // relay 1 follows talk into UTL01 (e.g. a cue light)
+        c.relay_out[0] = 49; // Relay 1 follows a talk into UTL01 (for example, a cue light).
         c.relay_mask[0] = "ff".repeat(30);
         let e = |inp, out, typ, ext, comment: &str| Epc { inp, out, typ, ext, comment: comment.into() };
         c.epc = vec![
@@ -122,8 +140,8 @@ pub fn build(profile: &Profile) -> Demo {
         }
         facs.push(c);
     }
-    // cross-production extended keys: each director can talk to the next production's director and a
-    // shared master control (last production, panel 1)
+    // Cross-production extended keys: each director can talk to the director of the next production and to a
+    // shared master control (last production, panel 1).
     let mut ext_keys: BTreeMap<i64, Vec<ExtKey>> = BTreeMap::new();
     let nf = profile.facilities as i64;
     let last = nf - 1;
@@ -135,7 +153,7 @@ pub fn build(profile: &Profile) -> Demo {
             vec![ext(format!("P{}", pad2((f + 1) % nf + 1)), vec![nxt], true), ext("MCR".into(), vec![g1(last)], true)],
         );
     }
-    // matrix panel models: every producer gets a 32-key M7832; master control gets a 64-key M7864
+    // Matrix panel models: each producer gets a 32-key M7832. The master control gets a 64-key M7864.
     let mut models: BTreeMap<i64, String> = BTreeMap::new();
     for f in 0..nf {
         let prd = profile.gid(f, 2).expect("panel 2");
@@ -145,8 +163,8 @@ pub fn build(profile: &Profile) -> Demo {
             (1..17).map(|i| ext(format!("D{}", pad2((f + i) % nf + 1)), vec![g1((f + i) % nf)], true)).collect(),
         );
     }
-    models.insert(profile.gid(0, 2).expect("panel 2"), "M2026P".into()); // PROD01 producer: MicroCOM 2026 producer panel
-    models.insert(profile.gid(0, 4).expect("panel 4"), "M2026".into()); // PROD01 audio: MicroCOM 2026 station
+    models.insert(profile.gid(0, 2).expect("panel 2"), "M2026P".into()); // PROD01 producer: the MicroCOM 2026 producer panel.
+    models.insert(profile.gid(0, 4).expect("panel 4"), "M2026".into()); // PROD01 audio: the MicroCOM 2026 station.
     let mcr = g1(last);
     models.insert(mcr, "M7864".into());
     let mut m: Vec<ExtKey> = (0..nf - 1).map(|f| ext(format!("D{}", pad2(f + 1)), vec![g1(f)], true)).collect();
@@ -155,251 +173,17 @@ pub fn build(profile: &Profile) -> Demo {
     (facs, ext_keys, models)
 }
 
-// ---- MicroCOM 2026 demo: people and places --------------------------------------------------------
-const SITES: [(&str, &str, f64, f64); 8] = [
-    ("Toronto", "Broadcast Centre", 43.6426, -79.3871),
-    ("Vancouver", "Pacific Studios", 49.2827, -123.1207),
-    ("Montreal", "Maison Radio", 45.5163, -73.5536),
-    ("New York", "West 57th Studios", 40.7655, -73.9800),
-    ("London", "White City", 51.5094, -0.2264),
-    ("Sydney", "Harbour Studios", -33.8688, 151.2093),
-    ("Tokyo", "Shibuya Broadcast", 35.6580, 139.7016),
-    ("Calgary", "Foothills Centre", 51.0447, -114.0719),
-];
-const SHOWS: [&str; 32] = [
-    "Hockey Night",
-    "Morning Live",
-    "Evening News",
-    "Studio 4 Talk",
-    "The Big Game",
-    "Market Watch",
-    "Late Show",
-    "Weather Centre",
-    "Drive Home",
-    "Kids Club",
-    "Election Desk",
-    "Cooking Live",
-    "Concert Hall",
-    "Sports Desk",
-    "Breakfast Show",
-    "Arts Hour",
-    "Global Report",
-    "Soccer Sunday",
-    "Tech Today",
-    "Quiz Night",
-    "Nature Live",
-    "Courtside",
-    "Health Matters",
-    "Racing Live",
-    "Comedy Hour",
-    "World Cup",
-    "News at Noon",
-    "Music Awards",
-    "Travel Show",
-    "Science Now",
-    "Gala Night",
-    "Master Control",
-];
-const FIRST: [&str; 25] = [
-    "Ava", "Ben", "Chloe", "Dev", "Elena", "Femi", "Grace", "Hiro", "Isla", "Jamal", "Kira", "Liam", "Maya", "Noah",
-    "Olu", "Priya", "Quinn", "Rosa", "Sam", "Tara", "Uma", "Victor", "Wen", "Yara", "Zane",
-];
-const LAST: [&str; 26] = [
-    "Adams", "Brooks", "Chen", "Dubois", "Evans", "Fischer", "Gupta", "Haddad", "Ito", "Jensen", "Kowalski", "Lopez",
-    "Moreau", "Nakamura", "Okafor", "Patel", "Quinn", "Rossi", "Singh", "Tremblay", "Ueda", "Vargas", "Walsh", "Xu",
-    "Young", "Zimmer",
-];
-
-fn role_of(mn: &str) -> Option<(&'static str, &'static str)> {
-    Some(match mn {
-        "DIR" => ("Director", "\u{1f3ac}"),
-        "PRD" => ("Producer", "\u{1f4cb}"),
-        "TD" => ("Technical Director", "\u{1f39b}\u{fe0f}"),
-        "AUD" => ("Audio", "\u{1f39a}\u{fe0f}"),
-        "FM1" => ("Floor Manager", "\u{1f9ed}"),
-        "FM2" => ("Floor Manager 2", "\u{1f9ed}"),
-        "GFX" => ("Graphics", "\u{1f5bc}\u{fe0f}"),
-        "VTR" => ("Replay", "\u{23ea}"),
-        "LD" => ("Lighting", "\u{1f4a1}"),
-        "EVS" => ("Slo-mo", "\u{1f422}"),
-        "SHD" => ("Shader", "\u{1f3a8}"),
-        "TX" => ("Transmission", "\u{1f4e1}"),
-        "ENG" => ("Engineer", "\u{1f527}"),
-        "RF" => ("RF", "\u{1f4f6}"),
-        "CAP" => ("Captions", "\u{1f4ac}"),
-        "STG" => ("Stage", "\u{1f3ad}"),
-        _ => return None,
-    })
-}
-
-fn obj(pairs: Vec<(&str, Value)>) -> Map<String, Value> {
-    pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
-}
-
-pub type Meta = BTreeMap<i64, Map<String, Value>>;
-
-pub fn build_meta(profile: &Profile, facs: &[FacilityConfig]) -> (Meta, Meta) {
-    let (mut meta, mut fac_meta) = (Meta::new(), Meta::new());
-    let mut n = 0usize;
-    let slice = profile.slice as usize;
-    let cam_no = |mn: &str| -> i64 { mn.get(3..).filter(|s| !s.is_empty()).and_then(|s| s.parse().ok()).unwrap_or(0) };
-    for f in 0..profile.facilities {
-        let (city, building, lat, lon) = SITES[(f / 4) % SITES.len()];
-        fac_meta.insert(
-            f as i64,
-            obj(vec![
-                ("name", json!(SHOWS[f % SHOWS.len()])),
-                ("site", json!(city)),
-                ("building", json!(building)),
-                ("lat", num(lat)),
-                ("lon", num(lon)),
-            ]),
-        );
-        let floor = (f % 4) as i64 + 1;
-        for p in &profile.port_list[f * slice..(f + 1) * slice] {
-            let b = p.local;
-            let mn = facs[f].mnemonic.get(&b).map(|s| s.trim().to_string()).unwrap_or_default();
-            let mut person = format!("{} {}", FIRST[n % FIRST.len()], LAST[(n * 7) % LAST.len()]);
-            n += 1;
-            let base = || {
-                obj(vec![
-                    ("site", json!(city)),
-                    ("building", json!(building)),
-                    ("floor", json!(floor)),
-                    ("lat", num(lat)),
-                    ("lon", num(lon)),
-                ])
-            };
-            let mut loc = base();
-            let with = |mut l: Map<String, Value>, extra: Vec<(&str, Value)>| {
-                for (k, v) in extra {
-                    l.insert(k.into(), v);
-                }
-                l
-            };
-            let (role, emoji): (String, &str);
-            if p.kind == "panel" {
-                let cam = mn.starts_with("CAM");
-                (role, emoji) = match role_of(&mn) {
-                    Some((r, e)) => (r.to_string(), e),
-                    None if cam => (format!("Camera {}", &mn[3..]), "\u{1f3a5}"),
-                    None => ("Crew".into(), "\u{1f3a7}"),
-                };
-                if cam {
-                    let c = cam_no(&mn);
-                    loc = with(
-                        loc,
-                        vec![
-                            ("room", json!(format!("Studio {}", f + 1))),
-                            ("row", json!(1)),
-                            ("seat", json!(c)),
-                            ("x", json!(2 + 3 * c)),
-                            ("y", json!(8)),
-                        ],
-                    );
-                } else {
-                    let i = if b <= 4 { b - 1 } else { b - 9 };
-                    loc = with(
-                        loc,
-                        vec![
-                            ("room", json!(format!("Control Room {}", f + 1))),
-                            ("row", json!(i / 4 + 1)),
-                            ("seat", json!(i % 4 + 1)),
-                            ("x", num(1.5 + 1.6 * (i % 4) as f64)),
-                            ("y", json!(2 + 2 * (i / 4))),
-                        ],
-                    );
-                }
-            } else if p.kind == "ifb" {
-                (role, emoji) = (format!("Talent {}", b - 24), "\u{1f3a4}");
-                loc = with(
-                    loc,
-                    vec![
-                        ("room", json!(format!("Studio {}", f + 1))),
-                        ("row", json!(2)),
-                        ("seat", json!(b - 24)),
-                        ("x", num(2.0 + 2.5 * (b - 24) as f64)),
-                        ("y", json!(4)),
-                    ],
-                );
-            } else if p.kind == "remote" {
-                (role, emoji) = (format!("Remote {}", b - 32), "\u{1f6f0}\u{fe0f}");
-                person = format!("{} {}", ["Arena", "Stadium", "Field", "Bureau"][(b % 4) as usize], b - 32);
-                loc = obj(vec![
-                    ("site", json!("Remote")),
-                    ("lat", num(lat + 0.05 * ((b % 5) - 2) as f64)),
-                    ("lon", num(lon + 0.07 * ((b % 3) - 1) as f64)),
-                ]);
-            } else {
-                (role, emoji) = (format!("Utility {}", b - 48), "\u{1f50c}");
-                person = format!("Utility {}", b - 48);
-                loc = with(loc, vec![("room", json!("Equipment Room")), ("row", json!(1)), ("seat", json!(b - 48))]);
-            }
-            meta.insert(
-                p.gid,
-                obj(vec![
-                    ("name", json!(person)),
-                    ("role", json!(role)),
-                    ("emoji", json!(emoji)),
-                    ("location", Value::Object(loc)),
-                ]),
-            );
-        }
-    }
-    if profile.venues {
-        let vs = venues::all();
-        let mc = venues::master_control();
-        for f in 0..profile.facilities {
-            let fm = fac_meta.entry(f as i64).or_default();
-            match vs.get(f) {
-                Some(v) => {
-                    fm.insert("name".into(), json!(v.name));
-                    fm.insert("venue".into(), json!(v.key));
-                    fm.insert("rack".into(), json!(v.rack));
-                }
-                None => {
-                    fm.insert("name".into(), json!(format!("SPARE {}", f + 1)));
-                }
-            }
-            if Some(f) == mc {
-                fm.insert("controls".into(), json!(0));
-            }
-            let Some(v) = vs.get(f) else { continue };
-            for b in 1..=SUB_MIC.max(AUX) {
-                let Some(g) = profile.gid(f as i64, b) else { continue };
-                let (role, source) = match b {
-                    1..=32 => (v.ports[(b - 1) as usize].1.clone(), None),
-                    SUB_MIC => ("Sub Mic".to_string(), Some(venues::INPUT_SOURCE)),
-                    _ => ("Aux".to_string(), Some(venues::INPUT_SOURCE)),
-                };
-                if let Some(m) = meta.get_mut(&g) {
-                    if !role.is_empty() {
-                        m.insert("role".into(), json!(role));
-                    }
-                    if let Some(src) = source {
-                        m.insert("name".into(), json!(format!("{} {}", v.name, role.to_uppercase())));
-                        m.insert("source".into(), json!(src));
-                        m.insert("emoji".into(), json!(if b == SUB_MIC { "\u{1f50a}" } else { "\u{1f50c}" }));
-                    }
-                }
-            }
-        }
-    }
-    if profile.venues {
-        // people and places only where a venue has them: its panels, talent, SUB MIC and AUX (a spare production,
-        // remotes past AUX and utility ports have none; the snapshot every operator gets stays about half the size)
-        let n = venues::all().len() as i64;
-        meta.retain(|g, _| profile.port(*g).map(|p| (p.facility as i64) < n && p.local <= AUX).unwrap_or(false));
-    }
-    (meta, fac_meta)
-}
-
-// ---- the venues' matrix (profile.venues) ---------------------------------------------------------------
-/// Production n is venue n (venues.rs): ports 1-24 its panels, 25-32 its talent (IFB/Mic), named and keyed from the
-/// venue's intercom show; 33 SUB MIC and 34 AUX its two default inputs (routed nowhere); 35-48 remotes, 49-64
-/// utility. Past the last venue the productions are spares, named but not keyed. Nothing carries audio by itself: no
-/// EPC permanent routes, no IFB program, no relays (user, 2026-12-12: "no audio should be routed to any venue at this
-/// time"). MASTER CONTROL's panel 1 is a 64-key M7864 whose extended keys reach the venue it controls.
+// ---- The venues' matrix (profile.venues) ---------------------------------------------------------------
+/// Gives the programming of the venues' matrix. Production n is venue n (venues.rs):
+///
+/// - Ports 1-24 are its panels and 25-32 its talent (IFB/Mic). The venue's intercom show names and keys them.
+/// - 33 SUB MIC and 34 AUX are its two default inputs (routed nowhere).
+/// - 35-48 are remotes and 49-64 utility.
+/// - The productions after the last venue are spares: they have names but no keys.
+/// - Nothing carries audio by itself: no EPC permanent routes, no IFB program, no relays.
+/// - Panel 1 of MASTER CONTROL is a 64-key M7864. Its extended keys reach the venue that it controls.
+///
+/// Why (user, 2026-12-12): "no audio should be routed to any venue at this time". `build` calls it for the venues' profile.
 pub fn build_venues(profile: &Profile) -> Demo {
     let vs = venues::all();
     let slice = profile.slice as usize;
@@ -460,7 +244,7 @@ pub fn build_venues(profile: &Profile) -> Demo {
             c.iso[i] = *b;
         }
         for i in 0..8 {
-            c.ifb_bus[i] = 25 + i as i64; // IFB n -> its talent's bus; no program fed (no audio routed)
+            c.ifb_bus[i] = 25 + i as i64; // IFB n -> the bus of its talent. No program feed (no audio routed).
         }
         c.ifb_mode = 1;
         c.pgm_limit = 48;
@@ -479,7 +263,8 @@ pub fn build_venues(profile: &Profile) -> Demo {
     (facs, ext_keys, models)
 }
 
-/// MASTER CONTROL's extended keys onto production `f`: one a port 1-32 (its panels and talent), by mnemonic.
+/// Gives the extended keys of MASTER CONTROL onto production `f`: one key for each port 1-32 (its panels and talent),
+/// named by mnemonic. Why: MASTER CONTROL picks a venue, and `Engine::set_mcr_venue` gives it these keys.
 pub fn mcr_keys(profile: &Profile, facs: &[FacilityConfig], f: usize) -> Vec<ExtKey> {
     (1..=32i64)
         .filter_map(|b| {

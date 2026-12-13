@@ -1,21 +1,32 @@
-// BIOS services (INT 10h/11h/12h/15h/16h/17h/1Ah, mouse/EMS stubs) and the BIOS data area
-// (port of mcomtui/bios.py).
+/**
+ * The BIOS services (INT 10h/11h/12h/15h/16h/17h/1Ah, mouse and EMS stubs) and the BIOS data area (the port of
+ * mcomtui/bios.py).
+ *
+ * Why a separate file: the BIOS is one job, apart from DOS (`dos.ts`) and the serial ports (`uart.ts`). `pc.ts`
+ * makes it; `main.ts` reads the screen state from it.
+ */
 import { CF, ZF } from './cpu';
 import type { Machine } from './machine';
 
+/** The address of the colour text VRAM. */
 export const VRAM = 0xB8000;
+/** The address of the BIOS data area. */
 export const BDA = 0x400;
-const KBD_START = 0x1E, KBD_END = 0x3E;          // keyboard ring buffer offsets in the BDA
+/** The offsets of the keyboard ring buffer in the BDA. */
+const KBD_START = 0x1E, KBD_END = 0x3E;
 
+/** Gives a number 0-99 as BCD. */
 const bcd = (v: number) => (Math.floor(v / 10) << 4) | (v % 10);
 
+/** The printer on LPT1. */
 export interface Printer { write(data: Uint8Array): void }
 
+/** The BIOS of the emulated PC. Why: MCOM.EXE uses the BIOS for the screen, the keyboard and the clock. */
 export class Bios {
-  cursor: [number, number] = [0, 0];             // row, col
+  cursor: [number, number] = [0, 0];             // Row, column.
   cursorShape: [number, number] = [6, 7];
   cursorHidden = false;
-  blink = true;                                  // attribute bit 7 = blink (false: bright background)
+  blink = true;                                  // Attribute bit 7 = blink (false: bright background).
   private crtcIndex = 0;
   private readonly crtc = new Uint8Array(32);
   private retrace = 0;
@@ -24,6 +35,7 @@ export class Bios {
   private idlePolls = 0;
   private picMask = 0xB8;
 
+  /** Registers the interrupt handlers and the ports, and fills the BIOS data area. */
   constructor(readonly m: Machine, readonly log: (s: string) => void, readonly printer: Printer) {
     this.ticksStart = m.clock.now();
     this.initBda();
@@ -48,18 +60,19 @@ export class Bios {
       po.set(p, () => {});
       pi.set(p, () => Math.floor(m.clock.now() * 1193182) & 0xFF);
     }
-    pi.set(0x379, () => 0xDF);                    // LPT1 status: selected, not busy, no error
+    pi.set(0x379, () => 0xDF);                    // LPT1 status: selected, not busy, no error.
     po.set(0x378, v => this.printer.write(Uint8Array.of(v)));
     po.set(0x37A, () => {});
     pi.set(0x37A, () => 0x0C);
   }
 
+  /** Fills the BIOS data area. */
   private initBda() {
     const m = this.m;
     m.w16(BDA + 0x00, 0x3F8);
     m.w16(BDA + 0x02, 0x2F8);
     m.w16(BDA + 0x08, 0x378);
-    m.w16(BDA + 0x10, 0x4427);                   // equipment: 1 LPT, 2 COM, 80x25 colour, FPU, floppy
+    m.w16(BDA + 0x10, 0x4427);                   // Equipment: 1 LPT, 2 COM, 80x25 colour, FPU, floppy.
     m.w16(BDA + 0x13, 640);
     m.w16(BDA + 0x1A, KBD_START);
     m.w16(BDA + 0x1C, KBD_START);
@@ -79,16 +92,17 @@ export class Bios {
     m.w8(BDA + 0x88, 0x09);
     m.w8(BDA + 0x89, 0x11);
     this.clearScreen();
-    m.w8(0xFFFFE, 0xFC);                         // BIOS model byte / date so detection code sees an AT
+    m.w8(0xFFFFE, 0xFC);                         // BIOS model byte and date: the detection code then sees an AT.
     m.write(0xFFFF5, Array.from('01/01/92', c => c.charCodeAt(0)));
   }
 
+  /** Fills the screen with spaces in white on black. */
   private clearScreen() {
     for (let i = 0; i < 2000; i++) { this.m.w8(VRAM + i * 2, 0x20); this.m.w8(VRAM + i * 2 + 1, 0x07); }
   }
 
-  // ---- timer ---------------------------------------------------------------------------------
-  /** Advance the BIOS tick counter to wall-clock time (18.2 Hz). Returns ticks added. */
+  // ---- Timer ---------------------------------------------------------------------------------
+  /** Moves the BIOS tick counter to the wall-clock time (18.2 Hz). Gives the number of ticks added. */
   tick(): number {
     const m = this.m;
     const now = Math.floor((m.clock.now() - this.ticksStart) * 1193182 / 65536);
@@ -102,6 +116,7 @@ export class Bios {
     return Math.max(added, 0);
   }
 
+  /** Gives the ticks since midnight at the start. */
   private ticksAtStart(): number {
     if (this.tas === null) {
       const t = this.m.clock.wall();
@@ -111,7 +126,8 @@ export class Bios {
     return this.tas;
   }
 
-  // ---- keyboard --------------------------------------------------------------------------------
+  // ---- Keyboard --------------------------------------------------------------------------------
+  /** Puts a key into the BIOS keyboard buffer. Why: the page and key scripts type into MCOM.EXE. */
   pushKey(code: number, shiftFlags = 0) {
     const m = this.m;
     const head = m.r16(BDA + 0x1A), tail = m.r16(BDA + 0x1C);
@@ -124,17 +140,19 @@ export class Bios {
 
   keysPending(): boolean { return this.m.r16(BDA + 0x1A) !== this.m.r16(BDA + 0x1C); }
 
+  /** Gives the next key in the buffer, or null. */
   private peekKey(): [number, number] | null {
     const m = this.m;
     const head = m.r16(BDA + 0x1A), tail = m.r16(BDA + 0x1C);
     return head === tail ? null : [head, m.r16(BDA + head)];
   }
 
+  /** Handles INT 16h (keyboard). */
   int16(m: Machine) {
     const ah = m.get8('ah');
     if (ah === 0x00 || ah === 0x10) {
       const k = this.peekKey();
-      if (!k) {                                  // no key yet: re-execute the INT once the host has input
+      if (!k) {                                  // No key yet: run the INT again when the host has input.
         m.set({ ip: m.ip - 2 });
         m.waitRequested = true;
         return;
@@ -148,7 +166,7 @@ export class Bios {
       if (!k) {
         m.setFlag(ZF, true);
         this.idlePolls++;
-        if (this.idlePolls > 50) {               // program is spinning on "key pressed?": let host sleep
+        if (this.idlePolls > 50) {               // The program polls "key pressed?" in a loop: let the host sleep.
           this.idlePolls = 0;
           m.waitRequested = true;
         }
@@ -165,12 +183,14 @@ export class Bios {
     } else this.log(`INT 16 AH=${ah.toString(16)} unhandled`);
   }
 
-  // ---- video -------------------------------------------------------------------------------------
+  // ---- Video -------------------------------------------------------------------------------------
+  /** Gives the video status port (retrace toggles). */
   private status(): number {
     this.retrace = (this.retrace + 1) & 0xFF;
     return this.retrace & 2 ? 0x09 : 0x00;
   }
 
+  /** Writes a CRTC register (cursor shape and position). */
   private crtcData(v: number) {
     const i = this.crtcIndex & 31;
     this.crtc[i] = v;
@@ -180,12 +200,14 @@ export class Bios {
     } else if (i === 0x0A) this.cursorHidden = !!(v & 0x20);
   }
 
+  /** Sets the cursor and its BDA copy. */
   setCursor(row: number, col: number) {
     this.cursor = [row, col];
     this.m.w8(BDA + 0x50, col);
     this.m.w8(BDA + 0x51, row);
   }
 
+  /** Handles INT 10h (video). */
   int10(m: Machine) {
     const ah = m.get8('ah');
     switch (ah) {
@@ -223,6 +245,7 @@ export class Bios {
     }
   }
 
+  /** Scrolls a window up or down (INT 10h AH=06h/07h). */
   private scroll(m: Machine, up: boolean) {
     let n = m.get8('al');
     const attr = m.get8('bh');
@@ -243,6 +266,7 @@ export class Bios {
     });
   }
 
+  /** Writes a character as teletype (INT 10h AH=0Eh). */
   private teletype(ch: number) {
     let [row, col] = this.cursor;
     const m = this.m;
@@ -262,12 +286,15 @@ export class Bios {
     this.setCursor(row, col);
   }
 
-  // ---- misc ------------------------------------------------------------------------------------------
+  // ---- Other services ------------------------------------------------------------------------------------------
+  /** Handles INT 11h (equipment list). */
   int11(m: Machine) { m.set({ ax: m.r16(BDA + 0x10) }); }
+  /** Handles INT 12h (memory size: 640 KB). */
   int12(m: Machine) { m.set({ ax: 640 }); }
 
+  /** Handles INT 15h (wait). */
   int15(m: Machine) {
-    if (m.get8('ah') === 0x86) {                 // wait CX:DX microseconds
+    if (m.get8('ah') === 0x86) {                 // Wait CX:DX microseconds.
       m.clock.sleep?.(Math.min((m.cx * 0x10000 + m.dx) / 1e6, 1.0));
       m.setFlag(CF, false);
     } else {
@@ -276,11 +303,13 @@ export class Bios {
     }
   }
 
+  /** Handles INT 17h (printer). */
   int17(m: Machine) {
     if (m.get8('ah') === 0x00) this.printer.write(Uint8Array.of(m.get8('al')));
-    m.set8('ah', 0x90);                          // selected, not busy
+    m.set8('ah', 0x90);                          // Selected, not busy.
   }
 
+  /** Handles INT 1Ah (time and date). */
   int1a(m: Machine) {
     const ah = m.get8('ah');
     if (ah === 0x00) {
@@ -298,7 +327,9 @@ export class Bios {
     } else m.setFlag(CF, false);
   }
 
-  int33(m: Machine) { if (m.ax === 0) m.set({ ax: 0, bx: 0 }); }     // no mouse driver
-  int67(m: Machine) { m.set8('ah', 0x84); }                          // EMS: function not supported
+  /** Handles INT 33h: no mouse driver. */
+  int33(m: Machine) { if (m.ax === 0) m.set({ ax: 0, bx: 0 }); }
+  /** Handles INT 67h: EMS function not supported. */
+  int67(m: Machine) { m.set8('ah', 0x84); }
   int2f(m: Machine) { if ([0x1600, 0x4300, 0x4A00].includes(m.ax)) m.set8('al', 0); }
 }

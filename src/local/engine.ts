@@ -1,36 +1,57 @@
-// Matrix engine: facility configs, live key state, routes, relays, event log, persistence, pub/sub.
-// Port of mcommatrix/engine.py; runs in the browser (SharedWorker) instead of the Python server.
+/**
+ * The matrix engine: production configurations, live key state, routes, relays, the event log, storage and
+ * publish/subscribe. The port of mcommatrix/engine.py. It runs in the browser (SharedWorker), not on the Python server.
+ *
+ * Why a separate file: the state of the matrix and its changes are one job. `host.ts` calls it for each request.
+ * The Rust copy is rust/src/engine.rs (with its views in rust/src/views.rs).
+ */
 import { mcrKeys } from './demo';
 import { masterControl } from './venues';
 import { FacilityConfig, KEY_LABELS, TERMINALS, phantomName, type FacilityJson, type McomFiles, type Pending } from './config';
 import { Profile } from './profile';
 import { akey, compute, routeJson, unkey, type Active, type ExtKey, type Route } from './routing';
 
+/** Matrix panel model -> number of keys. Why: `setPanelModel` and the station view need it. */
 export const PANEL_MODELS: Record<string, number> = { M7832: 32, M7864: 64, M2026: 32, M2026P: 32 };
 
+/** A message to the clients: JSON with a type `t`. */
 export type Msg = Record<string, unknown> & { t: string };
+/** One entry of the event log. */
 export interface LogEntry { id: number; t: number; kind: string; text: string; facility: number | null }
+/** The state of a talent microphone: MIC on and COUGH. */
 export interface Talent { mic: boolean; cough: boolean }
+/** A frame link, as the snapshot sees it. Why: the engine shows the links without a dependency on `link.ts`. */
 export interface LinkLike { status(): Record<string, unknown> }
+/** The storage that the engine saves to. Why: the host gives IndexedDB, and the tests give nothing. */
 export interface StateStore { save(state: unknown): void }
 
+/** Gives the time in seconds since 1970. */
 export const now = () => Date.now() / 1000;
+/** Sorts pairs of numbers by the first, then the second number. */
 const tupleSort = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1];
 
+/** The fields of a person that a client can set. */
 const META_FIELDS = new Set(['name', 'role', 'emoji', 'location']);
+/** The fields of a place that a client can set. */
 const LOCATION_FIELDS = new Set(['site', 'building', 'floor', 'room', 'row', 'seat', 'x', 'y', 'lat', 'lon']);
+/** The fields of a production's place that a client can set. */
 const FAC_FIELDS = new Set(['name', 'site', 'building', 'lat', 'lon']);
+/** The configuration fields that are maps {bus: value}. */
 const CFG_MAPS = new Set(['mnemonic', 'attr', 'term', 'desc', 'overlay', 'keys', 'groups']);
+/** The configuration fields that are numbers. */
 const CFG_SCALARS = new Set(['size', 'ifb_mode', 'pgm_limit']);
+/** The configuration fields that are lists. */
 const CFG_LISTS = new Set(['keypad', 'phantom', 'relay_out', 'relay_mask', 'ifb_bus', 'ifb_pgm', 'cam',
   'cam_flags', 'iso', 'call', 'epc']);
 
+/** Gives a copy of a saved map (its keys stay strings, as in JavaScript). */
 const intKeys = <T>(o: Record<string, T> | undefined): Record<number, T> => ({ ...(o ?? {}) });
 
+/** The matrix engine. Why: one value holds the whole state of the matrix. */
 export class Engine {
   facilities: FacilityConfig[];
   active: Active = new Map();
-  xt = new Set<string>();                         // "f,n" external triggers on
+  xt = new Set<string>();                         // The external triggers that are on: "f,n".
   extKeys: Record<number, ExtKey[]> = {};
   panelModels: Record<number, string> = {};
   talent: Record<number, Talent> = {};
@@ -45,13 +66,15 @@ export class Engine {
   private dirty = new Set<string>();
   private saveDue = 0;
 
+  /** Makes the engine with empty productions, then loads `state` when there is one. */
   constructor(readonly profile: Profile, private store: StateStore | null = null, state: unknown = null) {
     this.facilities = Array.from({ length: profile.facilities }, () => new FacilityConfig());
     if (state) this.load(state as Record<string, never>);
     this.recompute(false);
   }
 
-  // ---- persistence -------------------------------------------------------------------
+  // ---- Storage -------------------------------------------------------------------
+  /** Loads a saved state. Why: the host applies the saved state at start. */
   load(d: Record<string, unknown>) {
     ((d.facilities as (Partial<FacilityJson> | null)[]) ?? []).slice(0, this.facilities.length).forEach((fc, i) => {
       if (fc) this.facilities[i] = FacilityConfig.fromJson(fc);
@@ -62,6 +85,7 @@ export class Engine {
     this.facMeta = intKeys(d.facMeta as Record<string, Record<string, unknown>>);
   }
 
+  /** Gives the state to save. */
   state() {
     return JSON.parse(JSON.stringify({
       facilities: this.facilities.map((fc, i) => (this.configured(i) ? fc.toJson() : null)),
@@ -71,12 +95,14 @@ export class Engine {
 
   save() { this.store?.save(this.state()); }
 
+  /** Gives true when production `f` has a configuration. */
   configured(f: number): boolean {
     const c = this.facilities[f];
     return !!(c.size || Object.keys(c.keys).length || c.epc.length);
   }
 
-  // ---- events / pub-sub ----------------------------------------------------------------
+  // ---- Events and publish/subscribe ----------------------------------------------------------------
+  /** Adds an entry to the event log (max. 1000) and publishes it. Why: the operators see each change. */
   log(kind: string, text: string, facility: number | null = null) {
     this.seq += 1;
     const e: LogEntry = { id: this.seq, t: now(), kind, text, facility };
@@ -85,11 +111,13 @@ export class Engine {
     this.publish({ t: 'event', e });
   }
 
+  /** Sends a message to each subscriber. */
   publish(msg: Msg) { for (const s of [...this.subscribers]) s(msg); }
 
+  /** Marks a part of the state as changed. Why: the next tick sends one broadcast for many changes. */
   changed(what: string) { this.dirty.add(what); }
 
-  /** One ticker step (every 0.15 s): coalesces state broadcasts and saves. */
+  /** Runs one ticker step (each 0.15 s). It collects the state broadcasts and saves. Why: the host calls it. */
   tick() {
     if (this.dirty.size) {
       const dirty = this.dirty;
@@ -108,19 +136,22 @@ export class Engine {
     }
   }
 
-  // ---- configuration input ----------------------------------------------------------------
+  // ---- Configuration input ----------------------------------------------------------------
+  /** Applies one serial upload block to production `f`. Why: `link.ts` passes each valid block. */
   applyBlock(f: number, typ: number, blk: number, data: Uint8Array, pending: Pending) {
     const desc = this.facilities[f].applyBlock(typ, blk, data, pending);
     if (desc) this.changed('config');
   }
 
+  /** Replaces the configuration of production `f` with MCOM setup files. Why: the `import` request. */
   importSetup(f: number, files: McomFiles, setup = 'MCOMFILE', from = 'uploaded files') {
     this.facilities[f] = FacilityConfig.fromMcomFiles(files);
     this.log('upload', `imported setup ${setup} from ${from}`, f);
     this.changed('config');
   }
 
-  // ---- live control ------------------------------------------------------------------------
+  // ---- Live control ------------------------------------------------------------------------
+  /** Presses, latches or releases key `slot` of panel `gid`. Why: the `key` request. */
   key(gid: number, slot: number, action: string) {
     const k = akey(gid, slot);
     const before = this.active.has(k);
@@ -139,6 +170,7 @@ export class Engine {
     }
   }
 
+  /** Sets external trigger `n` of production `f` on or off. Why: EPC external routes follow the triggers. */
   setXt(f: number, n: number, on: boolean) {
     const k = `${f},${n}`;
     if (this.xt.has(k) !== on) {
@@ -148,6 +180,7 @@ export class Engine {
     }
   }
 
+  /** Releases all the keys and triggers. Why: the `clear` request. */
   clear() {
     this.active.clear();
     this.xt.clear();
@@ -155,6 +188,7 @@ export class Engine {
     this.recompute();
   }
 
+  /** Sets the extended keys of panel `gid`. Why: the `extkeys` request. */
   setExtKeys(gid: number, keys: ExtKey[]) {
     this.extKeys[gid] = keys;
     for (const k of [...this.active.keys()]) {
@@ -166,6 +200,7 @@ export class Engine {
     this.saveDue = now() + 1.0;
   }
 
+  /** Sets or removes the matrix panel model of port `gid`. Why: the `panelmodel` request. */
   setPanelModel(gid: number, model: string | null) {
     if (model && !(model in PANEL_MODELS)) throw new Error(`unknown panel model '${model}'`);
     if (model) this.panelModels[gid] = model; else delete this.panelModels[gid];
@@ -175,7 +210,7 @@ export class Engine {
     this.saveDue = now() + 1.0;
   }
 
-  /** talent mic / cough from a saved state (the venues' patch carries them) */
+  /** Sets the talent MIC and COUGH from a saved state. Why: the venues' patch carries them. */
   setTalentState(t: unknown) {
     this.talent = {};
     for (const [g, v] of Object.entries((t as Record<string, Partial<Talent>>) ?? {})) {
@@ -183,8 +218,8 @@ export class Engine {
     }
   }
 
-  /** MASTER CONTROL's panel onto production `f` (the venues' matrix; user, 2026-12-12: "the operator should be able
-   *  to change venues for control"): its extended keys re-aimed, facMeta.controls. */
+  /** Points the panel of MASTER CONTROL at production `f` (the venues' matrix): new extended keys and
+   *  facMeta.controls. Why (user, 2026-12-12): "the operator should be able to change venues for control". */
   setMcrVenue(f: number) {
     const mc = masterControl();
     if (mc === null || mc >= this.facilities.length) throw new Error('no MASTER CONTROL production');
@@ -200,6 +235,7 @@ export class Engine {
 
   talentState(gid: number): Talent { return this.talent[gid] ?? { mic: true, cough: false }; }
 
+  /** Sets MIC and COUGH of a talent port. Why: the `talent` request. */
   setTalent(gid: number, mic?: boolean | null, cough?: boolean | null) {
     const p = this.profile.port(gid);
     if (p.kind !== 'ifb') throw new Error(`${p.label} is not a talent (IFB/Mic) position`);
@@ -214,7 +250,8 @@ export class Engine {
     this.recompute();
   }
 
-  // ---- people and places (MicroCOM 2026) ---------------------------------------------------
+  // ---- People and places (MicroCOM 2026) ---------------------------------------------------
+  /** Sets the person and place of port `gid`. Why: the `meta` request of the MicroCOM 2026 panels. */
   setMeta(gid: number, meta: Record<string, unknown>) {
     this.profile.port(gid);
     const cur: Record<string, unknown> = { ...(this.meta[gid] ?? {}) };
@@ -238,6 +275,7 @@ export class Engine {
     this.saveDue = now() + 1.0;
   }
 
+  /** Sets the place of production `f`. Why: the `facmeta` request of the MicroCOM 2026 map. */
   setFacMeta(f: number, meta: Record<string, unknown>) {
     if (!(f >= 0 && f < this.profile.facilities)) throw new Error('no such production');
     const cur: Record<string, unknown> = { ...(this.facMeta[f] ?? {}) };
@@ -250,11 +288,12 @@ export class Engine {
     this.saveDue = now() + 1.0;
   }
 
-  // ---- configuration API (MicroCOM III) ------------------------------------------------------
+  // ---- Configuration API (MicroCOM III) ------------------------------------------------------
+  /** Gives the configuration of production `f` as JSON. Why: the `getcfg` request. */
   getConfig(f: number): FacilityJson { return this.facilities[f].toJson(); }
 
-  /** Merge changes into a production's configuration. Maps take {bus: value} (null deletes),
-   * lists and scalars are replaced whole. */
+  /** Merges changes into the configuration of a production. Maps take {bus: value} (null deletes);
+   * lists and numbers are replaced whole. Why: the `setcfg` request of MicroCOM III. */
   setConfig(f: number, changes: Record<string, unknown>) {
     const cfg = this.facilities[f] as unknown as Record<string, unknown>;
     if (!cfg) throw new Error('list index out of range');
@@ -281,6 +320,7 @@ export class Engine {
     this.changed('config');
   }
 
+  /** Computes the routes and relays again and publishes them (and logs when `log`). */
   recompute(log = true) {
     const muted = new Set<number>();
     for (const [g, t] of Object.entries(this.talent)) if (!t.mic || t.cough) muted.add(Number(g));
@@ -299,7 +339,8 @@ export class Engine {
       active: this.activeJson(), xt: this.xtJson(), talent: this.talentJson() });
   }
 
-  // ---- views ----------------------------------------------------------------------------------
+  // ---- Views ----------------------------------------------------------------------------------
+  /** Gives the label of key `slot` of panel `gid`. Why: the event log names the key. */
   keyLabel(gid: number, slot: number): string {
     if (slot >= 100) {
       const ek = this.extKeys[gid] ?? [];
@@ -308,6 +349,7 @@ export class Engine {
     return `key ${slot + 1}`;
   }
 
+  /** Gives what a key code points at: empty, a phantom, or a bus with its mode (T/L/M). */
   describeKey(f: number, code: number, attr: number): Record<string, unknown> {
     const cfg = this.facilities[f];
     if (!code || code === 0xff) return { kind: 'empty', name: '' };
@@ -318,6 +360,7 @@ export class Engine {
       target: this.profile.gid(f, code), mode };
   }
 
+  /** Gives the view of one station: its keys, model, talent state and groups. Why: the panels draw from it. */
   station(gid: number): Record<string, unknown> {
     const p = this.profile.port(gid);
     const cfg = this.facilities[p.facility];
@@ -353,6 +396,7 @@ export class Engine {
       keys: out, groups: cfg.groups[p.local] ?? [] };
   }
 
+  /** Gives all the ports in their wire form. Why: the snapshot sends them. */
   portsJson(): unknown[] {
     return this.profile.portList.map(p => {
       const cfg = this.facilities[p.facility];
@@ -361,6 +405,7 @@ export class Engine {
     });
   }
 
+  /** Gives the summary of each production. Why: the snapshot sends it. */
   facilitiesJson(): unknown[] {
     return this.facilities.map((cfg, f) => ({ id: f, configured: this.configured(f), size: cfg.size,
       ifbMode: cfg.ifb_mode, pgmLimit: cfg.pgm_limit, keypad: cfg.keypad, phantom: cfg.phantom,
@@ -368,6 +413,7 @@ export class Engine {
       ifbBus: cfg.ifb_bus, ifbPgm: cfg.ifb_pgm }));
   }
 
+  /** Gives the relays as [f, relay, closed], sorted. */
   relayJson() {
     return [...this.relays].map(([k, closed]) => [...k.split(',').map(Number), closed] as [number, number, boolean])
       .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -378,6 +424,7 @@ export class Engine {
   talentJson() { return Object.fromEntries(Object.entries(this.talent).map(([g, t]) => [String(g), t])); }
   linkStatus() { return [...this.links.values()].map(l => l.status()); }
 
+  /** Gives the whole state as one snapshot. Why: a new client gets it after hello. */
   snapshot(): Record<string, unknown> {
     return { profile: this.profile.describe(), ports: this.portsJson(), facilities: this.facilitiesJson(),
       links: this.linkStatus(), routes: [...this.routes.values()].map(routeJson), relays: this.relayJson(),
@@ -387,7 +434,7 @@ export class Engine {
   }
 }
 
-/** Python str(v) for the JSON value types a client can send. */
+/** Gives Python str(v) for the JSON value types that a client can send. Why: the error texts equal the Python engine's. */
 function pyStr(v: unknown): string {
   if (typeof v === 'string') return v;
   if (v === true) return 'True';
@@ -395,7 +442,7 @@ function pyStr(v: unknown): string {
   return String(v);
 }
 
-/** Python int(x) for JSON keys/values (strings of digits or numbers). */
+/** Gives Python int(x) for JSON keys and values (strings of digits, or numbers). */
 function pyIntKey(x: unknown): number {
   if (typeof x === 'number') { if (!Number.isFinite(x)) throw new Error('cannot convert to int'); return Math.trunc(x); }
   if (typeof x === 'boolean') return x ? 1 : 0;

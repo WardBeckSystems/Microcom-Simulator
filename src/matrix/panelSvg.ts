@@ -1,43 +1,60 @@
-// SVG emulation of Ward-Beck 7800-series intercom stations, modelled on a period product photo of a
-// 2RU station: brushed light-grey faceplate with top vents, a green status LED over every key, a red
-// LED alphanumeric strip showing each key's 4-character mnemonic, black paddle keys (1-n) and grey
-// function keys (A-D), gooseneck mic with red/white buttons at the left, 4x4 keypad, WBS badge,
-// speaker grille, two level knobs and a headset jack at the right.
-// Key counts and grouping per model come from the MCOM software (specs/04-terminals.md §2.2).
+/**
+ * The SVG emulation of the Ward-Beck 7800-series intercom stations, made from a product photo of the period of a
+ * 2RU station.
+ *
+ * - A brushed light-grey faceplate with top vents.
+ * - A green status LED over each key, and a red LED alphanumeric strip with the 4-character mnemonic of each key.
+ * - Black paddle keys (1-n) and grey function keys (A-D).
+ * - At the left: a gooseneck mic with red/white buttons. At the right: a 4x4 keypad, a WBS badge, a speaker grille,
+ *   two level knobs and a headset jack.
+ * - The key counts and the groups of each model come from the MCOM software (specs/04-terminals.md §2.2).
+ *
+ * Why a separate file: the panel drawing is one job. `keypanel.ts` draws with it; src/m2026/face.ts and turret.ts use
+ * its parts.
+ */
 import type { Station, StationKey } from './types';
 
+/** The SVG namespace. */
 const SVG = 'http://www.w3.org/2000/svg';
+/** The width of a 19" rack panel, in mm. */
 export const RACK_W = 482.6;
+/** One rack unit, in mm. */
 export const U = 44.45;
 
+/** The box of one key on the panel. */
 export interface KeyBox { slot: number; x: number; y: number; w: number; h: number; fn: boolean; key: StationKey }
+/** One unit of a station (main station or expansion): its parts, keys and key groups. */
 export interface PanelUnit {
   model: string; units: number; y: number; style: 'rack' | 'desk' | 'expansion' | 'virtual';
   mic: boolean; keypad: boolean; speaker: boolean; title: string;
   keys: KeyBox[]; groups: { x: number; w: number; fn: boolean; y: number }[];
   keyX0: number; keyX1: number;
 }
+/** The layout of a whole station. */
 export interface PanelLayout { width: number; height: number; units: PanelUnit[] }
 
+/** A group of keys: function keys or numbered keys. */
 interface Section { fn: boolean; keys: StationKey[] }
+/** The specification of one unit before the layout. */
 interface UnitSpec {
   model: string; units: number; style: PanelUnit['style'];
   mic: boolean; keypad: boolean; speaker: boolean; title: string;
-  rows: Section[][];                  // each row: key groups left to right (16 keys max per row)
+  rows: Section[][];                  // Each row: key groups from left to right (max. 16 keys in a row).
 }
 
-/** Matrix-only station models (engine PANEL_MODELS) and their key counts. */
+/** The matrix-only station models (PANEL_MODELS of the engine) and their key counts. */
 export const PANEL_MODELS: Record<string, number> = { M7832: 32, M7864: 64, M2026: 32, M2026P: 32 };
-/** Picker descriptions of the matrix-only models. */
+/** The descriptions of the matrix-only models, for the picker. */
 export const PANEL_MODEL_NAMES: Record<string, string> = {
   M7832: 'M7832 — 32 keys', M7864: 'M7864 — 64 keys',
   M2026: 'M2026 — MicroCOM 2026 station', M2026P: 'M2026P — MicroCOM 2026 producer',
 };
-/** MicroCOM 2026 models are drawn by src/m2026 (screens, map), not by renderPanel. */
+/** Gives true for a MicroCOM 2026 model. src/m2026 draws these (screens, map), not renderPanel. */
 export const isM2026 = (model: string | null | undefined) => model === 'M2026' || model === 'M2026P';
-export const ROW_PITCH = 48;          // key row spacing (mm); each extra row adds one rack unit
+/** The key row spacing (mm). Each added row adds one rack unit. */
+export const ROW_PITCH = 48;
 
-/** Model names of the units a terminal type is made of (main station + expansion). */
+/** Gives the model names of the units of a terminal type (main station + expansion). */
 export function unitModels(type: string, typeName: string): [string, string | null] {
   switch (type) {
     case '2': return ['M7880', 'M7881'];
@@ -49,16 +66,18 @@ export function unitModels(type: string, typeName: string): [string, string | nu
   }
 }
 
+/** Cuts a list into parts of n. */
 const chunk = <T>(xs: T[], n: number): T[][] =>
   Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
+/** Gives the unit specifications of a station from its terminal type or panel model. */
 function specsFor(st: Station): UnitSpec[] {
   const real = st.keys.filter(k => k.kind !== 'ext');
   const ext = st.keys.filter(k => k.kind === 'ext');
   const title = st.mnemonic.trim() || st.label;
   const cap = st.panelModel ? PANEL_MODELS[st.panelModel] ?? 0 : 0;
   if (cap) {
-    // M7832 / M7864: MCOM-programmed keys first, then matrix keys, then blank keys; rows of 16
+    // M7832 / M7864: the MCOM-programmed keys first, then the matrix keys, then blank keys; rows of 16.
     const seq: StationKey[] = [...real.filter(k => k.kind !== 'empty'), ...ext].slice(0, cap)
       .map((k, i) => ({ ...k, label: String(i + 1) }));
     while (seq.length < cap) seq.push({ slot: -1 - seq.length, label: String(seq.length + 1), kind: 'empty', name: '', on: null });
@@ -75,7 +94,7 @@ function specsFor(st: Station): UnitSpec[] {
   const out: UnitSpec[] = [];
   const first: Section[] = [{ fn: false, keys: main }, { fn: true, keys: ad }];
   if (st.type === '5' || st.type === '6') {
-    // M7880/F, M7880D/F: one 3RU station, second key row = the 16 "F" keys
+    // M7880/F, M7880D/F: one 3RU station; the second key row = the 16 "F" keys.
     out.push({ model: m1, units: 3, style: 'rack', mic: true, keypad: true, speaker: true, title,
       rows: [first, [{ fn: false, keys: exp }]] });
   } else if (st.type === '7' || st.type === '8') {
@@ -98,7 +117,7 @@ function specsFor(st: Station): UnitSpec[] {
   return out;
 }
 
-/** Pure geometry (mm, 19" rack coordinates): where each unit and key goes. */
+/** Gives the pure geometry (mm, 19" rack coordinates): the position of each unit and key. */
 export function layoutPanel(st: Station): PanelLayout {
   const units: PanelUnit[] = [];
   let y = 0;
@@ -107,7 +126,7 @@ export function layoutPanel(st: Station): PanelLayout {
     const keyX0 = s.mic ? 66 : 30;
     const keyX1 = s.keypad ? 340 : RACK_W - 30;
     const gap = 7;
-    // one pitch for the whole unit so rows line up
+    // One pitch for the whole unit, so that the rows align.
     const tightest = Math.min(...s.rows.map(r => {
       const secs = r.filter(sec => sec.keys.length);
       return { n: secs.reduce((a, sec) => a + sec.keys.length, 0), g: Math.max(0, secs.length - 1) };
@@ -140,8 +159,9 @@ export function layoutPanel(st: Station): PanelLayout {
   return { width: RACK_W, height: Math.max(y - 3, 2 * U), units };
 }
 
-// ---- rendering --------------------------------------------------------------------------------------
+// ---- Rendering --------------------------------------------------------------------------------------
 
+/** Makes an SVG element with attributes and children. */
 export function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {},
   ...kids: (SVGElement | string | null)[]): SVGElementTagNameMap[K] {
   const e = document.createElementNS(SVG, tag);
@@ -150,8 +170,10 @@ export function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<
   return e;
 }
 
+/** Rounds to 0.01. Why: shorter SVG attributes. */
 export const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/** Gives the shared gradients, the pattern and the glow filter of the panels. */
 export function defs(): SVGDefsElement {
   const stops = (id: string, a: string, b: string, c?: string) => svg('linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 },
     svg('stop', { offset: 0, 'stop-color': a }), ...(c ? [svg('stop', { offset: 0.55, 'stop-color': b })] : []),
@@ -177,6 +199,7 @@ export function defs(): SVGDefsElement {
       svg('feMerge', {}, svg('feMergeNode', { in: 'b' }), svg('feMergeNode', { in: 'SourceGraphic' }))));
 }
 
+/** Draws the 4 rack-ear mounting holes. */
 export function rackEars(g: SVGGElement, y: number, h: number) {
   for (const x of [7.5, RACK_W - 7.5]) {
     for (const hy of [y + 7.5, y + h - 7.5]) {
@@ -186,6 +209,7 @@ export function rackEars(g: SVGGElement, y: number, h: number) {
   }
 }
 
+/** Draws the top vents. */
 function vents(g: SVGGElement, x0: number, x1: number, y: number) {
   for (let row = 0; row < 3; row++) {
     for (let x = x0; x < x1 - 7; x += 9) {
@@ -195,8 +219,9 @@ function vents(g: SVGGElement, x0: number, x1: number, y: number) {
   }
 }
 
+/** Draws the gooseneck mic block. */
 export function micBlock(g: SVGGElement, y: number) {
-  // gooseneck: socket at the lower left, flexible shaft curving out and down to the left (as in the photo)
+  // Gooseneck: a socket at the lower left, a flexible shaft that curves out and down to the left (as in the photo).
   const sx = 22, sy = y + 62;
   g.append(svg('circle', { cx: sx, cy: sy, r: 6.5, fill: '#2b2d30', stroke: '#e5e7e9', 'stroke-width': 0.8 }),
     svg('path', { d: `M ${sx} ${sy} C ${sx - 2} ${sy - 18}, ${sx - 12} ${sy - 22}, ${sx - 16} ${sy - 4}`,
@@ -206,7 +231,7 @@ export function micBlock(g: SVGGElement, y: number) {
     svg('rect', { x: sx - 21, y: sy - 6, width: 9, height: 18, rx: 3, fill: '#9a9ea3', stroke: '#45484c',
       'stroke-width': 0.6, transform: `rotate(-12 ${sx - 16} ${sy})` }),
     svg('text', { x: sx, y: sy + 11, class: 'wb-silk', 'text-anchor': 'middle' }, 'MIC'));
-  // status LED, red TALK button over white button
+  // Status LED, red TALK button over a white button.
   const bx = 40;
   g.append(svg('rect', { x: bx + 3.2, y: y + 25.5, width: 2.6, height: 2.6, class: 'wb-sled' }),
     svg('rect', { x: bx - 1, y: y + 33, width: 11, height: 11, rx: 1, fill: '#121315' }),
@@ -217,6 +242,7 @@ export function micBlock(g: SVGGElement, y: number) {
     svg('text', { x: bx + 4.5, y: y + 69.5, class: 'wb-silk', 'text-anchor': 'middle' }, 'TALK'));
 }
 
+/** Draws the 4x4 keypad. */
 function keypadBlock(g: SVGGElement, x: number, y: number) {
   g.append(svg('rect', { x: x - 3, y: y + 21, width: 2.6, height: 2.6, class: 'wb-sled on' }));
   const labels = ['1', '2', '3', 'A', '4', '5', '6', 'B', '7', '8', '9', 'C', '*', '0', '#', 'D'];
@@ -228,16 +254,17 @@ function keypadBlock(g: SVGGElement, x: number, y: number) {
   });
 }
 
+/** Draws the right block: badge, model, speaker, knobs and headset jack. */
 function rightBlock(g: SVGGElement, y: number, model: string) {
-  // WBS badge + model above the speaker
+  // WBS badge + model above the speaker.
   const bx = 386;
   g.append(svg('rect', { x: bx, y: y + 21, width: 14, height: 6, rx: 0.8, fill: 'none', stroke: '#2a2c2f', 'stroke-width': 0.6 }),
     svg('text', { x: bx + 7, y: y + 25.4, class: 'wb-badge', 'text-anchor': 'middle' }, 'WBS'),
     svg('text', { x: bx + 17, y: y + 25.6, class: 'wb-modeltxt' }, model));
-  // speaker grille
+  // Speaker grille.
   g.append(svg('rect', { x: bx - 1, y: y + 30, width: 46, height: 40, rx: 4, fill: '#2a2c2f' }),
     svg('rect', { x: bx + 1, y: y + 32, width: 42, height: 36, rx: 3, fill: 'url(#wb-grille)' }));
-  // two knobs and headset jack
+  // Two knobs and the headset jack.
   const kx = 455;
   for (const [ky, lbl] of [[y + 25, 'SPEAKER'], [y + 47, 'MIC']] as [number, string][]) {
     g.append(svg('text', { x: kx, y: ky - 6.5, class: 'wb-silk', 'text-anchor': 'middle' }, lbl));
@@ -254,6 +281,7 @@ function rightBlock(g: SVGGElement, y: number, model: string) {
     svg('text', { x: kx, y: y + 78.5, class: 'wb-silk', 'text-anchor': 'middle' }, 'HEADSET'));
 }
 
+/** Gives the mode text of a key (T/L/M, TL for extended keys, the phantom prefix). */
 export function keyMode(k: StationKey): string {
   if (k.kind === 'bus') return k.mode ?? '';
   if (k.kind === 'ext') return 'TL';
@@ -261,6 +289,7 @@ export function keyMode(k: StationKey): string {
   return '';
 }
 
+/** Draws one key: LED, legend, paddle and number. */
 function keyGroup(b: KeyBox, title: string): SVGGElement {
   const k = b.key;
   const g = svg('g', { class: `wb-key k-${k.kind}${b.fn ? ' fn' : ''}`, 'data-slot': b.slot, role: 'button',
@@ -270,23 +299,23 @@ function keyGroup(b: KeyBox, title: string): SVGGElement {
   const fs = Math.min(4.6, b.w / 3.2);
   const top = b.y;
   g.append(svg('title', {}, title),
-    // green status LED (lit while the key is on)
+    // Green status LED (lit while the key is on).
     svg('rect', { x: r2(cx - 1.4), y: top - 18.5, width: 2.8, height: 2.8, class: 'wb-sled' }),
-    // red LED alphanumeric legend for this key (sits on the common display strip)
+    // Red LED alphanumeric legend of this key (on the common display strip).
     svg('text', { x: r2(cx), y: r2(top - 6.6), class: 'wb-alnum', 'text-anchor': 'middle', 'font-size': r2(fs),
       textLength: legend ? r2(Math.min(b.w - 1.5, fs * 3.4)) : 0, lengthAdjust: 'spacingAndGlyphs' }, legend),
-    // paddle key: dark slot, sloped paddle face, highlight edge
+    // Paddle key: dark slot, sloped paddle face, highlight edge.
     svg('rect', { x: b.x - 0.6, y: top - 0.6, width: b.w + 1.2, height: b.h + 1.2, rx: 0.8, fill: '#0b0b0c' }),
     svg('path', { class: 'wb-paddle', d: `M ${r2(b.x)} ${r2(top + 2)} L ${r2(b.x + b.w)} ${r2(top + 2)} ` +
       `L ${r2(b.x + b.w - 0.8)} ${r2(top + b.h)} L ${r2(b.x + 0.8)} ${r2(top + b.h)} Z` }),
     svg('rect', { class: 'wb-paddle-top', x: r2(b.x), y: r2(top), width: r2(b.w), height: 4, rx: 0.6 }),
-    // number under the key, followed by the key function in small print
+    // The number under the key, then the key function in small print.
     svg('text', { x: r2(cx), y: r2(top + b.h + 4.8), class: 'wb-silk wb-num', 'text-anchor': 'middle' },
       k.label.replace(/^2:/, ''), svg('tspan', { class: 'wb-fn', dx: 0.8 }, keyMode(k))));
   return g;
 }
 
-/** Build the whole station as one SVG; `titleOf` supplies each key's tooltip. */
+/** Draws the whole station as one SVG. `titleOf` gives the tooltip of each key. */
 export function renderPanel(st: Station, titleOf: (k: StationKey) => string): { svg: SVGSVGElement; keys: Map<number, SVGGElement> } {
   const L = layoutPanel(st);
   const root = svg('svg', { viewBox: `0 0 ${RACK_W} ${r2(L.height)}`, class: 'wb-panel', role: 'group',
@@ -311,9 +340,9 @@ export function renderPanel(st: Station, titleOf: (k: StationKey) => string): { 
       g.append(svg('text', { x: RACK_W - 30, y: u.y + 22, class: 'wb-modeltxt', 'text-anchor': 'end' }, u.model),
         svg('text', { x: RACK_W - 30, y: u.y + 27, class: 'wb-silk', 'text-anchor': 'end' }, u.title));
     }
-    // station identity on the faceplate (engraved label strip above the vents' right end)
+    // The station identity on the faceplate (an engraved label strip above the right end of the vents).
     if (u.speaker) g.append(svg('text', { x: u.keyX0, y: u.y + 22.6, class: 'wb-ident' }, u.title.slice(0, 22)));
-    // red LED display strip spanning each key group
+    // The red LED display strip across each key group.
     for (const grp of u.groups) {
       g.append(svg('rect', { x: r2(grp.x + 0.4), y: r2(grp.y - 13), width: r2(grp.w - 0.8), height: 8.6, rx: 0.8,
         class: 'wb-strip' }));

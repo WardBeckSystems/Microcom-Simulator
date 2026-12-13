@@ -1,5 +1,10 @@
-// The emulated-PC page: runs the visitor's own copy of MCOM.EXE (never hosted here) on the
-// TypeScript 8086 with drive C: kept in this browser, COM1 to a simulated or in-browser frame.
+/**
+ * The page of the emulated PC (emu.html): it runs the visitor's own copy of MCOM.EXE (never hosted here) on the
+ * TypeScript 8086. Drive C: stays in this browser. COM1 goes to a simulated frame or to the frame of the engine in
+ * the browser.
+ *
+ * Why a separate file: it is the entry of emu.html. It builds the page and connects the parts of src/emu/.
+ */
 import './emu.css';
 import { VRAM } from './bios';
 import { CP437, typedCp437 } from '../mc3/core/cp437';
@@ -11,23 +16,30 @@ import { Pc } from './pc';
 import { Screen } from './screen';
 import { autosave, loadDrive, saveDrive } from './store';
 
-const KNOWN_SIZE = 198_167;                      // MCOM.EXE v3.20
+/** The size of MCOM.EXE v3.20, in bytes. Why: the status names the version, or gives the size of another file. */
+const KNOWN_SIZE = 198_167;
+/** The path of MCOM.EXE on drive C:. */
 const EXE_PATH = 'MICROCOM\\MCOM.EXE';
+/** The maximum lines kept in the serial log. */
 const SERIAL_KEEP = 4000;
 
-// ---- tiny DOM helper -------------------------------------------------------------------------
+// ---- Small DOM helper -------------------------------------------------------------------------
+/** A child for `el`: a node, text, or nothing. */
 type Child = Node | string | null | undefined | false;
+/** Makes an element with attributes and children. */
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...kids: Child[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
   for (const k of kids) if (k) e.append(k);
   return e;
 }
+/** Makes a button that calls `onClick`. */
 const button = (label: string, onClick: () => void, cls = '') => {
   const b = el('button', { type: 'button', class: cls }, label);
   b.addEventListener('click', onClick);
   return b;
 };
+/** Downloads bytes or text as a file. */
 function download(name: string, data: Uint8Array | string, type = 'application/octet-stream') {
   const blob = new Blob([typeof data === 'string' ? data : data.slice()], { type });
   const a = el('a', { href: URL.createObjectURL(blob), download: name });
@@ -35,9 +47,10 @@ function download(name: string, data: Uint8Array | string, type = 'application/o
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
+/** Gives CP437 bytes as text (keeps tabs and line ends). */
 const cp437Text = (b: Uint8Array) => Array.from(b, c => (c === 10 || c === 13 || c === 9 ? String.fromCharCode(c) : CP437[c])).join('');
 
-// ---- state -----------------------------------------------------------------------------------
+// ---- State -----------------------------------------------------------------------------------
 let drive = new Drive();
 let pc: Pc | null = null;
 let runToken = 0;
@@ -45,6 +58,7 @@ const serialLines: string[] = [];
 let printed: number[] = [];
 const params = new URLSearchParams(location.search);
 
+/** Gives the COM1 choice from ?com1= (prodNN, none, sim[:options]); else the engine, or the simulator. */
 function initialLink(): LinkChoice {
   const c = (params.get('com1') ?? '').toLowerCase();
   const prod = /^prod(\d\d)$/.exec(c);
@@ -55,7 +69,7 @@ function initialLink(): LinkChoice {
 }
 let link = initialLink();
 
-// ---- layout ------------------------------------------------------------------------------------
+// ---- Layout ------------------------------------------------------------------------------------
 const app = document.getElementById('app')!;
 app.textContent = '';
 const status = el('span', { class: 'pill' }, 'no program');
@@ -89,7 +103,7 @@ const kbdBtn = el('button', { type: 'button', title: 'Show the on-screen keyboar
 kbdBtn.addEventListener('click', () => typein.focus());
 keyBar.append(kbdBtn);
 
-// COM1 panel
+// The COM1 panel.
 const linkSel = el('select', { 'aria-label': 'COM1' });
 linkSel.append(el('option', { value: 'none' }, 'Not connected (OFF-LINE)'));
 linkSel.append(el('option', { value: 'sim' }, 'Simulated frame (accepts every block)'));
@@ -100,6 +114,7 @@ if (hasEngineLink) {
     linkSel.append(el('option', { value: `prod${n}` }, `In-browser matrix: frame PROD${n}`));
   }
 }
+/** Gives the value of a COM1 choice in the select box. */
 const linkValue = (c: LinkChoice) => c.kind === 'engine' ? `prod${String(c.facility + 1).padStart(2, '0')}` : c.kind === 'sim' ? (c.options ? `sim:${c.options}` : 'sim') : 'none';
 linkSel.value = linkValue(link);
 linkSel.addEventListener('change', async () => {
@@ -118,6 +133,7 @@ const matrixPre = el('pre', { class: 'log', 'aria-label': 'Frame log' });
 const matrixBox = el('div', {}, el('p', { class: 'small muted' }, 'What the frame did with each block:'), matrixPre);
 const engineNote = el('p', { class: 'small' }, 'What the frame did with the blocks: see facility ',
   el('a', { href: './matrix.html', target: '_blank' }, 'on the Matrix page'), '.');
+/** Shows the frame log or the engine note for the COM1 choice. */
 const showLinkNotes = () => { matrixBox.hidden = link.kind !== 'sim'; engineNote.hidden = link.kind !== 'engine'; };
 const comPanel = el('section', { class: 'panel' },
   el('h2', {}, 'COM1: the cable to the frame', el('span', { class: 'spacer' }),
@@ -128,7 +144,7 @@ const comPanel = el('section', { class: 'panel' },
   serialPre, matrixBox, engineNote);
 showLinkNotes();
 
-// Drive panel
+// The drive panel.
 const fileTable = el('table', { class: 'files' });
 const fileInput = el('input', { type: 'file', multiple: '', hidden: '' }) as HTMLInputElement;
 fileInput.addEventListener('change', () => { void addFiles(fileInput.files); fileInput.value = ''; });
@@ -139,7 +155,7 @@ const drivePanel = el('section', { class: 'panel' },
   el('p', { class: 'small muted' }, 'Kept only in this browser (IndexedDB). Setup files the program saves appear here; download them to keep them.'),
   fileTable, fileInput);
 
-// Printer panel
+// The printer panel.
 const printPre = el('pre', { class: 'log', 'aria-label': 'Printer output' });
 const printPanel = el('section', { class: 'panel' },
   el('h2', {}, 'LPT1: printer', el('span', { class: 'spacer' }),
@@ -154,7 +170,7 @@ const controls = el('div', { class: 'row' },
 
 const mainView = el('div', {}, monitor, keyBar, el('div', { class: 'grid' }, comPanel, drivePanel, printPanel), controls);
 
-// Loader (no MCOM.EXE yet)
+// The loader (no MCOM.EXE yet).
 const drop = el('div', { class: 'drop' },
   el('p', {}, el('strong', {}, 'Drop MCOM.EXE here'), ' (and MCOM.HLP, MCOMFILE.* if you have them)'),
   button('Choose files…', () => fileInput.click(), 'primary'));
@@ -175,12 +191,14 @@ document.addEventListener('drop', e => { e.preventDefault(); drop.classList.remo
 
 app.append(el('div', { class: 'wrap' }, header, loader, mainView));
 
-// ---- files ---------------------------------------------------------------------------------------
+// ---- Files ---------------------------------------------------------------------------------------
+/** Gives a valid 8.3 DOS name in upper case, or null. */
 function dosName(name: string): string | null {
   const up = name.toUpperCase().replace(/^.*[\\/]/, '');
   return /^[A-Z0-9_$~!#%&'(){}@^`-]{1,8}(\.[A-Z0-9_$~!#%&'(){}@^`-]{1,3})?$/.test(up) ? up : null;
 }
 
+/** Adds files that the visitor dropped or picked to C:\MICROCOM, then boots when MCOM.EXE is there. */
 async function addFiles(list: FileList | null) {
   if (!list || !list.length) return;
   const skipped: string[] = [];
@@ -201,6 +219,7 @@ async function addFiles(list: FileList | null) {
   if (gotExe || (!pc && drive.readFile(EXE_PATH))) await boot();
 }
 
+/** Draws the file table of drive C:. */
 function renderFiles() {
   fileTable.textContent = '';
   const dir = drive.resolve(['MICROCOM']);
@@ -219,6 +238,7 @@ function renderFiles() {
   }
 }
 
+/** Deletes drive C: from this browser after a confirm. */
 async function resetDrive() {
   if (!confirm('Erase drive C: in this browser, including your MCOM.EXE and setups?')) return;
   stop();
@@ -228,27 +248,32 @@ async function resetDrive() {
   showLoader();
 }
 
-// ---- running ---------------------------------------------------------------------------------------
+// ---- Running ---------------------------------------------------------------------------------------
+/** Sets the status pill. */
 function setStatus(text: string, cls = '') { status.textContent = text; status.className = `pill ${cls}`; }
 
+/** Shows the loader in place of the PC. */
 function showLoader() {
   loader.hidden = false;
   mainView.hidden = true;
   setStatus('no program');
 }
 
+/** Stops the PC and closes its back-ends. */
 function stop() {
   runToken++;
   pc?.uarts.forEach(u => u.backend.close?.());
   pc = null;
 }
 
+/** Adds a line to the serial log. */
 function addSerial(line: string) {
   serialLines.push(line);
   if (serialLines.length > SERIAL_KEEP) serialLines.splice(0, serialLines.length - SERIAL_KEEP);
   serialDirty = true;
 }
 const matrixLines: string[] = [];
+/** Adds a line to the frame log. */
 function matrixLog(line: string) {
   matrixLines.push(line);
   if (matrixLines.length > 500) matrixLines.shift();
@@ -256,12 +281,14 @@ function matrixLog(line: string) {
 }
 let serialDirty = false, matrixDirty = false, printDirty = false;
 
+/** Shows a message over the screen. */
 function showOverlay(...content: Child[]) {
   overlay.textContent = '';
   overlay.append(...content.filter(Boolean) as (Node | string)[]);
   overlay.hidden = false;
 }
 
+/** Makes a new PC with MCOM.EXE and the COM1 back-end, and starts it. */
 async function boot() {
   stop();
   const exe = drive.readFile(EXE_PATH);
@@ -285,11 +312,14 @@ async function boot() {
   run(token);
 }
 
+// A MessageChannel runs the next slice sooner than setTimeout(0) would.
 const channel = new MessageChannel();
 let pendingRun: (() => void) | null = null;
 channel.port1.onmessage = () => { const f = pendingRun; pendingRun = null; f?.(); };
+/** Runs `f` as the next task. */
 const soon = (f: () => void) => { pendingRun = f; channel.port2.postMessage(0); };
 
+/** Runs slices of the PC until it waits or exits; a new boot ends this run (token). */
 function run(token: number) {
   if (token !== runToken || !pc) return;
   const p = pc;
@@ -313,7 +343,8 @@ function run(token: number) {
   else soon(() => run(token));
 }
 
-// ---- drawing ---------------------------------------------------------------------------------------
+// ---- Drawing ---------------------------------------------------------------------------------------
+/** Draws the screen and the changed logs, once each animation frame. */
 function frame(t: number) {
   if (pc) {
     const m = pc.m;
@@ -327,6 +358,7 @@ function frame(t: number) {
   if (printDirty) { printDirty = false; pinBottom(printPre, cp437Text(Uint8Array.from(printed.slice(-20000)))); }
   requestAnimationFrame(frame);
 }
+/** Sets the text of a log and keeps it at the bottom when it was at the bottom. */
 function pinBottom(pre: HTMLElement, text: string) {
   const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
   pre.textContent = text;
@@ -334,7 +366,8 @@ function pinBottom(pre: HTMLElement, text: string) {
 }
 requestAnimationFrame(frame);
 
-// ---- keyboard ----------------------------------------------------------------------------------------
+// ---- Keyboard ----------------------------------------------------------------------------------------
+/** Puts a key into the PC's keyboard buffer. */
 function sendKey(code: number, flags = 0) {
   if (!pc) return;
   pc.bios.pushKey(code, flags);
@@ -350,7 +383,7 @@ canvas.addEventListener('keydown', e => {
 });
 canvas.addEventListener('pointerdown', () => canvas.focus());
 
-// soft keyboards: characters arrive as input events on the hidden textarea
+// Soft keyboards: the characters come as input events on the hidden textarea.
 typein.addEventListener('input', () => {
   for (const ch of typein.value) {
     const code = ch === '\n' ? KEY_TOKENS.ENTER : (SCAN[ch.toLowerCase()] ?? 0) << 8 | (typedCp437(ch) ?? ch.charCodeAt(0) & 0xFF);
@@ -365,8 +398,9 @@ typein.addEventListener('keydown', e => {
   }
 });
 
-// ---- start --------------------------------------------------------------------------------------------
+// ---- Start --------------------------------------------------------------------------------------------
 let filesDirty = false;
+/** Uses drive `d`, saves it on each change, and marks the file table for a redraw. */
 function attachDrive(d: Drive) {
   drive = d;
   autosave(drive);

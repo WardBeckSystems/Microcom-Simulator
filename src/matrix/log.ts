@@ -1,10 +1,16 @@
-// Event log: newest at top, filter by kind and facility.
+/**
+ * The event log view: the newest event at the top, with a filter by kind and by production.
+ *
+ * Why a separate file: the log is one view of the matrix page (`main.ts`).
+ */
 import { el, fmtF, fmtTime } from './dom';
 import type { Store } from './store';
 import type { LogEvent } from './types';
 
+/** The maximum rows shown. */
 const SHOW_MAX = 400;
 
+/** Gives the newest events (max. `max`) of a kind and a production ("" and -1 = all). */
 export function filterEvents(events: LogEvent[], kind: string, facility: number, max = SHOW_MAX): LogEvent[] {
   const out: LogEvent[] = [];
   for (let i = events.length - 1; i >= 0 && out.length < max; i--) {
@@ -16,6 +22,7 @@ export function filterEvents(events: LogEvent[], kind: string, facility: number,
   return out;
 }
 
+/** The event log of the matrix page. */
 export class LogView {
   readonly root: HTMLElement;
   private kindSel: HTMLSelectElement;
@@ -23,6 +30,7 @@ export class LogView {
   private list: HTMLElement;
   private kinds = new Set<string>();
 
+  /** Makes the filter selectors and the list. */
   constructor(private store: Store) {
     this.kindSel = el('select', { class: 'inp', 'aria-label': 'Filter by kind' }, el('option', { value: '' }, 'all kinds'));
     this.facSel = el('select', { class: 'inp', 'aria-label': 'Filter by facility' }, el('option', { value: '-1' }, 'all facilities'));
@@ -32,7 +40,7 @@ export class LogView {
     this.root = el('div', { class: 'log' }, el('div', { class: 'row gap' }, this.kindSel, this.facSel), this.list);
   }
 
-  /** Rebuild selectors + list (snapshot). */
+  /** Builds the selectors and the list again (after a snapshot). */
   reset() {
     const n = this.store.facilityCount;
     if (this.facSel.options.length !== n + 1) {
@@ -43,6 +51,7 @@ export class LogView {
     this.render();
   }
 
+  /** Adds a kind to the kind filter. */
   private addKind(k: string) {
     if (this.kinds.has(k)) return;
     this.kinds.add(k);
@@ -52,6 +61,7 @@ export class LogView {
     this.kindSel.value = cur;
   }
 
+  /** Makes the row of one event. */
   private row(e: LogEvent): HTMLElement {
     return el('div', { class: `log-row k-${e.kind}` },
       el('span', { class: 'ts mono' }, fmtTime(e.t)),
@@ -60,11 +70,13 @@ export class LogView {
       el('span', { class: 'lt' }, e.text));
   }
 
+  /** Draws the filtered list. */
   render() {
     const evs = filterEvents(this.store.events, this.kindSel.value, Number(this.facSel.value));
     this.list.replaceChildren(...evs.map(e => this.row(e)));
   }
 
+  /** Adds a new event at the top when it passes the filter. */
   add(e: LogEvent) {
     this.addKind(e.kind);
     const k = this.kindSel.value, f = Number(this.facSel.value);

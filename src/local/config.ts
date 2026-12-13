@@ -1,19 +1,28 @@
-// Per-facility MicroCOM II configuration, decoded from serial uploads (spec 05 §6) or MCOM files
-// (spec 01-04). Port of mcommatrix/config.py.
+/**
+ * The MicroCOM II configuration of one production (facility), decoded from serial uploads (spec 05 §6) or from MCOM
+ * files (spec 01-04). The port of mcommatrix/config.py.
+ *
+ * Why a separate file: the configuration and its decoders are one job (the configuration and how it gets in).
+ * `engine.ts`, `routing.ts`, `demo.ts` and `link.ts` use it. rust/src/config.rs is the Rust copy.
+ */
 
+/** The highest bus number of a production. */
 export const MAXBUS = 240;
+/** The value of an empty entry in the MicroCOM tables. */
 export const EMPTY = 0xff;
 
-/** terminal type -> [keys A, key offset K, blocks B, name] (spec 05 §6.10 and spec 02) */
+/** Terminal type -> [keys A, key offset K, blocks B, name] (spec 05 §6.10 and spec 02). Why: the decoders and panels need the key count. */
 export const TERMINALS: Record<string, [number, number, number, string]> = {
   '0': [40, 6, 1, ''], '1': [10, 6, 1, 'M7880'], '2': [20, 6, 2, 'M7880/81'],
   '3': [6, 2, 1, 'M7880B'], '4': [16, 12, 2, 'M7880D'], '5': [36, 6, 4, 'M7880/F'],
   '6': [36, 12, 4, 'M7880D/F'], '7': [10, 6, 1, 'M7882/83'], '8': [12, 8, 1, 'M7884/85'],
   '9': [6, 2, 1, 'M7840'],
 };
+/** The labels of the 4 lettered keys. */
 const AD = ['A', 'B', 'C', 'D'];
+/** Gives the numbers a … b as text. */
 const nums = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => String(a + i));
-/** slot -> physical key label per terminal type (spec 04 §2.2) */
+/** Slot -> physical key label for each terminal type (spec 04 §2.2). Why: the panels show the key labels. */
 export const KEY_LABELS: Record<string, string[]> = {
   '1': [...nums(1, 6), ...AD],
   '7': [...nums(1, 6), ...AD],
@@ -26,32 +35,43 @@ export const KEY_LABELS: Record<string, string[]> = {
   '6': [...nums(1, 12), ...AD, ...Array(4).fill(''), ...nums(1, 16).map(i => `2:${i}`)],
   '0': nums(1, 40),
 };
-/** phantom families: attr byte -> [prefix, digits, name-table offset] */
+/** Phantom families: attr byte -> [prefix, digits, name-table offset]. Why: keys to groups, arrays and events show these names. */
 export const PHANTOMS: Record<number, [string, number, number]> = {
   0xc1: ['GRP', 1, 0], 0xc4: ['CA', 2, 4], 0xc3: ['CMA', 1, 16], 0xc5: ['CNF', 1, 24],
   0xc6: ['EV', 2, 32], 0xcb: ['IS', 2, 56],
 };
 
+/** Gives the name of a phantom code (for example `GRP1`), or null when `attr` is not a phantom family. */
 export function phantomName(attr: number, code: number): string | null {
   const fam = PHANTOMS[attr];
   return fam ? `${fam[0]}${String(code).padStart(fam[1], '0')}` : null;
 }
 
-/** Wire/file 'empty' is 0 or 0xFF -> 0. */
+/** Gives 0 for a wire or file 'empty' (0 or 0xFF), else the byte. */
 const z = (b: number) => (b === 0 || b === EMPTY ? 0 : b);
+/** Gives bytes as Latin-1 text. */
 export const latin1 = (d: ArrayLike<number>) => String.fromCharCode(...Array.from(d));
+/** Gives bytes as text, with 0 as '.'. */
 const txt = (d: ArrayLike<number>) => latin1(Array.from(d, b => (b === 0 ? 0x2e : b)));
+/** Gives bytes as lower-case hex. */
 export const hex = (d: ArrayLike<number>) => Array.from(d, b => b.toString(16).padStart(2, '0')).join('');
+/** Gives the bytes of a hex string. */
 const fromHex = (s: string) => Uint8Array.from(s.match(/../g) ?? [], h => parseInt(h, 16));
+/** Gives true when a byte is not 0. */
 const any = (d: ArrayLike<number>) => Array.from(d).some(b => b !== 0);
+/** Removes trailing white space, as Python rstrip(). */
 const rstrip = (s: string, chars = ' \t\n\r\x0b\x0c') => { let e = s.length; while (e > 0 && chars.includes(s[e - 1])) e--; return s.slice(0, e); };
+/** Gives true for a string of decimal digits only. */
 const isDigits = (s: string) => /^\d+$/.test(s);
-/** Python int(bytes): optional surrounding whitespace around decimal digits. */
+/** Reads an integer as Python int(bytes): decimal digits with optional white space around them. */
 const pyInt = (s: string) => { const t = s.trim(); if (!/^[+-]?\d+$/.test(t)) throw new Error(`invalid literal for int(): ${JSON.stringify(s)}`); return parseInt(t, 10); };
 
+/** One row of the EPC (pegboard) table. */
 export interface EpcItem { in: number; out: number; type: number; ext: number; comment: string }
+/** The partial terminal uploads of one link, keyed 'term:<bus>'. Why: a terminal comes in 1 … 4 blocks. */
 export type Pending = Map<string, unknown>;
 
+/** The JSON form of a configuration. Why: the snapshot, MicroCOM III and the saved state use it. */
 export interface FacilityJson {
   size: number; mnemonic: Record<string, string>; attr: Record<string, number>; term: Record<string, string>;
   desc: Record<string, string>; overlay: Record<string, string>; keypad: string[]; phantom: string[];
@@ -60,13 +80,17 @@ export interface FacilityJson {
   keys: Record<string, number[][]>; groups: Record<string, number[]>;
 }
 
+/** The fields of a configuration, in FacilityJson order. */
 export const FIELDS = ['size', 'mnemonic', 'attr', 'term', 'desc', 'overlay', 'keypad', 'phantom', 'relay_out',
   'relay_mask', 'ifb_bus', 'ifb_pgm', 'ifb_mode', 'pgm_limit', 'cam', 'cam_flags', 'iso', 'call', 'epc',
   'keys', 'groups'] as const;
+/** The fields that are maps {bus: value}. */
 const MAPS = ['mnemonic', 'attr', 'term', 'desc', 'overlay', 'keys', 'groups'] as const;
 
+/** The MCOM setup files of one production: .MTX, and optionally .OVA, .TMA and .EPC. */
 export interface McomFiles { mtx: Uint8Array; ova?: Uint8Array; tma?: Uint8Array; epc?: Uint8Array }
 
+/** The configuration of one production. Why: the engine keeps one for each production and routes from it. */
 export class FacilityConfig {
   size = 0;
   mnemonic: Record<number, string> = {};
@@ -90,11 +114,13 @@ export class FacilityConfig {
   keys: Record<number, number[][]> = {};
   groups: Record<number, number[]> = {};
 
-  // ---- persistence -------------------------------------------------------------
+  // ---- Persistence -------------------------------------------------------------
+  /** Gives a deep copy as JSON. Why: the snapshot and the saved state. */
   toJson(): FacilityJson {
     return JSON.parse(JSON.stringify(Object.fromEntries(FIELDS.map(k => [k, this[k]])))) as FacilityJson;
   }
 
+  /** Makes a configuration from JSON. Fields that are not there keep their defaults. */
   static fromJson(d: Partial<FacilityJson>): FacilityConfig {
     const c = new FacilityConfig();
     const o = c as unknown as Record<string, unknown>;
@@ -103,18 +129,20 @@ export class FacilityConfig {
     return c;
   }
 
-  // ---- helpers -------------------------------------------------------------------
+  // ---- Helpers -------------------------------------------------------------------
+  /** Gives the 40 key pairs of terminal `bus`, made empty on first use. */
   keyset(bus: number): number[][] {
     return (this.keys[bus] ??= Array.from({ length: 40 }, () => [0, 0]));
   }
 
+  /** Gives true when bus `bus` is set in the input mask of relay `relay`. Why: a relay closes only for selected inputs. */
   maskBit(relay: number, bus: number): boolean {
     if (!(bus >= 1 && bus <= 240)) return false;
     const m = fromHex(this.relay_mask[relay]);
     return !!(((m[(bus - 1) >> 3] ?? 0) >> ((bus - 1) & 7)) & 1);
   }
 
-  /** IFB number from an 'IFnn' mnemonic (spec 03), else 0. */
+  /** Gives the IFB number from an 'IFnn' mnemonic (spec 03), else 0. */
   ifbNumberOf(bus: number): number {
     const mn = this.mnemonic[bus] ?? '';
     const d = mn.slice(2, 4).trim();
@@ -125,10 +153,10 @@ export class FacilityConfig {
     return 0;
   }
 
-  // ---- serial upload decoding (spec 05 §6) ------------------------------------------
-  /** Apply one validated block. Returns a short description for the log (null = partial). */
+  // ---- Serial upload decoding (spec 05 §6) ------------------------------------------
+  /** Applies one validated block. Gives a short text for the log (null = partial). Why: `link.ts` passes each block. */
   applyBlock(typ: number, blk: number, d: Uint8Array, pending: Pending): string | null {
-    if (typ === 0x0f) {                                      // index: 6 x (mnemonic4, attr)
+    if (typ === 0x0f) {                                      // Index: 6 x (mnemonic4, attr).
       for (let j = 0; j < 6; j++) {
         const bus = (blk - 1) * 6 + j + 1;
         const rec = d.subarray(j * 5, j * 5 + 5);
@@ -140,7 +168,7 @@ export class FacilityConfig {
       }
       return `index buses ${(blk - 1) * 6 + 1}-${blk * 6}`;
     }
-    if (typ === 0x0a) {                                      // keypad prefix codes
+    if (typ === 0x0a) {                                      // Keypad prefix codes.
       for (let j = 0; j < 6; j++) {
         const k = (blk - 1) * 6 + j;
         if (k >= 0 && k < 18) this.keypad[k] = txt(d.subarray(j * 4, j * 4 + 4));
@@ -148,21 +176,21 @@ export class FacilityConfig {
       return `keypad codes block ${blk}`;
     }
     if (typ === 0x0d) {
-      if (blk >= 0x31 && blk <= 0x3a) {                      // phantom overlay
+      if (blk >= 0x31 && blk <= 0x3a) {                      // Phantom overlay.
         for (let j = 0; j < 6; j++) {
           const i = (blk - 0x31) * 6 + j;
           if (i < 60) this.phantom[i] = rstrip(latin1(d.subarray(j * 5, j * 5 + 4)), '\0');
         }
         return `phantom overlay block ${blk - 0x30}`;
       }
-      for (let j = 0; j < 6; j++) {                          // index overlay
+      for (let j = 0; j < 6; j++) {                          // Index overlay.
         const bus = (blk - 1) * 6 + j + 1;
         const t = d.subarray(j * 5, j * 5 + 4);
         if (any(t) && bus <= MAXBUS) this.overlay[bus] = latin1(t);
       }
       return `overlay buses ${(blk - 1) * 6 + 1}-${blk * 6}`;
     }
-    if (typ === 0x50) {                                      // relays
+    if (typ === 0x50) {                                      // Relays.
       if (blk === 1) {
         this.relay_out = Array.from(d.subarray(0, 12), z);
         return 'relay output map';
@@ -171,7 +199,7 @@ export class FacilityConfig {
       if (r >= 0 && r < 12) this.relay_mask[r] = hex(d);
       return `relay ${r + 1} input mask`;
     }
-    if (typ === 0xa6) {                                      // IFB / program sound
+    if (typ === 0xa6) {                                      // IFB / program sound.
       for (let j = 0; j < 12; j++) {
         const i = (blk - 1) * 12 + j;
         if (i >= 0 && i < 48) { this.ifb_bus[i] = d[2 * j]; this.ifb_pgm[i] = d[2 * j + 1]; }
@@ -180,7 +208,7 @@ export class FacilityConfig {
       this.pgm_limit = d[29];
       return `IFB block ${blk}/${d[27]} (mode ${d[28]}, PGM limit ${d[29]})`;
     }
-    if (typ === 0xa5) {                                      // camera arrays + ISO
+    if (typ === 0xa5) {                                      // Camera arrays + ISO.
       if (blk === 5) {
         this.iso = Array.from(d.subarray(0, 24));
         return 'ISO assignments';
@@ -195,11 +223,11 @@ export class FacilityConfig {
       }
       return `camera arrays ${g + 1}-${g + 2}`;
     }
-    if (typ === 0xa9) {                                      // call arrays
+    if (typ === 0xa9) {                                      // Call arrays.
       if (blk >= 1 && blk <= 12) this.call[blk - 1] = Array.from(d.subarray(0, 24));
       return `call array CA${String(blk).padStart(2, '0')}`;
     }
-    if (typ === 0xa0) {                                      // EPC (bytes 2/3 swapped on the wire)
+    if (typ === 0xa0) {                                      // EPC (bytes 2/3 swapped on the wire).
       const nb = d[28], n = d[29];
       let items = pending.get('epc') as EpcItem[] | undefined;
       if (!items) pending.set('epc', items = []);
@@ -218,9 +246,10 @@ export class FacilityConfig {
     return `unknown block type ${typ.toString(16).toUpperCase().padStart(2, '0')}`;
   }
 
+  /** Collects the blocks of one terminal upload and applies the keys when all are there (null = partial). */
   private terminalBlock(blk: number, d: Uint8Array, pending: Pending): string | null {
     const bus = d[0];
-    if (blk === 5) {                                         // group upload
+    if (blk === 5) {                                         // Group upload.
       this.groups[bus] = Array.from(d.subarray(1, 25));
       return `groups for bus ${String(bus).padStart(3, '0')}`;
     }
@@ -255,10 +284,11 @@ export class FacilityConfig {
     return `terminal ${String(bus).padStart(3, '0')} keys (${name || 'type ' + ttype})`;
   }
 
+  /** Gives the terminal type of an upload from its key count and block count (the known type first). */
   private inferTerminal(bus: number, nkeys: number, nblocks: number, st: Map<number, Uint8Array>): string {
     const known = this.term[bus];
     if (known in TERMINALS && TERMINALS[known][0] === nkeys && TERMINALS[known][2] === nblocks) return known;
-    if (nkeys === 36 && nblocks === 4) {                     // '5' and '6' differ only in block 2's layout
+    if (nkeys === 36 && nblocks === 4) {                     // '5' and '6' differ only in the layout of block 2.
       const b2 = st.get(2) ?? new Uint8Array(30);
       return any(b2.subarray(9, 17)) || !any(b2.subarray(1, 9)) ? '5' : '6';
     }
@@ -269,7 +299,8 @@ export class FacilityConfig {
     return '0';
   }
 
-  // ---- import of MCOM setup files (spec 01) -----------------------------------------
+  // ---- Import of MCOM setup files (spec 01) -----------------------------------------
+  /** Makes a configuration from the MCOM setup files. Why: the `import` request of the matrix page. */
   static fromMcomFiles(files: McomFiles): FacilityConfig {
     const c = new FacilityConfig();
     const mtx = files.mtx;

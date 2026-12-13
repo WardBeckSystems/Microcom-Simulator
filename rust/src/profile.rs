@@ -1,16 +1,23 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! How the matrix is sliced into virtual productions (facilities), each 64 ports: 24 panels, 8 IFB/Mic, 16 remotes
-//! and 16 utility ports. The default is the venues' matrix: 150 productions (9600 ports), production n venue n
-//! (venues.rs; user, 2026-12-12: "call it a nice 150 places"); `classic` is MicroCOM II's 2048 ports in 32.
+//! The profile: how the matrix is cut into virtual productions (facilities).
+//!
+//! - Each production has 64 ports: 24 panels, 8 IFB/Mic, 16 remotes and 16 utility ports.
+//! - The default is the venues' matrix: 150 productions (9600 ports). Production n is venue n (venues.rs).
+//! - `classic` is the matrix of MicroCOM II: 2048 ports in 32 productions.
+//!
+//! Why (user, 2026-12-12): "call it a nice 150 places". Why a separate file: the port numbers and names are one job.
+//! The engine, the routing, the config and the demo use them.
 
 use serde_json::{json, Value};
 
+/// One section of a production: its port kind, its number of ports and its label. Why: the ports get kinds and names from it.
 pub struct Section {
     pub kind: &'static str,
     pub count: i64,
     pub label: &'static str,
 }
 
+/// One port of the matrix: global id, production, local bus number, kind and label. Why: replies name each port.
 #[derive(Clone, Debug)]
 pub struct Port {
     pub gid: i64,
@@ -20,6 +27,7 @@ pub struct Port {
     pub label: String,
 }
 
+/// The shape of the matrix and the list of all its ports. Why: all the engine's port numbers come from it.
 pub struct Profile {
     pub name: &'static str,
     pub prefix: &'static str,
@@ -29,18 +37,20 @@ pub struct Profile {
     pub sections: Vec<Section>,
     pub mcom_size: i64,
     pub tcp_base: i64,
-    /// the productions are the venues (venues.rs), else the classic demo's PROD01 …
+    /// True: the productions are the venues (venues.rs). False: the productions are the classic demo's PROD01 …
     pub venues: bool,
     pub port_list: Vec<Port>,
 }
 
-/// productions in the venues' matrix
+/// The number of productions in the venues' matrix. Why: the user asked for 150 places.
 pub const VENUE_PRODUCTIONS: i64 = 150;
 
+/// Gives a number with 2 digits (`07`). Why: production and port names use 2 digits.
 pub fn pad2(n: i64) -> String {
     format!("{n:02}")
 }
 
+/// Gives a number with 3 digits (`007`). Why: some names in the replies use 3 digits.
 pub fn pad3(n: i64) -> String {
     format!("{n:03}")
 }
@@ -52,16 +62,17 @@ impl Default for Profile {
 }
 
 impl Profile {
-    /// The default profile: the venues' matrix, 150 productions of 64.
+    /// Gives the default profile: the venues' matrix, 150 productions of 64 ports. Why: the Tap runs the venues.
     pub fn new() -> Self {
         Self::build("WBS virtual MicroCOM II venues", VENUE_PRODUCTIONS * 64, true)
     }
 
-    /// MicroCOM II's own: 2048 ports in 32 productions (the classic demo; the parity traces).
+    /// Gives the profile of MicroCOM II: 2048 ports in 32 productions. Why: the classic demo and the parity traces use it.
     pub fn classic() -> Self {
         Self::build("WBS virtual MicroCOM II", 2048, false)
     }
 
+    /// Makes a profile and its port list. Why: `new` and `classic` differ only in name, size and venues.
     fn build(name: &'static str, ports: i64, venues: bool) -> Self {
         let sections = vec![
             Section { kind: "panel", count: 24, label: "PNL" },
@@ -102,10 +113,12 @@ impl Profile {
         p
     }
 
+    /// Gives the name of production `f` (0-based), for example `PROD01`. Why: port labels and replies use it.
     pub fn fname(&self, f: i64) -> String {
         format!("{}{}", self.prefix, pad2(f + 1))
     }
 
+    /// Gives the port with global id `gid`, or an error when it is out of range. Why: each message names ports by id.
     pub fn port(&self, gid: i64) -> Result<&Port, String> {
         if !(1..=self.ports).contains(&gid) {
             return Err(format!("port {gid} out of range 1..{}", self.ports));
@@ -113,7 +126,8 @@ impl Profile {
         Ok(&self.port_list[(gid - 1) as usize])
     }
 
-    /// Global port for a MicroCOM bus number in a facility (None if outside the slice).
+    /// Gives the global port of a MicroCOM bus number in a production, or None outside the slice.
+    /// Why: the config stores local bus numbers, and the routes use global ports.
     pub fn gid(&self, facility: i64, local: i64) -> Option<i64> {
         if (1..=self.slice).contains(&local) && facility >= 0 && facility < self.facilities as i64 {
             Some(facility * self.slice + local)
@@ -122,13 +136,14 @@ impl Profile {
         }
     }
 
+    /// Gives the profile as JSON for the hello message. Why: the clients size their screens from it.
     pub fn describe(&self) -> Value {
         let sections: Vec<Value> =
             self.sections.iter().map(|s| json!({"kind": s.kind, "count": s.count, "label": s.label})).collect();
         let mut d = json!({"name": self.name, "facilityPrefix": self.prefix, "ports": self.ports, "slice": self.slice,
             "facilities": self.facilities, "sections": sections, "mcomSize": self.mcom_size, "tcpBase": self.tcp_base});
         if self.venues {
-            d["venues"] = json!(true); // the classic profile describes itself as it always did
+            d["venues"] = json!(true); // The classic profile keeps its old description.
         }
         d
     }

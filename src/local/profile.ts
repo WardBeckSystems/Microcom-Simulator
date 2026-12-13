@@ -1,14 +1,24 @@
-// How the matrix is sliced into virtual facilities (port of mcommatrix/profile.py; rust/src/profile.rs). The default
-// is the venues' matrix, 150 productions of 64 (production n venue n, venues.ts); CLASSIC_PROFILE MicroCOM II's 2048.
+/**
+ * The profile: how the matrix is cut into virtual productions (facilities). The port of mcommatrix/profile.py; the
+ * Rust copy is rust/src/profile.rs.
+ *
+ * - The default is the venues' matrix: 150 productions of 64 ports. Production n is venue n (venues.ts).
+ * - CLASSIC_PROFILE is the matrix of MicroCOM II: 2048 ports.
+ *
+ * Why a separate file: the port numbers and names are one job. The engine, the routing and the demo use them.
+ */
 
+/** One section of a production: port kind, number of ports, label. */
 export interface Section { kind: string; count: number; label: string }
+/** The settings of a profile, as JSON. Why: a page can give its own profile. */
 export interface ProfileRaw {
   name: string; facilityPrefix: string; ports: number; slice: number; sections: Section[];
   mcomSize: number; tcpBase: number; httpPort: number;
-  /** the productions are the venues (venues.ts), else the classic demo's PROD01 … */
+  /** True: the productions are the venues (venues.ts). False: the productions are the classic demo's PROD01 … */
   venues?: boolean;
 }
 
+/** The profile of MicroCOM II: 2048 ports in 32 productions. Why: the classic demo and the parity traces use it. */
 export const CLASSIC_PROFILE: ProfileRaw = {
   name: 'WBS virtual MicroCOM II',
   facilityPrefix: 'PROD',
@@ -26,14 +36,17 @@ export const CLASSIC_PROFILE: ProfileRaw = {
   venues: false,
 };
 
-/** productions in the venues' matrix */
+/** The number of productions in the venues' matrix. Why: the user asked for 150 places. */
 export const VENUE_PRODUCTIONS = 150;
+/** The default profile: the venues' matrix. */
 export const DEFAULT_PROFILE: ProfileRaw = {
   ...CLASSIC_PROFILE, name: 'WBS virtual MicroCOM II venues', ports: VENUE_PRODUCTIONS * 64, venues: true,
 };
 
+/** One port: global id, production, local bus number, kind and label. */
 export interface Port { gid: number; facility: number; local: number; kind: string; label: string }
 
+/** The shape of the matrix and the list of all its ports. Why: all the engine's port numbers come from it. */
 export class Profile {
   readonly raw: ProfileRaw;
   readonly ports: number;
@@ -46,6 +59,7 @@ export class Profile {
   readonly venues: boolean;
   readonly portList: Port[] = [];
 
+  /** Makes the profile from `raw` over the default, and its port list. Throws when the sections do not fit the slice. */
   constructor(raw: Partial<ProfileRaw> = {}) {
     const r = this.raw = { ...DEFAULT_PROFILE, ...raw };
     this.ports = r.ports;
@@ -69,19 +83,22 @@ export class Profile {
     }
   }
 
+  /** Gives the name of production `f` (0-based), for example `PROD01`. */
   fname(f: number): string { return `${this.prefix}${pad2(f + 1)}`; }
 
+  /** Gives the port with global id `gid`. Throws when it is out of range. */
   port(gid: number): Port {
     if (!(gid >= 1 && gid <= this.ports)) throw new Error(`port ${gid} out of range 1..${this.ports}`);
     return this.portList[gid - 1];
   }
 
-  /** Global port for a MicroCOM bus number in a facility (null if outside the slice). */
+  /** Gives the global port of a MicroCOM bus number in a production (null outside the slice). */
   gid(facility: number, local: number): number | null {
     if (local >= 1 && local <= this.slice && facility >= 0 && facility < this.facilities) return facility * this.slice + local;
     return null;
   }
 
+  /** Gives the profile as JSON for the hello message. Why: the clients size their screens from it. */
   describe() {
     return { name: this.raw.name, facilityPrefix: this.prefix, ports: this.ports, slice: this.slice,
       facilities: this.facilities, sections: this.raw.sections, mcomSize: this.mcomSize, tcpBase: this.tcpBase,
@@ -89,5 +106,7 @@ export class Profile {
   }
 }
 
+/** Gives a number with 2 digits. */
 export const pad2 = (n: number) => String(n).padStart(2, '0');
+/** Gives a number with 3 digits. */
 export const pad3 = (n: number) => String(n).padStart(3, '0');
