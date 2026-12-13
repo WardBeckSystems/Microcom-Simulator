@@ -33,6 +33,9 @@ pub const SUB_MIC: i64 = 33;
 pub const AUX: i64 = 34;
 /// The source of SUB MIC and AUX: the descending sweep of the Bit Spitter (SWEEP DN). Why: the inputs need a test source.
 pub const INPUT_SOURCE: &str = "SWEEP DN";
+/// The Bit Spitter pattern of SWEEP DN (apps/mxl/src/spitters.rs `PATTERNS`). Why: the mix of an active venue
+/// subscribes SUB MIC and AUX to this flow (`mix::feeds`, Tap #17).
+pub const SWEEP_PATTERN: &str = "sweepdown";
 /// The key of the venue with MASTER CONTROL on panel 1. Why: MASTER CONTROL picks the venue that it controls
 /// (`Engine::set_mcr_venue`).
 pub const MASTER_CONTROL: &str = "mastercontrol";

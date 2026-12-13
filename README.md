@@ -71,7 +71,7 @@ The Tap carries the WebSocket messages of the simulator over HTTP:
 | `POST /api/microcom/send` | `{"id": n, "data": msg}` | `{"msgs": [direct reply?, ...queued broadcasts]}` |
 | `GET /api/microcom/poll` | `?id=n` | `{"msgs": [...queued broadcasts]}` |
 | `POST /api/microcom/close` | `{"id": n}` | `{"ok": true}` |
-| `GET /api/microcom` | | `{"ok", "ports", "productions", "slice", "clients", "routes", "active", "proto"}` |
+| `GET /api/microcom` | | `{"ok", "ports", "productions", "slice", "clients", "routes", "active", "proto", "dsp"}`; `dsp` = `{"venues", "prepared", "budget", "dests"}`: the venues that hold a DSP chunk |
 
 - The engine drops a connection that gets no poll and no send for 150 s. After that, the API gives 404: open a new
   connection.
@@ -96,6 +96,8 @@ Each file has one job. The module comment at the top of each file gives the deta
 | `rust/src/host.rs` | The front door: requests, panel views, storage, the operator connections and their queues |
 | `rust/src/engine.rs` | The matrix state and each change of it |
 | `rust/src/views.rs` | The views of the state: snapshot, station view, the JSON of each part |
+| `rust/src/chunks.rs` | The DSP chunks: a visited venue asks for one, an idle venue gives it back, the pool grows by 1.5 (Tap #17) |
+| `rust/src/mix.rs` | The intercom mix: crosspoint gains of the active venues, the mix of one block, SUB MIC/AUX fed by SWEEP DN (Tap #17) |
 | `rust/src/routing.rs` | The crosspoint routing: routes and relays from the configuration and the live keys |
 | `rust/src/config.rs` | The MicroCOM II configuration of one production and its JSON |
 | `rust/src/profile.rs` | How the matrix is cut into productions; the port list |

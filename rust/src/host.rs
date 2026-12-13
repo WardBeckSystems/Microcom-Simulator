@@ -493,7 +493,14 @@ impl Host {
         let (routes, active) = counts(&self.engine);
         json!({"ok": true, "ports": self.engine.profile.ports, "productions": self.engine.profile.facilities,
             "slice": self.engine.profile.slice, "clients": self.conns.len(), "routes": routes, "active": active,
-            "proto": PROTOCOL})
+            "proto": PROTOCOL, "dsp": self.dsp()})
+    }
+
+    /// Gives the DSP chunks: the active venues (0-based), the chunks prepared, the budget, and the mix's destinations.
+    /// Why: GET /api/microcom shows what the intercom spends (Tap #17); a fresh Tap shows no venue.
+    pub fn dsp(&self) -> Value {
+        let c = &self.engine.chunks;
+        json!({"venues": c.in_use(), "prepared": c.prepared(), "budget": c.budget(), "dests": self.engine.mix.dests.len()})
     }
 }
 
@@ -534,6 +541,25 @@ mod tests {
         assert_eq!(msgs[1]["state"]["facilities"].as_array().unwrap().len(), 150);
         assert_eq!(h.poll(id).unwrap(), Vec::<Value>::new());
         assert_eq!(h.status()["clients"], 1);
+    }
+
+    /// Tap #17: a fresh Tap spends no DSP on the intercom; a key press asks for its venue's chunk and puts the route in
+    /// the mix; SUB MIC and AUX are fed but routed nowhere.
+    #[test]
+    fn dsp_only_for_a_visited_venue() {
+        let mut h = host();
+        assert_eq!(h.status()["dsp"], json!({"venues": [], "prepared": 0, "budget": 150, "dests": 0}));
+        let (a, _) = h.open();
+        h.send(a, &json!({"t": "key", "gid": 1, "slot": 0, "action": "toggle"})).unwrap();
+        let dsp = h.status()["dsp"].clone();
+        assert_eq!((dsp["venues"].clone(), dsp["prepared"].clone()), (json!([0]), json!(2)));
+        let e = &h.engine;
+        let fed: Vec<i64> = e.mix.dests.iter().map(|d| d.gid).collect();
+        assert!(!fed.is_empty(), "the key's route is in the mix");
+        assert!(fed.iter().all(|&g| e.profile.port(g).unwrap().facility == 0), "only the visited venue");
+        let inputs: Vec<i64> = crate::mix::feeds(&e.profile, &e.chunks).iter().map(|f| f.0).collect();
+        assert_eq!(inputs, [crate::venues::SUB_MIC, crate::venues::AUX]);
+        assert!(e.mix.dests.iter().all(|d| d.sources.iter().all(|s| !inputs.contains(&s.0))), "SUB MIC and AUX go nowhere");
     }
 
     #[test]

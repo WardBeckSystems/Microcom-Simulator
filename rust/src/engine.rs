@@ -7,8 +7,10 @@
 //! Why a separate file: the state and its changes are one job. It is the Rust copy of src/local/engine.ts.
 //! `host.rs` calls it for each request and each tick.
 
+use crate::chunks::{Chunks, Claim};
 use crate::config::FacilityConfig;
 use crate::js::{norm, py_int_key, py_str};
+use crate::mix::MixTable;
 use crate::profile::{pad2, Profile};
 use crate::routing::{compute, Active, ExtKey, Relays, Routes};
 use serde_json::{json, Map, Value};
@@ -91,6 +93,10 @@ pub struct Engine {
     /// The productions whose saved state changed since the host last made its patch (Microcom-Simulator#1).
     /// Why: the save makes the patch again for these productions only, not for all 150.
     pub changed: BTreeSet<usize>,
+    /// The venues that hold a DSP chunk (Tap #17). Why: only a visited venue costs DSP.
+    pub chunks: Chunks,
+    /// The crosspoint gains of the active venues, made again after each change (Tap #17). Why: the mix engine reads it.
+    pub mix: MixTable,
 }
 
 /// Gives a JSON object, or an empty object. Why: saved state can omit a field.
@@ -154,6 +160,8 @@ impl Engine {
             dirty_config: false,
             save_due: 0.0,
             changed: BTreeSet::new(),
+            chunks: Chunks::new(n),
+            mix: MixTable::default(),
         };
         if let Some(s) = state {
             e.load(s);
@@ -245,6 +253,7 @@ impl Engine {
             return Err(format!("production {f} out of range 0..{}", self.facilities.len() - 1));
         }
         let mcr = self.profile.gid(mc as i64, 1).ok_or("no MASTER CONTROL panel")?;
+        self.visit(f as usize);
         let keys = crate::demo::mcr_keys(&self.profile, &self.facilities, f as usize);
         self.set_ext_keys(mcr, keys)?;
         let mut cur = self.fac_meta.get(&(mc as i64)).cloned().unwrap_or_default();
@@ -302,6 +311,7 @@ impl Engine {
     /// Runs one ticker step (each 0.15 s). It collects the state broadcasts. Gives true when a save is due now.
     /// Why: `Host::tick` calls it.
     pub fn tick(&mut self) -> bool {
+        self.release_idle(now());
         if self.flush() {
             self.save_due = now() + SAVE_DELAY_S;
         }
@@ -321,6 +331,9 @@ impl Engine {
     /// Presses, latches or releases key `slot` of panel `gid`. Why: the `key` request of a panel or of the screen.
     pub fn key(&mut self, gid: i64, slot: i64, action: &str) -> Result<(), String> {
         let p = self.profile.port(gid)?.clone();
+        if action != "release" {
+            self.visit(p.facility);
+        }
         let k = (gid, slot);
         let before = self.active.contains_key(&k);
         match action {
@@ -358,6 +371,31 @@ impl Engine {
             }
             self.log("xt", &format!("external trigger XT{} {}", pad2(n), if on { "ON" } else { "off" }), Some(f));
             self.recompute(true);
+        }
+    }
+
+    // ---- DSP chunks (Tap #17) -----------------------------------------------------------------
+    /// Marks production `f` as visited: it asks for its DSP chunk, or marks it used. A refused claim logs a fault.
+    /// Why (user): "If the user visits the venue it 'ask for a chunk of dsp'"; a key press or a MASTER CONTROL pick is a visit.
+    pub fn visit(&mut self, f: usize) {
+        let had = self.chunks.holds(f);
+        match self.chunks.claim(f, now()) {
+            Claim::Granted if !had => self.mix = MixTable::build(&self.profile, &self.routes, &self.chunks),
+            Claim::Granted => {}
+            Claim::Refused => {
+                let text = format!("{}: no DSP for the intercom (budget of {} venues spent)", self.profile.fname(f as i64), self.chunks.budget());
+                self.log("fault", &text, Some(f as i64));
+            }
+        }
+    }
+
+    /// Gives back the DSP chunks of the venues with no live key for `chunks::IDLE_S` at time `t`. Their config stays.
+    /// Why: an idle venue must not hold DSP; a venue with a key down is never taken.
+    pub fn release_idle(&mut self, t: f64) {
+        let slice = self.profile.slice;
+        let live: HashSet<usize> = self.active.keys().map(|(g, _)| ((g - 1) / slice) as usize).collect();
+        if !self.chunks.release_idle(t, |f| live.contains(&f)).is_empty() {
+            self.mix = MixTable::build(&self.profile, &self.routes, &self.chunks);
         }
     }
 
@@ -544,6 +582,7 @@ impl Engine {
         }
         self.routes = routes;
         self.relays = relays;
+        self.mix = MixTable::build(&self.profile, &self.routes, &self.chunks);
         let msg = json!({"t": "routes", "routes": self.routes_json(), "relays": self.relay_json(),
             "active": self.active_json(), "xt": self.xt_json(), "talent": self.talent_json()});
         self.publish(msg);

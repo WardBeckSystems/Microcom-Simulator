@@ -12,24 +12,27 @@
 //! POST /api/microcom/send  {"id": n, "data": msg} {"msgs": [direct reply?, ...queued broadcasts]}
 //! GET  /api/microcom/poll?id=n                    {"msgs": [...queued broadcasts]}
 //! POST /api/microcom/close {"id": n}              {"ok": true}
-//! GET  /api/microcom                              {"ok", "ports", "productions", "slice", "clients", "routes", "active", "proto"}
+//! GET  /api/microcom                              {"ok", "ports", "productions", "slice", "clients", "routes", "active", "proto", "dsp"}
 //!
 //! - The engine drops a connection that gets no poll and no send for 150 s. After that, the API gives 404: open a
 //!   new connection.
 //! - The Tap engine does not do these items. It answers {"t": "error", "message": "not in the Tap engine"}: intercom
-//!   audio, proximity, said-history and clips, the serial FacilityLink (MCOM.EXE), MCOM setup import, panel links.
+//!   audio (the mix table of the visited venues is made, `mix.rs` + `chunks.rs`, but no flow carries it yet: Tap #17),
+//!   proximity, said-history and clips, the serial FacilityLink (MCOM.EXE), MCOM setup import, panel links.
 //! - The engine keeps its state in microcom.json beside the log. The file holds only the changes from the venues'
 //!   programming. The engine builds the venues' programming again at each start.
 //!
 //! Why (user, 2026-12-12): "all the panels for all the events and the turrets always defined in the space … call it a
 //! nice 150 places". The INTERCOM tab of the XTM needs a matrix engine that runs with no browser open.
 
+pub mod chunks;
 pub mod config;
 pub mod demo;
 pub mod diff;
 pub mod engine;
 pub mod host;
 pub mod js;
+pub mod mix;
 pub mod omap;
 pub mod people;
 pub mod plugin;
