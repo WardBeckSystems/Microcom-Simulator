@@ -261,6 +261,8 @@ fn sweep_from_tap() -> Option<(String, usize)> {
 ///
 /// Why: one thread for every active venue (not one per venue), on the TAI sample clock as the router.
 fn run() {
+    // Real-time first: a 1 ms loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
+    let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
     let dropouts = wbs_rackio::dropouts::counter("microcom-mix");
     let mut sc = Scratch::default();
     let mut next = 0u64;
