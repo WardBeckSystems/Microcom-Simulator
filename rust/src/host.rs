@@ -19,6 +19,8 @@ use crate::stable;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The version of the message set, sent in 'hello' (PROTOCOL in the simulator's src/matrix/types.ts).
@@ -118,6 +120,45 @@ pub struct Host {
     base: Value,
     /// The venue keys of the productions, in order (stable.rs). Why: `saved` keys the state with the same list.
     venue_keys: Vec<String>,
+    /// The key of each production: its venue, or "spare.<n>" (stable.rs `production_keys`).
+    prod_keys: Vec<String>,
+    /// `base` in one part for each production (stable.rs `split`). Why: a changed production is compared with its part.
+    base_parts: Vec<Value>,
+    /// The patch of each production against its part, or None when it has no change (Microcom-Simulator#1).
+    /// Why: a save makes the patch again only for the productions that changed (`Engine::changed`).
+    patches: Vec<Option<Value>>,
+}
+
+/// A save to write: the text of microcom.json, its path and its order number. Why: the ticker writes it after it lets
+/// go of the engine lock, so that the disk does not stop the engine (Microcom-Simulator#1).
+pub struct SaveJob {
+    path: PathBuf,
+    text: String,
+    seq: u64,
+}
+
+/// The order number of the last save job made. Why: a late write of an older job must not replace a newer file.
+static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
+/// The order number of the last job written, for each path. Why: `SaveJob::write` writes only newer jobs.
+static WRITTEN: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+
+impl SaveJob {
+    /// Writes microcom.json: a new file, then a rename into place. A job older than the last written job is dropped.
+    /// Why: a crash during the write must not destroy the old file, and two writes must not run at the same time.
+    pub fn write(self) {
+        let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+        if written.get(&self.path).is_some_and(|&s| s > self.seq) {
+            return;
+        }
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        match std::fs::write(&tmp, &self.text).and_then(|_| std::fs::rename(&tmp, &self.path)) {
+            Ok(()) => drop(written.insert(self.path, self.seq)),
+            Err(e) => wbs_log::warn("microcom", &format!("could not save {}: {e}", self.path.display())),
+        }
+    }
 }
 
 /// The name of the base of the patch in microcom.json: this version of the venues' programming.
@@ -192,9 +233,25 @@ impl Host {
             engine.log("config", "venue programming loaded for every production", None);
         }
         engine.recompute(false);
-        let mut host = Host { engine, store, conns: BTreeMap::new(), next_id: 1, base, venue_keys };
+        engine.changed_all();
+        let prod_keys = stable::production_keys(n, &venue_keys);
+        let base_parts = stable::split(&base, &prod_keys);
+        let mut host = Host {
+            engine,
+            store,
+            conns: BTreeMap::new(),
+            next_id: 1,
+            base,
+            venue_keys,
+            prod_keys,
+            base_parts,
+            patches: vec![None; n],
+        };
         if fresh || convert {
             host.save();
+        } else {
+            // The first patch of all productions, at start: later saves make it again only for changed productions.
+            host.saved();
         }
         let p = &host.engine.profile;
         let text = format!(
@@ -207,25 +264,39 @@ impl Host {
     }
 
     /// Gives the changes from the venues' programming (microcom.json, the .WBS): {"base", "layout", "patch"}, keyed by
-    /// venue (stable.rs).
+    /// venue (stable.rs). It makes the patch again only for the productions that changed since the last call
+    /// (`Engine::changed`), and keeps the patch of the others (Microcom-Simulator#1: the whole diff took ~300 ms).
     /// Why: `save` writes it, and the whole-console .WBS file holds it.
-    pub fn saved(&self) -> Value {
+    pub fn saved(&mut self) -> Value {
+        let slice = self.engine.profile.slice;
+        for f in std::mem::take(&mut self.engine.changed) {
+            let (Some(part), Some(slot)) = (self.base_parts.get(f), self.patches.get_mut(f)) else { continue };
+            let now = stable::keyed_production(&self.engine.production_state(f), f, &self.prod_keys, slice);
+            *slot = diff::diff(&now, part);
+        }
+        let patch = diff::merge(self.patches.iter().flatten());
+        json!({"base": BASE, "layout": stable::LAYOUT, "patch": patch})
+    }
+
+    /// Gives the same as `saved`, from the whole state at once. Why: the tests check `saved` against it.
+    pub fn saved_full(&self) -> Value {
         let now = stable::keyed(&self.engine.state(), &self.venue_keys, self.engine.profile.slice);
         let patch = diff::diff(&now, &self.base).unwrap_or(json!({}));
         json!({"base": BASE, "layout": stable::LAYOUT, "patch": patch})
     }
 
-    /// Saves the changes to microcom.json. It writes a new file, then renames it into place.
-    /// Why: a crash during the write must not destroy the old file.
-    pub fn save(&self) {
-        let Some(path) = &self.store else { return };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = path.with_extension("json.tmp");
+    /// Gives the save of the changes to microcom.json, to write with `SaveJob::write` (None: no state file).
+    /// Why: the ticker writes it after it lets go of the engine lock.
+    pub fn save_job(&mut self) -> Option<SaveJob> {
+        let path = self.store.clone()?;
         let text = serde_json::to_string(&self.saved()).unwrap_or_default();
-        if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)) {
-            wbs_log::warn("microcom", &format!("could not save {}: {e}", path.display()));
+        Some(SaveJob { path, text, seq: SAVE_SEQ.fetch_add(1, Ordering::Relaxed) + 1 })
+    }
+
+    /// Saves the changes to microcom.json at once. Why: the start and the tests save while they hold the engine.
+    pub fn save(&mut self) {
+        if let Some(job) = self.save_job() {
+            job.write();
         }
     }
 
@@ -335,13 +406,20 @@ impl Host {
     }
 
     /// Runs one tick (150 ms): configuration broadcasts, the delayed save, and the drop of idle connections.
-    /// Why: `lib.rs` calls it from the ticker thread.
-    pub fn tick(&mut self) {
-        if self.engine.tick() {
-            self.save();
-        }
+    /// It gives the save that is due, to write after the engine lock is let go.
+    /// Why: `lib.rs` calls it from the ticker thread; the disk must not hold the engine lock (Microcom-Simulator#1).
+    pub fn tick_job(&mut self) -> Option<SaveJob> {
+        let job = if self.engine.tick() { self.save_job() } else { None };
         self.distribute();
         self.conns.retain(|_, c| c.seen.elapsed() < IDLE);
+        job
+    }
+
+    /// Runs one tick and writes the save that is due at once. Why: the tests tick with no ticker thread.
+    pub fn tick(&mut self) {
+        if let Some(job) = self.tick_job() {
+            job.write();
+        }
     }
 
     // ---- Operator connections over HTTP -------------------------------------------------------
@@ -525,7 +603,7 @@ mod tests {
 
     #[test]
     fn productions_are_the_venues() {
-        let h = host();
+        let mut h = host();
         let e = &h.engine;
         let vs = crate::venues::all();
         assert!(vs.len() > 100 && vs.len() <= 150, "{} venues", vs.len());
@@ -627,7 +705,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let classic = Host::with_profile(None, Profile::classic()).engine.state();
         std::fs::write(&path, classic.to_string()).unwrap();
-        let h = Host::new(Some(path.clone()));
+        let mut h = Host::new(Some(path.clone()));
         let aside: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("microcom.classic.json")).unwrap()).unwrap();
         assert_eq!(aside, classic, "the old file is kept whole for a manual recovery");
         assert_eq!(h.saved(), json!({"base": BASE, "layout": "venue", "patch": {}}), "the venues start clean");
@@ -685,6 +763,77 @@ mod tests {
             "the form of the venues' programming changed. Bump BASE in rust/src/host.rs and src/local/host.ts, \
              then set BASE_SHAPE to the new hash. The shape:\n{text}"
         );
+    }
+
+    #[test]
+    fn the_patch_per_production_is_the_whole_patch() {
+        // Microcom-Simulator#1: `saved` makes the patch again only for changed productions. After each kind of change,
+        // it must equal the patch of the whole state.
+        let mut h = host();
+        let mc = crate::venues::master_control().unwrap() as i64;
+        let edits = [
+            json!({"t": "setcfg", "facility": 2, "changes": {"mnemonic": {"13": "XPT1"}, "keys": {"1": [[2, 3]]}}}),
+            json!({"t": "meta", "gid": 7, "meta": {"name": "Pat Q", "location": {"seat": "4"}}}),
+            json!({"t": "meta", "gid": 7, "meta": {"name": ""}}),
+            json!({"t": "facmeta", "facility": 149, "meta": {"name": "LAST"}}),
+            json!({"t": "panelmodel", "gid": 3, "model": "M7864"}),
+            json!({"t": "panelmodel", "gid": 3, "model": null}),
+            json!({"t": "extkeys", "gid": 2 * 64 + 2, "keys": [{"label": "TEST", "targets": [1], "talk": true}]}),
+            json!({"t": "talent", "gid": 2 * 64 + 25, "mic": false}),
+            json!({"t": "mcrvenue", "facility": 6}),
+            json!({"t": "mcrvenue", "facility": 0}),
+            json!({"t": "setcfg", "facility": 5, "changes": {"mnemonic": {"13": "OK"}, "bogus": 1}}),
+        ];
+        for m in &edits {
+            h.request(m);
+            assert_eq!(h.saved(), h.saved_full(), "after {m}");
+        }
+        assert_eq!(h.engine.fac_meta[&mc]["controls"], 0);
+        assert!(h.engine.changed.is_empty(), "saved() took the changed productions");
+        // A load marks every production.
+        let state = h.engine.state();
+        h.engine.load(&state);
+        assert_eq!(h.engine.changed.len(), 150);
+        assert_eq!(h.saved(), h.saved_full());
+    }
+
+    /// Gives the time of `f` in milliseconds and its result. Why: the bench prints each time.
+    fn timed<T>(f: impl FnOnce() -> T) -> (f64, T) {
+        let t = Instant::now();
+        let r = f();
+        (t.elapsed().as_secs_f64() * 1000.0, r)
+    }
+
+    #[test]
+    #[ignore = "a bench: cargo test -p wbs-microcom --release -- --ignored --nocapture"]
+    fn bench_venues_matrix() {
+        // Microcom-Simulator#1: the sizes and times at 150 productions.
+        let (t_new, mut h) = timed(|| Host::new(Some(std::env::temp_dir().join("wbs-microcom-bench/microcom.json"))));
+        let (t_snap, snap) = timed(|| h.engine.snapshot().to_string());
+        let (t_state, _) = timed(|| h.engine.state());
+        let (t_full, _) = timed(|| h.saved_full());
+        h.request(&json!({"t": "setcfg", "facility": 3, "changes": {"mnemonic": {"13": "NEW1"}}}));
+        let (t_saved, _) = timed(|| h.saved());
+        h.request(&json!({"t": "meta", "gid": 3 * 64 + 5, "meta": {"name": "Pat Q"}}));
+        h.tick();
+        h.engine.save_due = 1.0;
+        let (t_tick, job) = timed(|| h.tick_job());
+        let (id, _) = h.open();
+        h.send(id, &json!({"t": "setcfg", "facility": 4, "changes": {"mnemonic": {"13": "NEW2"}}})).unwrap();
+        h.tick();
+        let sent: usize = h.poll(id).unwrap().iter().map(|m| m.to_string().len()).sum();
+        println!(
+            "new {t_new:.0} ms | snapshot {} kB in {t_snap:.0} ms | state {t_state:.0} ms | full diff {t_full:.0} ms | \
+             saved after one edit {t_saved:.1} ms | tick with the save under the lock {t_tick:.1} ms (job: {}) | \
+             broadcast after one edit {} kB",
+            snap.len() / 1000,
+            job.is_some(),
+            sent / 1000
+        );
+        assert!(job.is_some(), "a save was due");
+        assert!(t_saved < 20.0, "saved() after one edit takes {t_saved:.1} ms");
+        assert!(t_tick < 20.0, "the tick holds the lock {t_tick:.1} ms");
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("wbs-microcom-bench"));
     }
 
     #[test]

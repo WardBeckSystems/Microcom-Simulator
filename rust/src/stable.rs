@@ -73,6 +73,44 @@ pub fn keyed(state: &Value, venues: &[String], slice: i64) -> Value {
     s
 }
 
+/// Gives the saved state of one production (`Engine::production_state`) keyed by venue, as `keyed` gives it for the
+/// whole state. `keys` are the production keys (`production_keys`).
+/// Why: the host makes the patch of one changed production from it (Microcom-Simulator#1).
+pub fn keyed_production(part: &Value, f: usize, keys: &[String], slice: i64) -> Value {
+    let mut s = part.clone();
+    if let Some(k) = keys.get(f) {
+        s["facilities"] = Value::Object(Map::from_iter([(k.clone(), part.get("facilities").cloned().unwrap_or(Value::Null))]));
+    }
+    rename(&mut s, "facMeta", |k| keys.get(k.parse::<usize>().ok()?).cloned());
+    for field in BY_PORT {
+        rename(&mut s, field, |k| port_key(keys, slice, k.parse().ok()?));
+    }
+    s
+}
+
+/// Splits a state keyed by venue into one part for each production of `keys`: each part has every field of the state,
+/// with only the entries of its production. A key of no production is left out.
+/// Why: the host keeps the venues' programming in parts, to compare one changed production with its own part.
+pub fn split(state: &Value, keys: &[String]) -> Vec<Value> {
+    let index: HashMap<&str, usize> = keys.iter().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
+    let mut parts: Vec<Map<String, Value>> = vec![Map::new(); keys.len()];
+    for (field, v) in state.as_object().into_iter().flatten() {
+        for p in parts.iter_mut() {
+            p.insert(field.clone(), Value::Object(Map::new()));
+        }
+        let by_port = BY_PORT.contains(&field.as_str());
+        for (k, x) in v.as_object().into_iter().flatten() {
+            let prod = if by_port { k.rsplit_once('/').map(|(p, _)| p) } else { Some(k.as_str()) };
+            if let Some(&i) = prod.and_then(|p| index.get(p)) {
+                if let Some(Value::Object(o)) = parts[i].get_mut(field) {
+                    o.insert(k.clone(), x.clone());
+                }
+            }
+        }
+    }
+    parts.into_iter().map(Value::Object).collect()
+}
+
 /// Gives the state with `n` productions for the venue list `venues` again. A key with no production here is left out.
 /// Why: it undoes `keyed` after the patch is applied, also when the venue list changed in between.
 pub fn listed(state: &Value, venues: &[String], slice: i64, n: usize) -> Value {

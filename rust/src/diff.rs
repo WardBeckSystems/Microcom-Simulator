@@ -66,6 +66,24 @@ pub fn apply(base: &Value, patch: &Value) -> Value {
     }
 }
 
+/// Gives one patch from patches of disjoint parts of a state: the entries of each top-level field are put together.
+/// Why: the host keeps one patch for each production (Microcom-Simulator#1). A save puts them together, and the result
+/// is the patch of the whole state.
+pub fn merge<'a>(patches: impl IntoIterator<Item = &'a Value>) -> Value {
+    let mut out = Map::new();
+    for p in patches {
+        for (field, v) in p.as_object().into_iter().flatten() {
+            match (out.get_mut(field), v) {
+                (Some(Value::Object(o)), Value::Object(x)) => o.extend(x.iter().map(|(k, v)| (k.clone(), v.clone()))),
+                _ => {
+                    out.insert(field.clone(), v.clone());
+                }
+            }
+        }
+    }
+    Value::Object(out)
+}
+
 /// Gives the state with `facilities` as {"<index>": facility}.
 ///
 /// Why: a change in one production then gives a patch for that production only, not the whole list.

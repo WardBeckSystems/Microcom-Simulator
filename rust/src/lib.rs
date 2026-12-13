@@ -86,7 +86,11 @@ pub fn start() {
         .name("microcom".into())
         .spawn(|| loop {
             std::thread::sleep(TICK);
-            host().tick();
+            // The lock goes at the end of this statement; the file is written after it (Microcom-Simulator#1).
+            let job = host().tick_job();
+            if let Some(job) = job {
+                job.write();
+            }
         })
         .ok();
 }

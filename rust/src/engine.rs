@@ -12,7 +12,7 @@ use crate::js::{norm, py_int_key, py_str};
 use crate::profile::{pad2, Profile};
 use crate::routing::{compute, Active, ExtKey, Relays, Routes};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Gives the number of keys of a matrix panel model. Why: `set_panel_model` and the station view need it.
@@ -88,6 +88,9 @@ pub struct Engine {
     pub outbox: Vec<Value>,
     dirty_config: bool,
     pub save_due: f64,
+    /// The productions whose saved state changed since the host last made its patch (Microcom-Simulator#1).
+    /// Why: the save makes the patch again for these productions only, not for all 150.
+    pub changed: BTreeSet<usize>,
 }
 
 /// Gives a JSON object, or an empty object. Why: saved state can omit a field.
@@ -150,6 +153,7 @@ impl Engine {
             outbox: Vec::new(),
             dirty_config: false,
             save_due: 0.0,
+            changed: BTreeSet::new(),
         };
         if let Some(s) = state {
             e.load(s);
@@ -173,6 +177,45 @@ impl Engine {
         self.panel_models = int_map(d.get("panelModels"), |v| v.as_str().map(String::from));
         self.meta = int_map(d.get("meta"), |v| v.as_object().cloned());
         self.fac_meta = int_map(d.get("facMeta"), |v| v.as_object().cloned());
+        self.changed_all();
+    }
+
+    /// Marks production `f` as changed for the save. Why: the save makes the patch again only for marked productions.
+    pub fn changed_production(&mut self, f: usize) {
+        self.changed.insert(f);
+    }
+
+    /// Marks the production of port `gid` as changed for the save. Why: the port maps (people, keys) are saved by port.
+    fn changed_port(&mut self, gid: i64) {
+        if let Ok(p) = self.profile.port(gid) {
+            let f = p.facility;
+            self.changed.insert(f);
+        }
+    }
+
+    /// Marks every production as changed for the save. Why: a load replaces the whole state.
+    pub fn changed_all(&mut self) {
+        self.changed.extend(0..self.facilities.len());
+    }
+
+    /// Gives the saved state of production `f` alone: `facilities` is its configuration (or null), `facMeta` its place,
+    /// and the port maps hold only its ports. The keys are numbers, as in `state`.
+    /// Why: the host makes the patch of one changed production from it (Microcom-Simulator#1), not from the whole state.
+    pub fn production_state(&self, f: usize) -> Value {
+        let n = self.profile.slice;
+        let ports = (f as i64 * n + 1)..=((f as i64 + 1) * n);
+        /// Gives the entries of `m` for `ports` as a JSON object keyed by port. Why: one form for the four port maps.
+        fn of<T>(m: &BTreeMap<i64, T>, ports: &std::ops::RangeInclusive<i64>, j: impl Fn(&T) -> Value) -> Value {
+            Value::Object(m.range(ports.clone()).map(|(g, v)| (g.to_string(), j(v))).collect())
+        }
+        let fac = if f < self.facilities.len() && self.configured(f) { self.facilities[f].to_json() } else { Value::Null };
+        let fac_meta: Map<String, Value> =
+            self.fac_meta.get(&(f as i64)).map(|m| (f.to_string(), Value::Object(m.clone()))).into_iter().collect();
+        json!({"facilities": fac,
+            "extKeys": of(&self.ext_keys, &ports, |ks| Value::Array(ks.iter().map(ExtKey::json).collect())),
+            "panelModels": of(&self.panel_models, &ports, |m| json!(m)),
+            "talent": of(&self.talent, &ports, |t| json!({"mic": t.mic, "cough": t.cough})),
+            "meta": of(&self.meta, &ports, |m| Value::Object(m.clone())), "facMeta": fac_meta})
     }
 
     /// Gives the state to save (microcom.json). Why: the host makes the patch from it.
@@ -191,6 +234,7 @@ impl Engine {
             let b = |k: &str| o.get(k).map(crate::js::truthy);
             Some(Talent { mic: b("mic").unwrap_or(true), cough: b("cough").unwrap_or(false) })
         });
+        self.changed_all();
     }
 
     /// Points the panel of MASTER CONTROL at production `f` (the venues' matrix): new extended keys and facMeta.controls.
@@ -206,6 +250,7 @@ impl Engine {
         let mut cur = self.fac_meta.get(&(mc as i64)).cloned().unwrap_or_default();
         cur.insert("controls".into(), json!(f));
         self.fac_meta.insert(mc as i64, cur.clone());
+        self.changed_production(mc);
         self.publish(json!({"t": "facmeta", "facility": mc, "meta": cur}));
         self.log("config", &format!("MASTER CONTROL controls {}", self.fac_meta.get(&f).and_then(|m| m.get("name")).and_then(|n| n.as_str()).unwrap_or("?")), Some(mc as i64));
         self.save_soon();
@@ -329,6 +374,7 @@ impl Engine {
         let label = self.profile.port(gid)?.label.clone();
         let n = keys.len();
         self.ext_keys.insert(gid, keys);
+        self.changed_port(gid);
         let drop: Vec<(i64, i64)> = self.active.keys().filter(|(g, s)| *g == gid && *s >= 100).copied().collect();
         for k in drop {
             self.active.remove(&k);
@@ -352,6 +398,7 @@ impl Engine {
             Some(m) => self.panel_models.insert(gid, m),
             None => self.panel_models.remove(&gid),
         };
+        self.changed_port(gid);
         self.log("config", &format!("{}: panel {what}", p.label), Some(p.facility as i64));
         self.changed_config();
         self.save_soon();
@@ -381,6 +428,7 @@ impl Engine {
             return Ok(());
         }
         self.talent.insert(gid, st);
+        self.changed_port(gid);
         let f = Some(p.facility as i64);
         if st.mic != before.mic {
             self.log("talent", &format!("{} mic {}", p.label, if st.mic { "ON" } else { "OFF" }), f);
@@ -424,6 +472,7 @@ impl Engine {
             }
         }
         self.meta.insert(gid, cur.clone());
+        self.changed_port(gid);
         self.publish(json!({"t": "meta", "gid": gid, "meta": cur}));
         self.save_soon();
         Ok(())
@@ -442,6 +491,7 @@ impl Engine {
             cur.insert(k, norm(v));
         }
         self.fac_meta.insert(f, cur.clone());
+        self.changed_production(f as usize);
         self.publish(json!({"t": "facmeta", "facility": f, "meta": cur}));
         self.save_soon();
         Ok(())
@@ -466,6 +516,8 @@ impl Engine {
     pub fn set_config(&mut self, f: i64, changes: &Value) -> Result<(), String> {
         let idx = usize::try_from(f).ok().filter(|&i| i < self.facilities.len()).ok_or("list index out of range")?;
         let ch = obj_of(Some(changes));
+        // Marked first: the fields before a bad field stay changed.
+        self.changed_production(idx);
         for (field, val) in &ch {
             self.facilities[idx].set_field(field, val, true)?;
         }

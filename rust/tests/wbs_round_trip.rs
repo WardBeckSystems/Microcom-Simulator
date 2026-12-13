@@ -44,7 +44,7 @@ fn presets_come_back_after_export_import_restart() {
     let back: Value = serde_json::from_str(&wbs).unwrap();
     let text = serde_json::to_string_pretty(&back["tap"]["files"]["microcom.json"]).unwrap();
     std::fs::write(b.join("microcom.json"), text).unwrap();
-    let again = Host::new(Some(b.join("microcom.json")));
+    let mut again = Host::new(Some(b.join("microcom.json")));
     assert_eq!(again.engine.state(), h.engine.state(), "the whole state comes back");
     assert_eq!(again.engine.fac_meta[&mc]["controls"], 4, "MASTER CONTROL's venue");
     assert_eq!(again.engine.ext_keys[&(4 * 64 + 2)][0].label, "DIR", "an edited key");
