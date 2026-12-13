@@ -7,7 +7,7 @@
  */
 import {
   LISTEN_KINDS, PROTOCOL, TALK_KINDS,
-  type ExtKey, type FacilityInfo, type LinkStatus, type LogEvent, type Port, type ProfileInfo,
+  type CfgDelta, type ExtKey, type FacilityInfo, type LinkStatus, type LogEvent, type Port, type ProfileInfo,
   type Route, type RouteTuple, type ServerMsg, type Snapshot, type Station, type TalentMap, type TalentState,
   type Blip, type FacMeta, type NearPair, type PersonMeta, type SaidItem,
 } from './types';
@@ -137,6 +137,8 @@ export class Store {
   apply(msg: ServerMsg) {
     switch (msg.t) {
       case 'snapshot': this.applySnapshot(msg.state); this.emit('snapshot'); break;
+      // The views draw a delta as they draw a snapshot: the same parts changed.
+      case 'cfgdelta': this.applyCfgDelta(msg); this.emit('snapshot'); break;
       case 'routes':
         this.setRoutes(msg.routes);
         this.setRelays(msg.relays);
@@ -210,6 +212,28 @@ export class Store {
     this.setTalent(s.talent ?? {});
     this.meta = new Map(Object.entries(s.meta ?? {}).map(([k, v]) => [Number(k), v]));
     this.facMeta = new Map(Object.entries(s.facMeta ?? {}).map(([k, v]) => [Number(k), v]));
+  }
+
+  /**
+   * Replaces the ports, the summary and the extended keys of one facility with a `cfgdelta`. A part that the delta
+   * does not carry stays (a panel link gets the ports only).
+   *
+   * Why: a configuration change sends one facility, not a whole snapshot (Microcom-Simulator#1).
+   */
+  applyCfgDelta(d: CfgDelta) {
+    if (!this.profile) return;
+    const slice = this.profile.slice, lo = d.facility * slice + 1, hi = lo + slice;
+    for (const p of d.ports) {
+      this.ports[p[0] - 1] = {
+        gid: p[0], kind: p[1], label: p[2], mnemonic: (p[3] ?? '').trim(), overlay: (p[4] ?? '').trim(),
+        termType: p[5] ?? '', hasKeys: !!p[6], facility: d.facility, local: ((p[0] - 1) % slice) + 1,
+      };
+    }
+    if (d.fac) this.facilities[d.facility] = d.fac;
+    if (d.extKeys) {
+      for (const g of [...this.extKeys.keys()]) if (g >= lo && g < hi) this.extKeys.delete(g);
+      for (const [k, v] of Object.entries(d.extKeys)) this.extKeys.set(Number(k), v);
+    }
   }
 
   /** Replaces the turret states. Why: snapshot and routes messages carry them. */

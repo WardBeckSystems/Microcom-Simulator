@@ -9,6 +9,9 @@
  * - A recorded mismatch names the step. Run with the venv for the full diff.
  * - Record again after a change of the script or of the Python engine: PARITY_RECORD=1 npx vitest run
  *   test/local-parity.test.ts
+ * - With no mcom-tui/.venv, PARITY_RECORD=1 records the browser engine itself. Why: the Python engine is gone, the
+ *   browser engine is the reference of the Tap engine (rust/tests/parity.rs reads a copy of the trace); a protocol
+ *   change (PROTOCOL 2, 'cfgdelta', Microcom-Simulator#1) changes the trace of the steps it touches only.
  * - The recorded trace never holds the import of the MCOM sample setup (that import reads the original MCOMFILE.*).
  *
  * Why a separate file: this test keeps the two engines the same.
@@ -100,6 +103,8 @@ const steps: Step[] = [
   { view: 5 }, { view: 2 }, { view: 25 },
   { msg: { t: 'xt', facility: 0, n: 1, on: false } },
   { msg: { t: 'clear' } },
+  { msg: { t: 'getmeta', facility: 0 } },
+  { msg: { t: 'getmeta', facility: 99 } },
 ];
 
 /** Gives a generator of pseudo-random bytes from a seed. Why: the blocks must be the same at each run. */
@@ -159,12 +164,7 @@ async function runTs(blocks: ReturnType<typeof blockSet>) {
       st.events = strip(st.events as never);
       reply = v;
     } else if (step.flush) {
-      const e = engine as unknown as { dirty: Set<string> };
-      if (e.dirty.size) {
-        const d = e.dirty;
-        e.dirty = new Set();
-        if (d.has('config')) { engine.recompute(); engine.publish({ t: 'snapshot', state: engine.snapshot() }); }
-      }
+      engine.flush();
     } else {
       const role = step.role == null ? ADMIN : { admin: false, gid: step.role };
       try {
@@ -216,6 +216,7 @@ describe.skipIf(!LIVE && !existsSync(TRACE))(`local engine = Python engine (${LI
   // Do this in beforeAll, not in the describe body. Vitest runs the body of a skipped describe while it collects the tests.
   beforeAll(() => {
     const script = digest({ steps, blocks });   // A recorded trace is valid only for the script that made it.
+    if (!LIVE && process.env.PARITY_RECORD === '1') return;   // Recorded from the browser engine in 'runs the script'.
     if (!LIVE) {
       const rec = JSON.parse(readFileSync(TRACE, 'utf8'));
       if (rec.script !== script) throw new Error(`${TRACE} was recorded from another script: re-record with PARITY_RECORD=1 (needs mcom-tui/.venv)`);
@@ -233,7 +234,13 @@ describe.skipIf(!LIVE && !existsSync(TRACE))(`local engine = Python engine (${LI
     }
   }, 60000);
 
-  it('runs the script', async () => { ts = await runTs(blocks); }, 30000);
+  it('runs the script', async () => {
+    ts = await runTs(blocks);
+    if (!LIVE && process.env.PARITY_RECORD === '1') {
+      py = { initial: digest(ts.initial), steps: (ts.steps as unknown[]).map(digest), final: digest(ts.final), blocks: digest(ts.blocks) };
+      writeFileSync(TRACE, JSON.stringify({ script: digest({ steps, blocks }), trace: py }, null, 1) + '\n');
+    }
+  }, 30000);
 
   it('starts from the same demo programming', () => expectSame(ts.initial, py.initial, 'initial'));
 

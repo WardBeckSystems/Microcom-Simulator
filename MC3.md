@@ -138,5 +138,5 @@ properties) so Node can strip the types.
 - Matrix keys are stored as engine extended keys. Their label is the target mnemonic, or the original label if
   untouched. On matrix panels, a phantom key placed after a matrix key moves forward on save; the engine
   always lists MCOM keys first.
-- Extended keys and panel models arrive in the engine snapshot shortly after an apply (the engine
-  broadcasts ~0.15 s later). MicroCOM III trusts its own copy in the meantime.
+- Extended keys and panel models arrive in the engine's `cfgdelta` of the production shortly after an apply (the
+  engine broadcasts ~0.15 s later). MicroCOM III trusts its own copy in the meantime.

@@ -11,6 +11,13 @@ import { FacilityConfig, KEY_LABELS, TERMINALS, phantomName, type FacilityJson, 
 import { Profile } from './profile';
 import { akey, compute, routeJson, unkey, type Active, type ExtKey, type Route } from './routing';
 
+/**
+ * The most productions whose configuration a tick sends as 'cfgdelta' messages; more send one whole snapshot.
+ * Why: one delta is ~5 kB, a snapshot of 150 productions 1.7 MB, but many deltas cost more than one snapshot
+ * (DELTA_MAX in rust/src/engine.rs, Microcom-Simulator#1).
+ */
+export const DELTA_MAX = 16;
+
 /** Matrix panel model -> number of keys. Why: `setPanelModel` and the station view need it. */
 export const PANEL_MODELS: Record<string, number> = { M7832: 32, M7864: 64, M2026: 32, M2026P: 32 };
 
@@ -64,6 +71,8 @@ export class Engine {
   subscribers = new Set<(m: Msg) => void>();
   links = new Map<number, LinkLike>();
   private dirty = new Set<string>();
+  /** The productions whose configuration changed since the last broadcast. Why: `flush` sends a delta of each. */
+  private cfgChanged = new Set<number>();
   private saveDue = 0;
 
   /** Makes the engine with empty productions, then loads `state` when there is one. */
@@ -117,18 +126,35 @@ export class Engine {
   /** Marks a part of the state as changed. Why: the next tick sends one broadcast for many changes. */
   changed(what: string) { this.dirty.add(what); }
 
+  /** Marks the configuration of production `f` as changed. Why: the next tick sends one delta of it. */
+  changedConfig(f: number) {
+    this.cfgChanged.add(f);
+    this.changed('config');
+  }
+
+  /**
+   * Sends the collected configuration broadcast: it recomputes the routes, then sends a 'cfgdelta' of each changed
+   * production, or one whole snapshot when more than DELTA_MAX changed. Gives true when there was a change.
+   * Why: one key edit must not send all 150 productions (Microcom-Simulator#1); `Engine::flush` in Rust does the same.
+   */
+  flush(): boolean {
+    if (!this.dirty.has('config')) return false;
+    this.dirty.delete('config');
+    this.recompute();
+    const changed = [...this.cfgChanged].sort((a, b) => a - b);
+    this.cfgChanged.clear();
+    if (changed.length > DELTA_MAX) this.publish({ t: 'snapshot', state: this.snapshot() });
+    else for (const f of changed) this.publish(this.cfgDelta(f));
+    return true;
+  }
+
   /** Runs one ticker step (each 0.15 s). It collects the state broadcasts and saves. Why: the host calls it. */
   tick() {
     if (this.dirty.size) {
-      const dirty = this.dirty;
-      this.dirty = new Set();
-      if (dirty.has('config')) {
-        this.recompute();
-        this.publish({ t: 'snapshot', state: this.snapshot() });
-        this.saveDue = now() + 1.0;
-      } else if (dirty.has('links')) {
-        this.publish({ t: 'links', links: this.linkStatus() });
-      }
+      if (this.flush()) this.saveDue = now() + 1.0;
+      // A delta carries no links (a snapshot did): the links go on their own.
+      if (this.dirty.has('links')) this.publish({ t: 'links', links: this.linkStatus() });
+      this.dirty.clear();
     }
     if (this.saveDue && now() > this.saveDue) {
       this.saveDue = 0;
@@ -140,14 +166,14 @@ export class Engine {
   /** Applies one serial upload block to production `f`. Why: `link.ts` passes each valid block. */
   applyBlock(f: number, typ: number, blk: number, data: Uint8Array, pending: Pending) {
     const desc = this.facilities[f].applyBlock(typ, blk, data, pending);
-    if (desc) this.changed('config');
+    if (desc) this.changedConfig(f);
   }
 
   /** Replaces the configuration of production `f` with MCOM setup files. Why: the `import` request. */
   importSetup(f: number, files: McomFiles, setup = 'MCOMFILE', from = 'uploaded files') {
     this.facilities[f] = FacilityConfig.fromMcomFiles(files);
     this.log('upload', `imported setup ${setup} from ${from}`, f);
-    this.changed('config');
+    this.changedConfig(f);
   }
 
   // ---- Live control ------------------------------------------------------------------------
@@ -196,7 +222,7 @@ export class Engine {
       if (g === gid && s >= 100) this.active.delete(k);
     }
     this.log('config', `${this.profile.port(gid).label}: ${keys.length} extended keys`, null);
-    this.changed('config');
+    this.changedConfig(this.profile.port(gid).facility);
     this.saveDue = now() + 1.0;
   }
 
@@ -206,7 +232,7 @@ export class Engine {
     if (model) this.panelModels[gid] = model; else delete this.panelModels[gid];
     const p = this.profile.port(gid);
     this.log('config', `${p.label}: panel ${model || 'from MCOM terminal type'}`, p.facility);
-    this.changed('config');
+    this.changedConfig(p.facility);
     this.saveDue = now() + 1.0;
   }
 
@@ -317,7 +343,7 @@ export class Engine {
       }
     }
     this.log('config', `${this.profile.fname(f)} configuration changed: ${Object.keys(changes).join(', ')}`, f);
-    this.changed('config');
+    this.changedConfig(f);
   }
 
   /** Computes the routes and relays again and publishes them (and logs when `log`). */
@@ -396,21 +422,37 @@ export class Engine {
       keys: out, groups: cfg.groups[p.local] ?? [] };
   }
 
+  /** Gives one port in its wire form. Why: the snapshot and the 'cfgdelta' send ports so. */
+  private portJson(p: { gid: number; facility: number; local: number; kind: string; label: string }): unknown[] {
+    const cfg = this.facilities[p.facility];
+    return [p.gid, p.kind, p.label, cfg.mnemonic[p.local] ?? '', cfg.overlay[p.local] ?? '', cfg.term[p.local] ?? '',
+      (cfg.keys[p.local]?.length) || p.gid in this.extKeys ? 1 : 0];
+  }
+
   /** Gives all the ports in their wire form. Why: the snapshot sends them. */
-  portsJson(): unknown[] {
-    return this.profile.portList.map(p => {
-      const cfg = this.facilities[p.facility];
-      return [p.gid, p.kind, p.label, cfg.mnemonic[p.local] ?? '', cfg.overlay[p.local] ?? '', cfg.term[p.local] ?? '',
-        (cfg.keys[p.local]?.length) || p.gid in this.extKeys ? 1 : 0];
-    });
+  portsJson(): unknown[] { return this.profile.portList.map(p => this.portJson(p)); }
+
+  /** Gives the summary of production `f`. Why: the snapshot and the 'cfgdelta' send it. */
+  private facilityJson(f: number): Record<string, unknown> {
+    const cfg = this.facilities[f];
+    return { id: f, configured: this.configured(f), size: cfg.size,
+      ifbMode: cfg.ifb_mode, pgmLimit: cfg.pgm_limit, keypad: cfg.keypad, phantom: cfg.phantom,
+      relayOut: cfg.relay_out, epc: cfg.epc, call: cfg.call, cam: cfg.cam, camFlags: cfg.cam_flags, iso: cfg.iso,
+      ifbBus: cfg.ifb_bus, ifbPgm: cfg.ifb_pgm };
   }
 
   /** Gives the summary of each production. Why: the snapshot sends it. */
-  facilitiesJson(): unknown[] {
-    return this.facilities.map((cfg, f) => ({ id: f, configured: this.configured(f), size: cfg.size,
-      ifbMode: cfg.ifb_mode, pgmLimit: cfg.pgm_limit, keypad: cfg.keypad, phantom: cfg.phantom,
-      relayOut: cfg.relay_out, epc: cfg.epc, call: cfg.call, cam: cfg.cam, camFlags: cfg.cam_flags, iso: cfg.iso,
-      ifbBus: cfg.ifb_bus, ifbPgm: cfg.ifb_pgm }));
+  facilitiesJson(): unknown[] { return this.facilities.map((_, f) => this.facilityJson(f)); }
+
+  /**
+   * Gives the configuration broadcast of production `f` alone: its ports, its summary, and the extended keys and
+   * panel models of its ports (whole: a port not listed has none). Why: `flush` sends it (Rust `cfg_delta`).
+   */
+  cfgDelta(f: number): Msg {
+    const n = this.profile.slice, lo = f * n + 1, hi = lo + n;
+    const inF = <T>(o: Record<number, T>) => Object.fromEntries(Object.entries(o).filter(([g]) => Number(g) >= lo && Number(g) < hi));
+    return { t: 'cfgdelta', facility: f, ports: this.profile.portList.slice(f * n, (f + 1) * n).map(p => this.portJson(p)),
+      fac: this.facilityJson(f), extKeys: inF(this.extKeys), panelModels: inF(this.panelModels) };
   }
 
   /** Gives the relays as [f, relay, closed], sorted. */

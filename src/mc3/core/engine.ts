@@ -93,6 +93,11 @@ export class EngineClient {
   meta: Record<string, Meta> = {};
   facMeta: Record<string, FacMeta> = {};
   configured: boolean[] = [];
+  /**
+   * The productions whose people (meta) this client has, or null when the snapshot had them all. Why: the Tap's
+   * snapshot leaves them out (metaOnDemand); `getConfig` asks for the people of a production first (Microcom-Simulator#1).
+   */
+  private metaHave: Set<number> | null = null;
   lastError = '';
 
   /** Keeps the URL and the factory. Why: `connect` opens the socket later. */
@@ -175,9 +180,26 @@ export class EngineClient {
         this.meta = (st.meta ?? {}) as Record<string, Meta>;
         this.facMeta = (st.facMeta ?? {}) as Record<string, FacMeta>;
         this.configured = ((st.facilities ?? []) as { configured: boolean }[]).map(f => f.configured);
+        this.metaHave = st.metaOnDemand ? new Set() : null;
         const was = this.connected;
         this.connected = true;
         this.emit(was ? 'snapshot' : 'status');
+        break;
+      }
+      case 'cfgdelta': {
+        // One production's ports, extended keys and panel models (Microcom-Simulator#1). A part not sent stays.
+        const f = m.facility as number, lo = f * this.slice + 1, hi = lo + this.slice;
+        for (const p of m.ports as PortTuple[]) this.ports[p[0] - 1] = p;
+        const replace = <T>(cur: Record<string, T>, next: unknown) => {
+          if (!next) return;
+          for (const k of Object.keys(cur)) if (Number(k) >= lo && Number(k) < hi) delete cur[k];
+          Object.assign(cur, next as Record<string, T>);
+        };
+        replace(this.extKeys, m.extKeys);
+        replace(this.panelModels, m.panelModels);
+        const fac = m.fac as { configured: boolean } | undefined;
+        if (fac) this.configured[f] = fac.configured;
+        if (this.connected) this.emit('snapshot');
         break;
       }
       case 'meta':
@@ -186,6 +208,11 @@ export class EngineClient {
         break;
       case 'facmeta':
         this.facMeta[String(m.facility)] = m.meta as FacMeta;
+        this.emit('meta');
+        break;
+      case 'metas':
+        Object.assign(this.meta, m.meta as Record<string, Meta>);
+        this.metaHave?.add(m.facility as number);
         this.emit('meta');
         break;
       case 'cfg': {
@@ -223,6 +250,8 @@ export class EngineClient {
    */
   getConfig(facility: number, timeoutMs = 8000): Promise<Cfg> {
     return new Promise((resolve, reject) => {
+      // The people of the production first, when the snapshot left them out: the screens show them with the ports.
+      if (this.metaHave && !this.metaHave.has(facility) && this.send({ t: 'getmeta', facility })) this.metaHave.add(facility);
       if (!this.send({ t: 'getcfg', facility })) { reject(new Error('Matrix engine not ON-LINE')); return; }
       const timer = setTimeout(() => {
         const i = this.pending.findIndex(p => p.timer === timer);

@@ -67,7 +67,7 @@ The Tap carries the WebSocket messages of the simulator over HTTP:
 
 | Request | Body / query | Reply |
 |---|---|---|
-| `POST /api/microcom/open` | `{}` | `{"id": n, "msgs": [hello, snapshot]}` |
+| `POST /api/microcom/open` | `{}` | `{"id": n, "msgs": [hello, snapshot]}`; the snapshot has no people (`meta: {}`, `metaOnDemand: true`): send `{"t": "getmeta", "facility": f}` for one production's (697 kB, not 1719 kB) |
 | `POST /api/microcom/send` | `{"id": n, "data": msg}` | `{"msgs": [direct reply?, ...queued broadcasts]}` |
 | `GET /api/microcom/poll` | `?id=n` | `{"msgs": [...queued broadcasts]}` |
 | `POST /api/microcom/close` | `{"id": n}` | `{"ok": true}` |

@@ -179,3 +179,39 @@ describe('browser keys', () => {
     expect(keyOf(ev({ key: 'c', ctrlKey: true }))).toBe(null);
   });
 });
+
+describe('EngineClient', () => {
+  it('applies a cfgdelta to one production (Microcom-Simulator#1)', async () => {
+    const { EngineClient } = await import('../../src/mc3/core/engine');
+    const c = new EngineClient('ws://x', () => { throw new Error('no socket'); });
+    const port = (g: number, mn = '') => [g, 'panel', `P${g}`, mn, '', '1', 1];
+    c.handle({ t: 'snapshot', state: { profile: { slice: 2, facilities: 2 }, ports: [1, 2, 3, 4].map(g => port(g)),
+      extKeys: { 1: [], 3: [] }, panelModels: { 3: 'M7864' }, facilities: [{ configured: true }, { configured: false }] } });
+    const seen: string[] = [];
+    c.on(w => seen.push(w));
+    c.handle({ t: 'cfgdelta', facility: 1, ports: [port(3, 'NEW'), port(4)], fac: { configured: true },
+      extKeys: { 4: [] }, panelModels: {} });
+    expect(seen).toEqual(['snapshot']);
+    expect(c.port(3)?.[3]).toBe('NEW');
+    expect(Object.keys(c.extKeys)).toEqual(['1', '4']);
+    expect(c.panelModels).toEqual({});
+    expect(c.configured).toEqual([true, true]);
+  });
+
+  it('asks for the people of a production when the snapshot left them out (Microcom-Simulator#1)', async () => {
+    const { EngineClient } = await import('../../src/mc3/core/engine');
+    const sent: Record<string, unknown>[] = [];
+    const ws = { readyState: 1, send: (d: string) => sent.push(JSON.parse(d)), close() {}, onopen: null, onmessage: null, onclose: null, onerror: null };
+    const c = new EngineClient('ws://x', () => ws);
+    c.connect();
+    c.handle({ t: 'snapshot', state: { profile: { slice: 2, facilities: 2 }, ports: [], meta: {}, metaOnDemand: true } });
+    const cfg = c.getConfig(1);
+    c.handle({ t: 'metas', facility: 1, meta: { 3: { name: 'Pat' } } });
+    c.handle({ t: 'cfg', facility: 1, cfg: { size: 2 } });
+    await cfg;
+    void c.getConfig(1).catch(() => undefined);
+    expect(sent.map(m => m.t)).toEqual(['getmeta', 'getcfg', 'getcfg']);
+    expect(c.meta['3']).toEqual({ name: 'Pat' });
+    c.close();
+  });
+});

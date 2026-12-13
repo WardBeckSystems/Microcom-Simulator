@@ -28,6 +28,24 @@ describe('Store', () => {
     topics = [];
   });
 
+  it('applies a cfgdelta to its facility only (Microcom-Simulator#1)', () => {
+    const s = new Store();
+    s.apply({ t: 'snapshot', state: snapshot() });
+    s.apply({ t: 'snapshot', state: { ...snapshot(), extKeys: { '1': [], '70': [] } } });
+    const topics: string[] = [];
+    s.subscribe(t => topics.push(t));
+    const ports = snapshot().ports.slice(64).map(p => [...p] as typeof p);
+    ports[2][3] = 'NEW1';
+    s.apply({ t: 'cfgdelta', facility: 1, ports, extKeys: { '66': [{ label: 'X', targets: [1], talk: true, listen: false }] }, panelModels: {} });
+    expect(topics).toEqual(['snapshot']);
+    expect(s.port(67)).toMatchObject({ mnemonic: 'NEW1', facility: 1, local: 3 });
+    expect(s.port(1)?.mnemonic).toBe('DIR');
+    expect([...s.extKeys.keys()]).toEqual([1, 66]);
+    // A panel link gets the ports only: the other parts stay.
+    s.apply({ t: 'cfgdelta', facility: 0, ports: snapshot().ports.slice(0, 64) });
+    expect([...s.extKeys.keys()]).toEqual([1, 66]);
+  });
+
   it('applies routes broadcasts and recomputes indices + tallies', () => {
     const s = new Store();
     s.apply({ t: 'snapshot', state: snapshot([[1, 5, 'talk', 1, 'k1']]) });

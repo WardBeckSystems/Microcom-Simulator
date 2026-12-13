@@ -11,7 +11,7 @@
  * Why: a page must know when its engine speaks a different protocol. A new field keeps the version. A message that
  * gets a new name, is removed or gets a new shape increases it on both engines at the same time.
  */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;   // 2: a configuration change sends 'cfgdelta' messages, not a whole snapshot (Microcom-Simulator#1).
 
 /** The kinds of route that the engine makes. Why: the tallies and the views sort routes by kind. */
 export type RouteKind =
@@ -94,7 +94,25 @@ export interface Snapshot {
   talent?: TalentMap;
   /** MicroCOM 2026: the people and the places. */
   meta?: Record<string, PersonMeta>;
+  /**
+   * True when `meta` is left out: a page asks for the people of a facility with {t:'getmeta', facility} and gets
+   * {t:'metas', facility, meta}. Why: the Tap's operator snapshot is 1719 kB with the people of 150 productions
+   * (Microcom-Simulator#1).
+   */
+  metaOnDemand?: boolean;
   facMeta?: Record<string, FacMeta>;
+}
+
+/**
+ * The configuration broadcast of one facility: its ports, its summary, and the extended keys and panel models of its
+ * ports (whole: a port that is not listed has none). A page replaces these parts of its snapshot. A panel link gets
+ * the ports only.
+ *
+ * Why: one key edit sends one facility (~5 kB), not the snapshot of all 150 (1719 kB) (Microcom-Simulator#1).
+ */
+export interface CfgDelta {
+  t: 'cfgdelta'; facility: number; ports: PortTuple[]; fac?: FacilityInfo;
+  extKeys?: Record<string, ExtKey[]>; panelModels?: Record<string, string>;
 }
 
 /**
@@ -151,6 +169,7 @@ export interface Station {
 /** Each message from the engine to a page. Why: `Store.apply` switches on `t`. */
 export type ServerMsg =
   | { t: 'snapshot'; state: Snapshot }
+  | CfgDelta
   | { t: 'routes'; routes: RouteTuple[]; relays: RelayTuple[]; active: ActiveTuple[]; xt: [number, number][]; talent?: TalentMap }
   | { t: 'levels'; levels: Record<string, number> }
   | { t: 'event'; e: LogEvent }

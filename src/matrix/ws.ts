@@ -58,7 +58,7 @@ export class MatrixClient {
       let msg: ServerMsg;
       try { msg = JSON.parse(ev.data as string) as ServerMsg; } catch { return; }
       this.store.apply(msg);
-      if ((msg.t === 'routes' || msg.t === 'snapshot') && this.watchGid) this.requestStation(this.watchGid);
+      if ((msg.t === 'routes' || msg.t === 'snapshot' || msg.t === 'cfgdelta') && this.watchGid) this.requestStation(this.watchGid);
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;

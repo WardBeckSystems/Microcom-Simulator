@@ -50,6 +50,8 @@ export function stationView(msg: Msg, gid: number, scope: Set<number>): Msg | nu
       extKeys: {}, panelModels: {}, meta: st.meta ?? {}, facMeta: st.facMeta ?? {},
       talent: inScope(st.talent as R) } };
   }
+  // A panel's snapshot holds all the ports and no summaries, extended keys or panel models: so does its delta.
+  if (t === 'cfgdelta') return { t: 'cfgdelta', facility: msg.facility, ports: msg.ports };
   if (t === 'routes') {
     return { t: 'routes', routes: (msg.routes as number[][]).filter(routeOk), relays: [],
       active: (msg.active as number[][]).filter(a => a[0] === gid), xt: [], talent: inScope(msg.talent as R) };
@@ -247,6 +249,14 @@ export class Host {
       case 'meta': engine.setMeta(num(need('gid')), need('meta') as R); break;
       case 'facmeta': engine.setFacMeta(num(need('facility')), need('meta') as R); break;
       case 'getcfg': { const f = num(need('facility')); return { t: 'cfg', facility: f, cfg: engine.getConfig(f) }; }
+      case 'getmeta': {
+        // The people of one production (the Tap's operator snapshot leaves them out, Microcom-Simulator#1).
+        const f = num(need('facility'));
+        if (!(f >= 0 && f < engine.profile.facilities)) throw new Error('no such production');
+        const n = engine.profile.slice, lo = f * n + 1, hi = lo + n;
+        return { t: 'metas', facility: f,
+          meta: Object.fromEntries(Object.entries(engine.meta).filter(([g]) => Number(g) >= lo && Number(g) < hi)) };
+      }
       case 'setcfg': engine.setConfig(num(need('facility')), need('changes') as R); break;
       case 'heard': this.proximity.heard(num(need('gid')), num(need('blip')), num(need('emitter')), Number(need('snr'))); break;
       case 'near': {

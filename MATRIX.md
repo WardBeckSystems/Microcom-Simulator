@@ -39,8 +39,14 @@ only mounts `/assets` if `dist/assets` existed when it started. A browser refres
 
 ## WebSocket handling
 
-- `snapshot` (on connect and after any config change, e.g. `extkeys`, uploads): replaces all state;
+- `snapshot` (on connect, and after config changes in more than 16 facilities at once): replaces all state;
   views re-render; the selected station is re-requested.
+- `cfgdelta` (protocol 2, after a config change, e.g. `setcfg`, `extkeys`, `panelmodel`, uploads; one per changed
+  facility): `{facility, ports, fac, extKeys, panelModels}` replaces that facility's ports, summary, extended keys and
+  panel models (a panel link gets `ports` only); views re-render as for a snapshot; the selected station is
+  re-requested. One key edit sends ~4 kB, not the 1719 kB snapshot of 150 productions (Microcom-Simulator#1).
+- `getmeta {facility}` → `metas {facility, meta}`: the people of one facility. The Tap's operator snapshot has
+  `meta: {}` and `metaOnDemand: true`; MicroCOM III asks for a production's people before its `getcfg`.
 - `routes` (after every key / trigger change): replaces routes, relays, `active` keys and `xt`; the grid
   redraws (only routes are drawn, batched by kind), tallies/relays/IFB/EPC/key lamps update, the audio
   mix is recomputed, and `{t:'station', gid}` is re-sent for the selected station.

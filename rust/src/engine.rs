@@ -34,6 +34,10 @@ const LOCATION_FIELDS: [&str; 10] = ["site", "building", "floor", "room", "row",
 const FAC_FIELDS: [&str; 5] = ["name", "site", "building", "lat", "lon"];
 /// The delay of a save after a change, in seconds. Why: many changes in a short time give one save.
 const SAVE_DELAY_S: f64 = 1.0;
+/// The most productions whose configuration a tick sends as `cfgdelta` messages; more changed productions send one
+/// whole snapshot. Why: a delta of one production is ~5 kB (Microcom-Simulator#1), a snapshot of all 150 ~1.7 MB, but
+/// many deltas at once (a load) cost more than one snapshot.
+pub const DELTA_MAX: usize = 16;
 
 /// Gives the time in seconds since 1970. Why: the event log and the save delay use it.
 pub fn now() -> f64 {
@@ -89,6 +93,9 @@ pub struct Engine {
     /// The messages published since the host last collected them. Each connection hears them.
     pub outbox: Vec<Value>,
     dirty_config: bool,
+    /// The productions whose configuration changed since the last broadcast (Microcom-Simulator#1).
+    /// Why: `flush` sends a `cfgdelta` of each, not a whole snapshot.
+    cfg_changed: BTreeSet<usize>,
     pub save_due: f64,
     /// The productions whose saved state changed since the host last made its patch (Microcom-Simulator#1).
     /// Why: the save makes the patch again for these productions only, not for all 150.
@@ -158,6 +165,7 @@ impl Engine {
             seq: 0,
             outbox: Vec::new(),
             dirty_config: false,
+            cfg_changed: BTreeSet::new(),
             save_due: 0.0,
             changed: BTreeSet::new(),
             chunks: Chunks::new(n),
@@ -290,21 +298,32 @@ impl Engine {
         self.outbox.push(msg);
     }
 
-    /// Marks the configuration as changed. Why: the next tick sends one broadcast for many changes.
-    pub fn changed_config(&mut self) {
+    /// Marks the configuration of production `f` as changed. Why: the next tick sends one broadcast for many changes.
+    pub fn changed_config(&mut self, f: usize) {
         self.dirty_config = true;
+        self.cfg_changed.insert(f);
     }
 
-    /// Sends the collected configuration broadcast (the first half of a tick): it recomputes and sends a new snapshot.
-    /// Why: many changes in one tick give one snapshot.
+    /// Sends the collected configuration broadcast (the first half of a tick): it recomputes the routes, then sends a
+    /// `cfgdelta` of each changed production, or one whole snapshot when more than `DELTA_MAX` changed.
+    /// Why: many changes in one tick give one broadcast, and one key edit must not send all 150 productions
+    /// (Microcom-Simulator#1: 1719 kB before).
     pub fn flush(&mut self) -> bool {
         if !self.dirty_config {
             return false;
         }
         self.dirty_config = false;
         self.recompute(true);
-        let s = self.snapshot();
-        self.publish(json!({"t": "snapshot", "state": s}));
+        let changed = std::mem::take(&mut self.cfg_changed);
+        if changed.len() > DELTA_MAX {
+            let s = self.snapshot();
+            self.publish(json!({"t": "snapshot", "state": s}));
+        } else {
+            for f in changed {
+                let d = self.cfg_delta(f);
+                self.publish(d);
+            }
+        }
         true
     }
 
@@ -413,12 +432,13 @@ impl Engine {
         let n = keys.len();
         self.ext_keys.insert(gid, keys);
         self.changed_port(gid);
+        let f = self.profile.port(gid)?.facility;
         let drop: Vec<(i64, i64)> = self.active.keys().filter(|(g, s)| *g == gid && *s >= 100).copied().collect();
         for k in drop {
             self.active.remove(&k);
         }
         self.log("config", &format!("{label}: {n} extended keys"), None);
-        self.changed_config();
+        self.changed_config(f);
         self.save_soon();
         Ok(())
     }
@@ -438,7 +458,7 @@ impl Engine {
         };
         self.changed_port(gid);
         self.log("config", &format!("{}: panel {what}", p.label), Some(p.facility as i64));
-        self.changed_config();
+        self.changed_config(p.facility);
         self.save_soon();
         Ok(())
     }
@@ -561,7 +581,7 @@ impl Engine {
         }
         let names: Vec<&str> = ch.keys().map(String::as_str).collect();
         self.log("config", &format!("{} configuration changed: {}", self.profile.fname(f), names.join(", ")), Some(f));
-        self.changed_config();
+        self.changed_config(idx);
         Ok(())
     }
 

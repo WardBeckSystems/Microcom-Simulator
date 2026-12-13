@@ -24,8 +24,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The version of the message set, sent in 'hello' (PROTOCOL in the simulator's src/matrix/types.ts).
-/// Why: a client checks that it speaks the same messages.
-pub const PROTOCOL: i64 = 1;
+/// Why: a client checks that it speaks the same messages. 2: a configuration change sends `cfgdelta` messages, not a
+/// whole snapshot (Microcom-Simulator#1).
+pub const PROTOCOL: i64 = 2;
 /// The engine drops a connection that gets no poll and no send for this time. Why: closed browser tabs send no close.
 pub const IDLE: Duration = Duration::from_secs(150);
 /// The maximum length of the queue of a connection. A longer queue changes to one new snapshot.
@@ -97,6 +98,8 @@ pub fn station_view(msg: &Value, gid: i64, scope: &HashSet<i64>) -> Option<Value
                 "extKeys": {}, "panelModels": {}, "meta": st.get("meta").cloned().unwrap_or(json!({})),
                 "facMeta": st.get("facMeta").cloned().unwrap_or(json!({})), "talent": in_scope(st.get("talent"))}}))
         }
+        // A panel's snapshot holds all the ports and no summaries, extended keys or panel models: so does its delta.
+        "cfgdelta" => Some(json!({"t": "cfgdelta", "facility": msg.get("facility"), "ports": msg.get("ports")})),
         "routes" => Some(json!({"t": "routes", "routes": list(msg.get("routes"), &route_ok), "relays": [],
             "active": list(msg.get("active"), &mine), "xt": [], "talent": in_scope(msg.get("talent"))})),
         "meta" | "facmeta" => Some(msg.clone()),
@@ -346,6 +349,14 @@ impl Host {
                 let f = num("facility")?;
                 return Ok(Some(json!({"t": "cfg", "facility": f, "cfg": e.get_config(f)?})));
             }
+            "getmeta" => {
+                // The people of one production: the operator's snapshot leaves them out (Microcom-Simulator#1).
+                let f = num("facility")?;
+                if !(0..e.profile.facilities as i64).contains(&f) {
+                    return Err("no such production".into());
+                }
+                return Ok(Some(json!({"t": "metas", "facility": f, "meta": e.meta_of(f)})));
+            }
             "setcfg" => e.set_config(num("facility")?, need("changes")?)?,
             "talent" => {
                 let flag = |k: &str| o.get(k).filter(|v| !v.is_null()).map(truthy);
@@ -402,7 +413,7 @@ impl Host {
             c.queue.extend(out.iter().cloned());
             if c.queue.len() > QUEUE_CAP {
                 // A client that does not poll: one new snapshot holds all that it missed.
-                let s = fresh.get_or_insert_with(|| json!({"t": "snapshot", "state": self.engine.snapshot()}));
+                let s = fresh.get_or_insert_with(|| json!({"t": "snapshot", "state": self.engine.snapshot_with(false)}));
                 c.queue.clear();
                 c.queue.push_back(s.clone());
             }
@@ -427,7 +438,9 @@ impl Host {
     }
 
     // ---- Operator connections over HTTP -------------------------------------------------------
-    /// Opens an operator connection and gives its id, and hello + snapshot. Why: POST /api/microcom/open.
+    /// Opens an operator connection and gives its id, and hello + snapshot. The snapshot leaves out the people; the
+    /// client asks for them by production (`getmeta`). Why: POST /api/microcom/open; 1719 kB with the people of all 150
+    /// productions (Microcom-Simulator#1).
     pub fn open(&mut self) -> (u64, Vec<Value>) {
         self.distribute();
         let id = self.next_id;
@@ -435,7 +448,7 @@ impl Host {
         self.conns.insert(id, Conn { queue: VecDeque::new(), seen: Instant::now() });
         let msgs = vec![
             json!({"t": "hello", "admin": true, "gid": null, "proto": PROTOCOL}),
-            json!({"t": "snapshot", "state": self.engine.snapshot()}),
+            json!({"t": "snapshot", "state": self.engine.snapshot_with(false)}),
         ];
         (id, msgs)
     }
@@ -575,10 +588,17 @@ mod tests {
     fn opens_with_hello_and_snapshot() {
         let mut h = host();
         let (id, msgs) = h.open();
-        assert_eq!(msgs[0], json!({"t": "hello", "admin": true, "gid": null, "proto": 1}));
+        assert_eq!(msgs[0], json!({"t": "hello", "admin": true, "gid": null, "proto": PROTOCOL}));
         assert_eq!(msgs[1]["t"], "snapshot");
         assert_eq!(msgs[1]["state"]["ports"].as_array().unwrap().len(), 9600);
         assert_eq!(msgs[1]["state"]["facilities"].as_array().unwrap().len(), 150);
+        assert_eq!((msgs[1]["state"]["meta"].clone(), msgs[1]["state"]["metaOnDemand"].clone()), (json!({}), json!(true)));
+        // The people of one production come on demand.
+        let m = h.send(id, &json!({"t": "getmeta", "facility": 2})).unwrap();
+        assert_eq!(m[0]["t"], "metas");
+        let ppl = m[0]["meta"].as_object().unwrap();
+        assert!(!ppl.is_empty() && ppl.keys().all(|g| (129..=192).contains(&g.parse::<i64>().unwrap())), "{ppl:?}");
+        assert_eq!(h.send(id, &json!({"t": "getmeta", "facility": 150})).unwrap()[0]["t"], "error");
         assert_eq!(h.poll(id).unwrap(), Vec::<Value>::new());
         assert_eq!(h.status()["clients"], 1);
     }
@@ -655,8 +675,73 @@ mod tests {
         h.tick();
         let msgs = h.poll(id).unwrap();
         let ts: Vec<&str> = msgs.iter().map(|m| m["t"].as_str().unwrap()).collect();
+        assert_eq!(ts, ["routes", "cfgdelta"]);
+        assert_eq!(msgs[1]["facility"], 0);
+        assert_eq!(msgs[1]["ports"][12][3], "NEW1");
+        assert_eq!(msgs[1]["ports"].as_array().unwrap().len(), 64, "one production's ports");
+        assert_eq!(msgs[1]["fac"]["id"], 0);
+    }
+
+    /// Microcom-Simulator#1: the snapshot at open with each `cfgdelta` applied equals the snapshot after the changes.
+    /// Why: a client keeps its state from the deltas alone.
+    #[test]
+    fn deltas_applied_give_the_new_snapshot() {
+        let mut h = host();
+        let (id, msgs) = h.open();
+        let mut snap = msgs[1]["state"].clone();
+        let keys: Vec<Value> = (0..40).map(|i| if i < 3 { json!([1 + i, 0xe0]) } else { json!([0, 0]) }).collect();
+        for m in [
+            json!({"t": "setcfg", "facility": 3, "changes": {"mnemonic": {"13": "NEW1"}, "keys": {"14": keys}}}),
+            json!({"t": "extkeys", "gid": 5 * 64 + 2, "keys": [{"label": "TEST", "targets": [1], "talk": true}]}),
+            json!({"t": "panelmodel", "gid": 5 * 64 + 3, "model": "M7864"}),
+            json!({"t": "panelmodel", "gid": 1, "model": null}),
+            json!({"t": "setcfg", "facility": 7, "changes": {"overlay": {"5": "OVL"}}}),
+        ] {
+            let r = h.send(id, &m).unwrap();
+            assert!(r.iter().all(|x| x["t"] != "error"), "{m} gives {r:?}");
+        }
+        h.tick();
+        let mut n = 0;
+        for m in h.poll(id).unwrap() {
+            match m["t"].as_str() {
+                Some("cfgdelta") => {
+                    apply_delta(&mut snap, &m, h.engine.profile.slice);
+                    n += 1;
+                }
+                Some("snapshot") => panic!("a whole snapshot for {n} productions"),
+                _ => {}
+            }
+        }
+        assert_eq!(n, 4, "productions 0, 3, 5 and 7");
+        let now = h.engine.snapshot();
+        for k in ["ports", "facilities", "extKeys", "panelModels"] {
+            assert_eq!(snap[k], now[k], "{k}");
+        }
+        // More than DELTA_MAX productions at once: one snapshot.
+        for f in 0..=crate::engine::DELTA_MAX as i64 {
+            h.send(id, &json!({"t": "setcfg", "facility": f, "changes": {"mnemonic": {"13": "MANY"}}})).unwrap();
+        }
+        h.tick();
+        let ts: Vec<String> = h.poll(id).unwrap().iter().filter(|m| m["t"] != "event").map(|m| m["t"].as_str().unwrap().to_string()).collect();
         assert_eq!(ts, ["routes", "snapshot"]);
-        assert_eq!(msgs[1]["state"]["ports"][12][3], "NEW1");
+    }
+
+    /// Applies a `cfgdelta` to a snapshot as a client does. Why: the test checks that the deltas are whole.
+    fn apply_delta(snap: &mut Value, d: &Value, slice: i64) {
+        let f = d["facility"].as_i64().unwrap();
+        let lo = f * slice + 1;
+        let hi = lo + slice;
+        for (i, p) in d["ports"].as_array().unwrap().iter().enumerate() {
+            snap["ports"][(f * slice) as usize + i] = p.clone();
+        }
+        snap["facilities"][f as usize] = d["fac"].clone();
+        for k in ["extKeys", "panelModels"] {
+            let o = snap[k].as_object_mut().unwrap();
+            o.retain(|g, _| !(lo..hi).contains(&g.parse::<i64>().unwrap()));
+            for (g, v) in d[k].as_object().unwrap() {
+                o.insert(g.clone(), v.clone());
+            }
+        }
     }
 
     #[test]
@@ -895,6 +980,9 @@ mod tests {
         // Microcom-Simulator#1: the sizes and times at 150 productions.
         let (t_new, mut h) = timed(|| Host::new(Some(std::env::temp_dir().join("wbs-microcom-bench/microcom.json"))));
         let (t_snap, snap) = timed(|| h.engine.snapshot().to_string());
+        let parts = h.engine.snapshot();
+        let sizes: Vec<String> = parts.as_object().unwrap().iter().map(|(k, v)| format!("{k} {} kB", v.to_string().len() / 1000)).collect();
+        println!("snapshot parts: {}", sizes.join(", "));
         let (t_state, _) = timed(|| h.engine.state());
         let (t_full, _) = timed(|| h.saved_full());
         h.request(&json!({"t": "setcfg", "facility": 3, "changes": {"mnemonic": {"13": "NEW1"}}}));
@@ -903,19 +991,23 @@ mod tests {
         h.tick();
         h.engine.save_due = 1.0;
         let (t_tick, job) = timed(|| h.tick_job());
-        let (id, _) = h.open();
+        let (id, first) = h.open();
+        let opened: usize = first.iter().map(|m| m.to_string().len()).sum();
         h.send(id, &json!({"t": "setcfg", "facility": 4, "changes": {"mnemonic": {"13": "NEW2"}}})).unwrap();
         h.tick();
         let sent: usize = h.poll(id).unwrap().iter().map(|m| m.to_string().len()).sum();
         println!(
             "new {t_new:.0} ms | snapshot {} kB in {t_snap:.0} ms | state {t_state:.0} ms | full diff {t_full:.0} ms | \
              saved after one edit {t_saved:.1} ms | tick with the save under the lock {t_tick:.1} ms (job: {}) | \
-             broadcast after one edit {} kB",
+             broadcast after one edit {} kB | open (hello + snapshot, people on demand) {} kB",
             snap.len() / 1000,
             job.is_some(),
-            sent / 1000
+            sent / 1000,
+            opened / 1000
         );
         assert!(job.is_some(), "a save was due");
+        assert!(sent < 50_000, "the broadcast after one edit is {} kB", sent / 1000);
+        assert!(opened < 800_000, "open gives {} kB", opened / 1000);
         assert!(t_saved < 20.0, "saved() after one edit takes {t_saved:.1} ms");
         assert!(t_tick < 20.0, "the tick holds the lock {t_tick:.1} ms");
         let _ = std::fs::remove_dir_all(std::env::temp_dir().join("wbs-microcom-bench"));
