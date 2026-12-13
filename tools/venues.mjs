@@ -6,11 +6,15 @@
  *
  * Reads  the placements (Placements.WBSps.ca: index.json's sports, places and venues order; placements/<rack>.<key>.json
  *        intercom: show, ports 1-32 [mnemonic, role], keys mnemonic → [mnemonic …]).
- * Writes data/venues.json: [{key, name, rack, ports: [[mn, role] × 32], keys: {mn: [mn …]}}], in that order: production
- *        n is venue n (the Rust engine include_str!s it, the browser engine imports it). Productions past the last
- *        venue are spares.
+ * Writes data/venues.json: [{key, name, rack, ports: [[mn, role] × 32], keys: {mn: [mn …]}}]. Production n is venue n
+ *        (the Rust engine include_str!s it, the browser engine imports it). Productions past the last venue are spares.
+ * Order  the venues already in data/venues.json keep their order; a new placement goes at the end; a removed one is
+ *        left out. Why (Microcom-Simulator#2): a new placement must not move the production numbers of the others.
+ *        The saved patch is keyed by venue (rust/src/stable.rs), so a removed venue moves no saved change.
+ * Check  --check builds in memory and exits 1 when data/venues.json differs (stale). CI and test/venues-fresh.test.ts
+ *        run it. Why: nothing else re-runs this tool when a placement changes.
  * Rerun  after a placement is added, renamed or its intercom show changes; commit data/venues.json.
- * Usage  node tools/venues.mjs [--placements <dir>] [--dry-run]
+ * Usage  node tools/venues.mjs [--placements <dir>] [--out <venues.json>] [--dry-run | --check]
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -20,11 +24,20 @@ const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.a
 const dir = resolve(arg('--placements') ?? join(here, '../../../../XTM.WBSps.ca/Placements.WBSps.ca'));
 if (!existsSync(join(dir, 'index.json'))) { console.error(`no placements at ${dir} (--placements <dir>)`); process.exit(1); }
 const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8'));
-const order = [
+const out = resolve(arg('--out') ?? join(here, '../data/venues.json'));
+const fresh = [
   ...index.sports.order.map((k) => ['sports', k]),
   ...index.places.order.map((k) => ['places', k]),
   ...index.venues.map((k) => ['venue', k]),
 ];
+/** The rack.key of a venue. Why: the same key can be in two racks. */
+const id = ([rack, key]) => `${rack}.${key}`;
+// The order: the venues of the current file first (those still placed), then the new placements in index order.
+const placed = new Set(fresh.map(id));
+const before = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')).map((v) => [v.rack, v.key]) : [];
+const kept = before.filter((v) => placed.has(id(v)));
+const known = new Set(kept.map(id));
+const order = [...kept, ...fresh.filter((v) => !known.has(id(v)))];
 const venues = order.map(([rack, key]) => {
   const p = JSON.parse(readFileSync(join(dir, 'placements', `${rack}.${key}.json`), 'utf8'));
   const ic = p.intercom;
@@ -32,5 +45,13 @@ const venues = order.map(([rack, key]) => {
   return { key, name: p.name, rack, ports, keys: ic.keys ?? {} };
 });
 const text = JSON.stringify(venues) + '\n';
-if (process.argv.includes('--dry-run')) console.log(`${venues.length} venues, ${text.length} bytes (not written)`);
-else { writeFileSync(join(here, '../data/venues.json'), text); console.log(`data/venues.json: ${venues.length} venues, ${text.length} bytes`); }
+if (process.argv.includes('--check')) {
+  const now = existsSync(out) ? readFileSync(out, 'utf8') : '';
+  if (now === text) console.log(`${out} is up to date: ${venues.length} venues`);
+  else {
+    const gone = before.length - kept.length, added = order.length - kept.length;
+    console.error(`${out} is stale against ${dir}: ${added} new, ${gone} removed, or changed names or intercom shows; run node tools/venues.mjs and commit it`);
+    process.exit(1);
+  }
+} else if (process.argv.includes('--dry-run')) console.log(`${venues.length} venues, ${text.length} bytes (not written)`);
+else { writeFileSync(out, text); console.log(`${out}: ${venues.length} venues, ${text.length} bytes`); }

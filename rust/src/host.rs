@@ -15,6 +15,7 @@ use crate::diff;
 use crate::engine::{counts, Engine};
 use crate::js::{host_num, truthy};
 use crate::profile::Profile;
+use crate::stable;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -113,8 +114,10 @@ pub struct Host {
     store: Option<PathBuf>,
     conns: BTreeMap<u64, Conn>,
     next_id: u64,
-    /// The venues' programming as built, with `facilities` keyed (microcom.json patches it).
+    /// The venues' programming as built, keyed by venue (stable.rs; microcom.json patches it).
     base: Value,
+    /// The venue keys of the productions, in order (stable.rs). Why: `saved` keys the state with the same list.
+    venue_keys: Vec<String>,
 }
 
 /// The name of the base of the patch in microcom.json: this version of the venues' programming.
@@ -128,7 +131,8 @@ fn err(message: impl Into<String>) -> Value {
 
 impl Host {
     /// Makes the engine: the venues' programming (built again at each start) with the changes from `store`
-    /// (microcom.json: {"base": BASE, "patch": …}, diff.rs).
+    /// (microcom.json: {"base": BASE, "layout": "venue", "patch": …}, diff.rs + stable.rs). An older patch keyed by
+    /// production number is loaded the old way and saved again keyed by venue.
     ///
     /// A file of the older whole state (32 productions, the classic demo) goes to microcom.classic.json, and the
     /// venues start clean. Why: `lib.rs` makes the one engine of the Tap with it.
@@ -151,16 +155,30 @@ impl Host {
         let (meta, fac_meta) = demo::build_meta(&engine.profile, &engine.facilities);
         engine.meta = meta;
         engine.fac_meta = fac_meta;
-        let base = diff::facilities_keyed(&engine.state());
+        let venue_keys = stable::venue_keys();
+        let slice = engine.profile.slice;
+        let built = engine.state();
+        let base = stable::keyed(&built, &venue_keys, slice);
         let n = engine.facilities.len();
         let mut fresh = true;
+        let mut convert = false;
         match saved {
             Some(s) if s.get("base").and_then(|b| b.as_str()) == Some(BASE) => {
                 let patch = s.get("patch").cloned().unwrap_or(json!({}));
-                let state = diff::facilities_listed(&diff::apply(&base, &patch), n);
+                // A patch keyed by venue (layout "venue"), or an older one keyed by production number.
+                let by_venue = s.get("layout").and_then(|l| l.as_str()) == Some(stable::LAYOUT);
+                let state = if by_venue {
+                    stable::listed(&diff::apply(&base, &patch), &venue_keys, slice, n)
+                } else {
+                    diff::facilities_listed(&diff::apply(&diff::facilities_keyed(&built), &patch), n)
+                };
                 engine.load(&state);
                 engine.set_talent_state(state.get("talent"));
                 fresh = false;
+                if !by_venue {
+                    engine.log("config", "microcom.json keyed by production number: saved again keyed by venue", None);
+                    convert = true;
+                }
             }
             Some(s) => {
                 if let Some(p) = &store {
@@ -174,8 +192,8 @@ impl Host {
             engine.log("config", "venue programming loaded for every production", None);
         }
         engine.recompute(false);
-        let mut host = Host { engine, store, conns: BTreeMap::new(), next_id: 1, base };
-        if fresh {
+        let mut host = Host { engine, store, conns: BTreeMap::new(), next_id: 1, base, venue_keys };
+        if fresh || convert {
             host.save();
         }
         let p = &host.engine.profile;
@@ -188,12 +206,13 @@ impl Host {
         host
     }
 
-    /// Gives the changes from the venues' programming (microcom.json, the .WBS): {"base", "patch"}.
+    /// Gives the changes from the venues' programming (microcom.json, the .WBS): {"base", "layout", "patch"}, keyed by
+    /// venue (stable.rs).
     /// Why: `save` writes it, and the whole-console .WBS file holds it.
     pub fn saved(&self) -> Value {
-        let now = diff::facilities_keyed(&self.engine.state());
+        let now = stable::keyed(&self.engine.state(), &self.venue_keys, self.engine.profile.slice);
         let patch = diff::diff(&now, &self.base).unwrap_or(json!({}));
-        json!({"base": BASE, "patch": patch})
+        json!({"base": BASE, "layout": stable::LAYOUT, "patch": patch})
     }
 
     /// Saves the changes to microcom.json. It writes a new file, then renames it into place.
@@ -521,7 +540,7 @@ mod tests {
         }
         assert!(e.routes.is_empty(), "no audio routed to any venue");
         // The saved file holds only the changes: nothing yet.
-        assert_eq!(h.saved(), json!({"base": BASE, "patch": {}}));
+        assert_eq!(h.saved(), json!({"base": BASE, "layout": "venue", "patch": {}}));
     }
 
     #[test]
@@ -561,6 +580,27 @@ mod tests {
             }
             assert!(again.engine.state()[k] == h.engine.state()[k], "{k} differs after a reload");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saves_keyed_by_venue_and_converts_an_older_file() {
+        let mut h = host();
+        h.request(&json!({"t": "meta", "gid": 7, "meta": {"name": "Pat Q"}}));
+        let saved = h.saved();
+        let v = &crate::venues::all()[0];
+        let k = format!("{}.{}/7", v.rack, v.key);
+        assert_eq!(saved["patch"]["meta"][&k]["name"], "Pat Q", "keyed by venue: {saved}");
+        // An older microcom.json (no layout: keyed by production number) loads, and is saved again keyed by venue.
+        let dir = std::env::temp_dir().join(format!("wbs-microcom-old-{}", std::process::id()));
+        let path = dir.join("microcom.json");
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(&path, json!({"base": BASE, "patch": {"meta": {"7": {"name": {"$": null}, "who": "old"}}}}).to_string()).unwrap();
+        let again = Host::new(Some(path.clone()));
+        assert_eq!(again.engine.meta[&7]["who"], "old");
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(file["layout"], "venue");
+        assert_eq!(file["patch"]["meta"][&k]["who"], "old");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

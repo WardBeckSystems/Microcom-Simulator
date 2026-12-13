@@ -19,8 +19,16 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # The placements that data/venues.json is made from (Microcom-Simulator#2): fail when it is stale.
+      - uses: actions/checkout@v4
+        with:
+          repository: WardBeckSystems/Placements.WBSps.ca
+          path: .placements
       - run: npm ci
+      - run: node tools/venues.mjs --check --placements .placements
       - run: npm test
+        env:
+          PLACEMENTS: ${{ github.workspace }}/.placements
       - run: npm run build:static
       - uses: actions/upload-pages-artifact@v3
         with:

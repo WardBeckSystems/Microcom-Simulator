@@ -27,13 +27,15 @@ The repository has no `test/module-test.json`.
 | `test/local-parity.test.ts` | The browser engine (`src/local`) gives the same replies and broadcasts as the Python engine. Live when the Python engine is there; else against the recorded trace (`test/fixtures/local-parity.trace.json`). |
 | `test/local-engine.test.ts` | The frame-link byte protocol, the mixer, 'recently said' and proximity of the browser engine. |
 | `test/local-transport.test.ts` | The transport between the page and the engine (`socket.ts`, `serve.ts`), with the in-page engine. |
-| `test/local-venues.test.ts` | The venues' matrix: 150 productions, production n is venue n, SUB MIC and AUX. |
+| `test/local-venues.test.ts` | The venues' matrix: 150 productions, production n is venue n, SUB MIC and AUX, the save keyed by venue. |
+| `test/local-stable.test.ts` | The state keyed by venue: a new venue at the front keeps each saved change on its venue. |
+| `test/venues-fresh.test.ts` | `data/venues.json` is in step with Placements.WBSps.ca (`tools/venues.mjs --check`), and a new placement goes at the end. Skipped without the placements (`PLACEMENTS=<dir>`). |
 | `test/emu-diff.test.ts` | The TypeScript 8086 against the Unicorn reference, on MCOM.EXE. Skipped without MCOM.EXE. |
 | `test/m2026/*.test.ts` | The MicroCOM 2026 face layout, map mathematics, blip detection, history and labels. |
 | `test/matrix/*.test.ts` | The pure parts of the matrix page: the mix, the grid mathematics, the panel layout and URLs, the store, the turret. |
 | `test/mc3/*.test.ts` | The MicroCOM III screens through the app, the array editors, and the core. |
 | `test/strip/*.test.ts` | The decisions and the messages of the key strip. |
-| `cargo test -p wbs-microcom` | The Rust unit tests (connections, queues, venues, MASTER CONTROL, save and load, patch, ordered map, value rules) and `rust/tests/parity.rs`: the Tap engine gives the same replies as the recorded trace of the browser engine (`rust/tests/fixtures/`). |
+| `cargo test -p wbs-microcom` | The Rust unit tests (connections, queues, venues, MASTER CONTROL, save and load, patch, keys by venue, ordered map, value rules) and `rust/tests/parity.rs`: the Tap engine gives the same replies as the recorded trace of the browser engine (`rust/tests/fixtures/`). |
 
 The skipped tests need MCOM.EXE or the original MCOMFILE.* files.
 

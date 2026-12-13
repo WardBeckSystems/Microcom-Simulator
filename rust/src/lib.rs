@@ -35,6 +35,7 @@ pub mod people;
 pub mod plugin;
 pub mod profile;
 pub mod routing;
+pub mod stable;
 pub mod venues;
 pub mod views;
 

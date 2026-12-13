@@ -78,7 +78,11 @@ The Tap carries the WebSocket messages of the simulator over HTTP:
 - The Tap engine does not do intercom audio, proximity, said-history and clips, the serial FacilityLink (MCOM.EXE),
   MCOM setup import and panel links. It answers these requests with `{"t": "error", "message": "not in the Tap engine"}`.
 - The engine keeps its state in `microcom.json` beside the Tap log. The file holds only the changes from the venues'
-  programming (`{"base", "patch"}`, `rust/src/diff.rs`).
+  programming (`{"base", "layout": "venue", "patch"}`, `rust/src/diff.rs`). The patch is keyed by venue
+  (`"<rack>.<key>"`, a port `"<rack>.<key>/<port>"`, `rust/src/stable.rs`), so a new placement does not move a saved
+  change to another venue. An older file keyed by production number is loaded, then saved again keyed by venue.
+- `tools/venues.mjs` keeps the order of `data/venues.json` and puts a new placement at the end. CI runs
+  `tools/venues.mjs --check` against Placements.WBSps.ca and fails when `data/venues.json` is stale.
 
 ## Files
 
@@ -99,6 +103,7 @@ Each file has one job. The module comment at the top of each file gives the deta
 | `rust/src/people.rs` | The MicroCOM 2026 people and places |
 | `rust/src/venues.rs` | The venues from `data/venues.json` |
 | `rust/src/diff.rs` | The patch of the operator's changes against the venues' programming |
+| `rust/src/stable.rs` | The saved state keyed by venue, not by production number |
 | `rust/src/js.rs` | The JavaScript and Python value rules of the replies |
 | `rust/src/omap.rs` | A map with the insertion order of a JavaScript Map |
 | `rust/tests/parity.rs` | The parity test against the recorded trace of the browser engine |
@@ -116,6 +121,7 @@ Each file has one job. The module comment at the top of each file gives the deta
 | `src/local/people.ts` | The MicroCOM 2026 people and places |
 | `src/local/venues.ts` | The venues from `data/venues.json` |
 | `src/local/diff.ts` | The patch of the operator's changes |
+| `src/local/stable.ts` | The saved state keyed by venue, not by production number |
 | `src/local/access.ts` | The access rules and the panel tokens |
 | `src/local/store.ts` | The storage of the engine in IndexedDB |
 | `src/local/audio.ts` | The intercom audio mix through the crosspoints |
@@ -187,7 +193,7 @@ Each file has one job. The module comment at the top of each file gives the deta
 | `src/strip/main.ts` | The entry of `strip.html` |
 | `src/strip/model.ts` | The decisions of the key strip |
 | `src/strip/wire.ts` | The messages between the strip and its frame |
-| `tools/venues.mjs` | Makes `data/venues.json` from the placements |
+| `tools/venues.mjs` | Makes `data/venues.json` from the placements (`--check`: exit 1 when it is stale) |
 | `bin/mc3.mjs` | MicroCOM III in a Linux terminal |
 | `test/` | The vitest tests (see [TEST.md](TEST.md)) |
 

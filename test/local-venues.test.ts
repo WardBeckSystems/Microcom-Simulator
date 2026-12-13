@@ -1,7 +1,7 @@
 /**
  * Tests the matrix of the venues (src/local/venues.ts, buildVenues in demo.ts; rust/src/host.rs tests the same): 150
  * productions, production n is venue n, SUB MIC and AUX in each are routed nowhere, MASTER CONTROL picks its venue,
- * and only changes are saved.
+ * and only changes are saved, keyed by venue.
  *
  * Why a separate file: the venues profile is not the classic profile of the other tests.
  */
@@ -36,7 +36,7 @@ describe('the venues matrix', () => {
       expect(e.meta[f * 64 + 33].source).toBe('SWEEP DN');
     }
     expect(e.snapshot().routes).toEqual([]);
-    expect(h.saved()).toEqual({ base: BASE, patch: {} });
+    expect(h.saved()).toEqual({ base: BASE, layout: 'venue', patch: {} });
   });
 
   it('lets MASTER CONTROL pick the venue it controls, and saves only that', async () => {
@@ -53,5 +53,18 @@ describe('the venues matrix', () => {
     const again = await make(saved);
     expect(again.engine.extKeys[mcr][0].targets).toEqual([3 * 64 + 1]);
     expect(again.engine.facMeta[mc].controls).toBe(3);
+  });
+
+  it('saves keyed by venue, and saves an older patch keyed by number again keyed by venue', async () => {
+    const h = await make();
+    h.handle({ admin: true, gid: null }, { t: 'meta', gid: 7, meta: { name: 'Pat Q' } });
+    const k = `${VENUES[0].rack}.${VENUES[0].key}/7`;
+    expect((h.saved().patch as { meta: Record<string, { name: string }> }).meta[k].name).toBe('Pat Q');
+    const saves: unknown[] = [];
+    const old = await make({ base: BASE, patch: { meta: { 7: { who: 'old' } } } }, saves);
+    expect(old.engine.meta[7].who).toBe('old');
+    const last = saves.at(-1) as { layout: string; patch: { meta: Record<string, { who: string }> } };
+    expect(last.layout).toBe('venue');
+    expect(last.patch.meta[k].who).toBe('old');
   });
 });

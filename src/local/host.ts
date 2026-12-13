@@ -9,6 +9,7 @@
  * rust/src/host.rs.
  */
 import { apply, diff, facilitiesKeyed, facilitiesListed } from './diff';
+import { LAYOUT, keyed, listed, venueKeys } from './stable';
 import { Access, mayOperate, type Role } from './access';
 import { AudioHub, type Send } from './audio';
 import * as demo from './demo';
@@ -103,17 +104,23 @@ export class Host {
       this.engine = new Engine(profile, saver, null);
       [this.engine.facilities, this.engine.extKeys, this.engine.panelModels] = demo.build(profile);
       [this.engine.meta, this.engine.facMeta] = demo.buildMeta(profile, this.engine.facilities);
-      this.base = facilitiesKeyed(this.engine.state());
-      const s = state as { base?: string; patch?: unknown } | null;
+      const built = this.engine.state();
+      this.base = keyed(built, this.venueKeys, profile.slice);
+      const s = state as { base?: string; layout?: string; patch?: unknown } | null;
+      // A patch keyed by venue (layout "venue", stable.ts), or an older one keyed by production number.
+      const byVenue = !!s && s.layout === LAYOUT;
       if (s && s.base === BASE) {
-        const st = facilitiesListed(apply(this.base, s.patch ?? {}) as Record<string, unknown>, profile.facilities);
+        const st = byVenue
+          ? listed(apply(this.base, s.patch ?? {}) as Record<string, unknown>, this.venueKeys, profile.slice, profile.facilities)
+          : facilitiesListed(apply(facilitiesKeyed(built), s.patch ?? {}) as Record<string, unknown>, profile.facilities);
         this.engine.load(st);
         this.engine.setTalentState(st.talent);
+        if (!byVenue) this.engine.log('config', 'saved state keyed by production number: saved again keyed by venue');
       } else {
         this.engine.log('config', 'venue programming loaded for every production');
       }
       this.engine.recompute(false);
-      if (!(s && s.base === BASE)) this.engine.save();
+      if (!(s && s.base === BASE && byVenue)) this.engine.save();
     } else {
       this.engine = new Engine(profile, store, state);
       if (!state) {
@@ -137,12 +144,14 @@ export class Host {
       'running in this browser (local engine), serial links in-browser');
   }
 
-  /** The venues' programming as built, with `facilities` keyed (the saved patch is against it). */
+  /** The venues' programming as built, keyed by venue (stable.ts; the saved patch is against it). */
   private base: Record<string, unknown> = {};
+  /** The venue keys of the productions, in order. Why: `saved` keys the state with the same list as `base`. */
+  private readonly venueKeys = venueKeys();
 
-  /** Gives the changes from the venues' programming: {base, patch}. Why: the store saves only this. */
+  /** Gives the changes from the venues' programming: {base, layout, patch}, keyed by venue. Why: the store saves only this. */
   saved(state: Record<string, unknown> = this.engine.state()) {
-    return { base: BASE, patch: diff(facilitiesKeyed(state), this.base) ?? {} };
+    return { base: BASE, layout: LAYOUT, patch: diff(keyed(state, this.venueKeys, this.engine.profile.slice), this.base) ?? {} };
   }
 
   /** Makes a profile. Why: `serve.ts` needs the port count before it makes the host. */
