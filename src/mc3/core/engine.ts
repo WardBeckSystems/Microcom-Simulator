@@ -44,7 +44,11 @@ export interface Location {
 /** The data of a person at a port. Why: People & Places edits it. */
 export interface Meta { name?: string; role?: string; emoji?: string; location?: Location }
 /** The data of a production's place. Why: Production Setup edits it, and the status panel shows its name and site. */
-export interface FacMeta { name?: string; site?: string; building?: string; lat?: number | string; lon?: number | string }
+export interface FacMeta {
+  name?: string; site?: string; building?: string; lat?: number | string; lon?: number | string;
+  /** MASTER CONTROL only: the production (0-based) that its panel's extended keys reach (engine `mcrvenue`). */
+  controls?: number;
+}
 
 /**
  * The part of a WebSocket that the client uses. Why: the browser WebSocket and the Node 24 global WebSocket both fit

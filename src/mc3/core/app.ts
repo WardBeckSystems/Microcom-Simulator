@@ -17,7 +17,7 @@ import { matrixIndexTable } from './screens/indexTable';
 import { keypadPrefix } from './screens/keypad';
 import { overlayDefinition } from './screens/overlay';
 import { peoplePlaces, productionSetup } from './screens/people';
-import { copyProduction, printerSetup, selectProduction } from './screens/prodsel';
+import { copyProduction, goProduction, printerSetup, selectProduction } from './screens/prodsel';
 import { dataLinkTest, transfer } from './screens/transfer';
 import { clearMsg, confirm, helpWindow, menuBar, wopen, type BarItem } from './tcxl';
 
@@ -58,17 +58,24 @@ export class App {
   readonly ctx: Ctx;
   private inMenu = false;
   private quit = false;
+  /**
+   * A production asked for from outside (goProduction) while a screen was open, and the production that was active
+   * then. Why: it is applied when the main menu shows again, so that an open edit is not torn.
+   */
+  private pending: { f: number; from: number } | null = null;
 
   /**
-   * Makes the runtime, the engine client and the workspace, and picks the first production (0 … 31). Why: `run`
-   * needs them ready.
+   * Makes the runtime, the engine client and the workspace, and picks the first production. It is kept to the
+   * engine's productions when the snapshot comes (run), not to 32 here: the venues' matrix has 150. Why: `run` needs
+   * them ready.
    */
   constructor(o: AppOptions) {
     this.rt = o.runtime ?? new Runtime(o.host ?? {});
     if (o.host) this.rt.host = o.host;
     this.eng = new EngineClient(o.url, o.factory);
     this.ws = new Workspace(this.eng);
-    this.ws.current = Math.max(0, Math.min(31, o.production ?? 0));
+    const first = Math.floor(o.production ?? 0);
+    this.ws.current = Number.isFinite(first) ? Math.max(0, first) : 0;
     this.ctx = { rt: this.rt, eng: this.eng, ws: this.ws, printer: { type: 0 }, server: o.server ?? o.url };
   }
 
@@ -140,8 +147,47 @@ export class App {
     this.rt.idle = () => clock(this.ctx);
     this.rt.onKey(K.ALT_P, async () => {
       this.inMenu = false;
-      try { await selectProduction(this.ctx); } finally { refreshStatus(this.ctx); this.inMenu = true; }
+      try { await selectProduction(this.ctx); } finally { refreshStatus(this.ctx); this.inMenu = true; this.applyPending(); }
     });
+    this.applyPending();
+  }
+
+  /**
+   * Switches the running software to production `f` (0-based), as Select Production does. While the main menu shows,
+   * it switches at once; while a screen is open, it switches when the main menu shows again. Before the engine's
+   * snapshot it only sets the production that the software starts with.
+   *
+   * Why: a place picked outside the software (the XTM's SPORTS / PLACES / PLACEMENT) shows its production at once.
+   */
+  goProduction(f: number): void {
+    f = Math.floor(f);
+    if (!Number.isFinite(f) || f < 0) return;
+    if (!this.eng.connected || !this.eng.profile) {
+      this.ws.current = f;
+      if (this.inMenu) refreshStatus(this.ctx);
+      return;
+    }
+    f = Math.min(f, this.eng.facilities - 1);
+    if (this.inMenu) { this.pending = null; void goProduction(this.ctx, f); } else this.pending = { f, from: this.ws.current };
+  }
+
+  /**
+   * Applies the production that goProduction kept while a screen was open. It is dropped when the user picked a
+   * production of his own since then. Why: the main menu shows again.
+   */
+  private applyPending() {
+    const p = this.pending;
+    this.pending = null;
+    if (!p || this.ws.current !== p.from || p.f === this.ws.current) return;
+    void goProduction(this.ctx, p.f);
+  }
+
+  /**
+   * Keeps the active production to the engine's productions. Why: a production saved or picked for a bigger matrix
+   * must not point past the end of this one.
+   */
+  private keepInRange() {
+    if (this.eng.profile && this.ws.current >= this.eng.facilities) this.ws.current = this.eng.facilities - 1;
   }
 
   /** Gives the main menu bar and its pull-down menus. Why: `menuBar` shows it in each pass of the main loop. */
@@ -213,7 +259,7 @@ export class App {
     rt.onKey(K.ALT_V, async () => this.about());
     rt.screen.hideCursor();
     this.drawTitle();
-    this.eng.on(() => { if (this.inMenu) { this.drawMatrixLine(); refreshStatus(this.ctx); } });
+    this.eng.on(() => { this.keepInRange(); if (this.inMenu) { this.drawMatrixLine(); refreshStatus(this.ctx); } });
     this.eng.connect();
     while (!this.quit) {
       refreshStatus(this.ctx);

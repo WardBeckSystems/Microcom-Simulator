@@ -57,6 +57,34 @@ describe('MicroCOM III shell', () => {
     expect(row(screen(app), 22)).toContain('Hockey Night');
     expect(app.ws.current).toBe(0);
   });
+
+  it('goProduction switches the running software at once (a place picked outside it, COMS.WBSps.ca#1)', async () => {
+    const { app } = await startApp(0, 150);
+    expect(row(screen(app), 22)).toContain('PROD01');
+    app.goProduction(140);
+    await settle(app);
+    expect(app.ws.current).toBe(140);
+    expect(row(screen(app), 22)).toContain('PROD141');
+  });
+
+  it('goProduction waits for the main menu while a screen is open, and the user\'s own pick wins', async () => {
+    const { app } = await startApp(0, 150);
+    await type(app, '{ALT-P}');
+    app.goProduction(140);
+    await settle(app);
+    expect(app.ws.current).toBe(0);                            // the picker stays as it was
+    await type(app, '{ESC}');
+    expect(app.ws.current).toBe(140);                          // the main menu shows: it switches
+    expect(row(screen(app), 22)).toContain('PROD141');
+  });
+
+  it('keeps a first production above 32 when the engine has 150, and keeps it in range of a smaller one', async () => {
+    const big = await startApp(99, 150);
+    expect(big.app.ws.current).toBe(99);
+    expect(row(screen(big.app), 22)).toContain('PROD100');
+    const small = await startApp(99, 32);
+    expect(small.app.ws.current).toBe(31);
+  });
 });
 
 describe('Matrix Index Table', () => {

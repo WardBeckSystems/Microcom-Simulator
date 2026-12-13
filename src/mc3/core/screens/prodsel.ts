@@ -11,6 +11,28 @@ import { clearMsg, confirm, msg, msgWait, pickList } from '../tcxl';
 import { pickProduction } from './assign';
 import { finishTransfer, openTransferWindow, progress } from './transfer';
 
+/**
+ * Switches the active production to `f` and loads it. Goes back to the production before when the engine does not
+ * answer, and gives the reason (null when it worked).
+ *
+ * Why: the picker below and a place picked outside the software (App.goProduction) switch the same way. It shows no
+ * message, so that it can run while the main menu waits for a key.
+ */
+export async function goProduction(ctx: Ctx, f: number): Promise<string | null> {
+  const { ws } = ctx;
+  const prev = ws.current;
+  ws.current = f;
+  refreshStatus(ctx);
+  try {
+    await ws.load();
+    return null;
+  } catch (e) {
+    ws.current = prev;
+    refreshStatus(ctx);
+    return (e as Error).message;
+  }
+}
+
 /** Lets the user pick the active production and loads it. Why: each editor works on the active production. */
 export async function selectProduction(ctx: Ctx) {
   const { ws } = ctx;
@@ -18,10 +40,8 @@ export async function selectProduction(ctx: Ctx) {
   ctx.rt.helpCat = 7;
   const f = await pickProduction(ctx, prev, 'Select Production');
   if (f < 0 || f === prev) return;
-  ws.current = f;
-  refreshStatus(ctx);
-  const p = await production(ctx);
-  if (!p) { ws.current = prev; refreshStatus(ctx); return; }
+  const failed = await goProduction(ctx, f);
+  if (failed !== null) { await msgWait(ctx.rt, 10, `Matrix Engine not ON-LINE!  ${failed}`.slice(0, 68)); return; }
   msg(ctx.rt, 12, `Production now set to ${ctx.eng.fname(f)} ${ctx.eng.prodName(f)}`);
   await ctx.rt.waitKey(700);
   clearMsg(ctx.rt);

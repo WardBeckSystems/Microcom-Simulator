@@ -36,11 +36,12 @@ function demoCfg(f: number): Cfg {
 }
 
 /**
- * A matrix engine in memory: the configurations, the extended keys and the panel models of 32 productions. Why: the
- * app tests need an engine without a server.
+ * A matrix engine in memory: the configurations, the extended keys and the panel models of `n` productions (32, or
+ * 150 as the venues' matrix). Why: the app tests need an engine without a server.
  */
 export class FakeEngine {
-  cfg: Cfg[] = Array.from({ length: 32 }, (_, f) => demoCfg(f));
+  readonly n: number;
+  cfg: Cfg[];
   extKeys: Record<string, { label: string; targets: number[]; talk: boolean; listen: boolean }[]> = {
     '1': [{ label: 'P02', targets: [65], talk: true, listen: true }],
   };
@@ -50,10 +51,16 @@ export class FakeEngine {
   received: Record<string, unknown>[] = [];
   sockets: FakeWs[] = [];
 
+  /** Makes the configurations of the `n` productions. Why: the venues' matrix has more than 32. */
+  constructor(n = 32) {
+    this.n = n;
+    this.cfg = Array.from({ length: n }, (_, f) => demoCfg(f));
+  }
+
   /** Gives the snapshot of the fake engine. Why: each new socket gets one. */
   snapshot() {
     const ports: unknown[] = [];
-    for (let f = 0; f < 32; f++) {
+    for (let f = 0; f < this.n; f++) {
       for (let b = 1; b <= 64; b++) {
         const kind = b <= 24 ? 'panel' : b <= 32 ? 'ifb' : b <= 48 ? 'remote' : 'util';
         const c = this.cfg[f];
@@ -61,7 +68,7 @@ export class FakeEngine {
       }
     }
     return {
-      profile: { name: 'test', facilityPrefix: 'PROD', ports: 2048, slice: 64, facilities: 32, sections: [], mcomSize: 96, tcpBase: 7000 },
+      profile: { name: 'test', facilityPrefix: 'PROD', ports: this.n * 64, slice: 64, facilities: this.n, sections: [], mcomSize: 96, tcpBase: 7000 },
       ports, facilities: this.cfg.map((c, id) => ({ id, configured: c.size > 0 })), links: [], routes: [], relays: [], active: [],
       xt: [], events: [], extKeys: this.extKeys, panelModels: this.panelModels, talent: {}, meta: this.meta, facMeta: this.facMeta,
     };
@@ -151,8 +158,8 @@ export async function settle(app: App) {
  * Starts an app on the fake engine with a fast time scale and a fixed date, and waits until it is idle. Why: each
  * test starts with it.
  */
-export async function startApp(production = 29) {
-  const eng = new FakeEngine();
+export async function startApp(production = 29, productions = 32) {
+  const eng = new FakeEngine(productions);
   const printed: [string, string][] = [];
   const app = new App({ url: 'ws://test/ws', factory: eng.factory, server: '127.0.0.1:8048', production,
     host: { print: (n, t) => { printed.push([n, t]); return n; } } });
