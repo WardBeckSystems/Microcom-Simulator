@@ -35,7 +35,7 @@ The repository has no `test/module-test.json`.
 | `test/matrix/*.test.ts` | The pure parts of the matrix page: the mix, the grid mathematics, the panel layout and URLs, the store, the turret. |
 | `test/mc3/*.test.ts` | The MicroCOM III screens through the app, the array editors, and the core. |
 | `test/strip/*.test.ts` | The decisions and the messages of the key strip. |
-| `cargo test -p wbs-microcom` | The Rust unit tests (connections, queues, venues, MASTER CONTROL, save and load, patch, keys by venue, ordered map, value rules) and `rust/tests/parity.rs`: the Tap engine gives the same replies as the recorded trace of the browser engine (`rust/tests/fixtures/`). |
+| `cargo test -p wbs-microcom` | The Rust unit tests (connections, queues, venues, MASTER CONTROL, save and load, an older whole microcom.json set aside, BASE against the form of the venues' programming and against src/local/host.ts, patch, keys by venue, ordered map, value rules), `rust/tests/wbs_round_trip.rs` (the .WBS export, import and restart of the presets) and `rust/tests/parity.rs`: the Tap engine gives the same replies as the recorded trace of the browser engine (`rust/tests/fixtures/`). |
 
 The skipped tests need MCOM.EXE or the original MCOMFILE.* files.
 

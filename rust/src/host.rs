@@ -566,10 +566,25 @@ mod tests {
         assert!(path.exists(), "the demo programming is saved at once");
         h.request(&json!({"t": "panelmodel", "gid": 3, "model": "M7864"}));
         h.request(&json!({"t": "meta", "gid": 7, "meta": {"name": "Pat Q"}}));
+        // Ward-Beck-Audio-Tap#18: MASTER CONTROL's venue, an edited key, a crosspoint and a talent come back too.
+        let mc = crate::venues::master_control().unwrap() as i64;
+        assert!(h.request(&json!({"t": "mcrvenue", "facility": 5})).is_none());
+        let keys = json!([{"label": "TEST", "targets": [2 * 64 + 1], "talk": true, "listen": false}]);
+        assert!(h.request(&json!({"t": "extkeys", "gid": 2 * 64 + 2, "keys": keys})).is_none());
+        let changes = json!({"mnemonic": {"13": "XPT1"}, "keys": {"1": [[2, 3]]}});
+        assert!(h.request(&json!({"t": "setcfg", "facility": 2, "changes": changes})).is_none());
+        assert!(h.request(&json!({"t": "talent", "gid": 2 * 64 + 25, "mic": false, "cough": true})).is_none());
         h.save();
         let again = Host::new(Some(path.clone()));
         assert_eq!(again.engine.panel_models.get(&3).map(String::as_str), Some("M7864"));
         assert_eq!(again.engine.meta[&7]["name"], "Pat Q");
+        assert_eq!(again.engine.fac_meta[&mc]["controls"], 5, "MASTER CONTROL's venue");
+        assert_eq!(again.engine.ext_keys[&(mc * 64 + 1)][0].targets, vec![5 * 64 + 1]);
+        assert_eq!(again.engine.ext_keys[&(2 * 64 + 2)][0].label, "TEST");
+        assert_eq!(again.engine.facilities[2].mnemonic[&13].trim(), "XPT1");
+        assert_eq!(again.engine.facilities[2].keys[&1], vec![[2, 3]]);
+        let t = again.engine.talent_state(2 * 64 + 25);
+        assert_eq!((t.mic, t.cough), (false, true), "the talent's MIC and COUGH");
         for k in ["facilities", "extKeys", "panelModels", "talent", "meta", "facMeta"] {
             if let (Some(a), Some(b)) =
                 (again.engine.state()[k].as_object().cloned(), h.engine.state()[k].as_object().cloned())
@@ -602,5 +617,79 @@ mod tests {
         assert_eq!(file["layout"], "venue");
         assert_eq!(file["patch"]["meta"][&k]["who"], "old");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_whole_file_is_set_aside() {
+        // A .WBS from before 2026-12-12 holds the whole classic state (32 productions, no "base").
+        let dir = std::env::temp_dir().join(format!("wbs-microcom-classic-{}", std::process::id()));
+        let path = dir.join("microcom.json");
+        let _ = std::fs::create_dir_all(&dir);
+        let classic = Host::with_profile(None, Profile::classic()).engine.state();
+        std::fs::write(&path, classic.to_string()).unwrap();
+        let h = Host::new(Some(path.clone()));
+        let aside: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("microcom.classic.json")).unwrap()).unwrap();
+        assert_eq!(aside, classic, "the old file is kept whole for a manual recovery");
+        assert_eq!(h.saved(), json!({"base": BASE, "layout": "venue", "patch": {}}), "the venues start clean");
+        assert_eq!(h.engine.state(), host().engine.state());
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(file["base"], BASE, "microcom.json is a venues' patch again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Gives the shape of a JSON value: one "path:type" line per field. Object keys that are numbers become "#",
+    /// and the keys at `wild` depths become "*"; list items share one path "[]".
+    /// Why: the shape of the venues' programming changes only when its form changes, not when a venue is added.
+    fn shape(v: &Value, path: &str, depth: usize, wild: &[usize], out: &mut std::collections::BTreeSet<String>) {
+        match v {
+            Value::Object(o) => {
+                out.insert(format!("{path}:object"));
+                for (k, x) in o {
+                    let k = if wild.contains(&depth) { "*" } else if k.parse::<i64>().is_ok() { "#" } else { k.as_str() };
+                    shape(x, &format!("{path}/{k}"), depth + 1, wild, out);
+                }
+            }
+            Value::Array(a) => {
+                out.insert(format!("{path}:array"));
+                for x in a {
+                    shape(x, &format!("{path}[]"), depth + 1, wild, out);
+                }
+            }
+            Value::Null => {}
+            Value::Bool(_) => drop(out.insert(format!("{path}:bool"))),
+            Value::Number(_) => drop(out.insert(format!("{path}:number"))),
+            Value::String(_) => drop(out.insert(format!("{path}:string"))),
+        }
+    }
+
+    /// Gives the FNV-1a hash of a text. Why: a short fixed number in the test, the same on every machine.
+    fn fnv(text: &str) -> u64 {
+        text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    }
+
+    /// The shape of the venues' programming that BASE "venues-1" names.
+    const BASE_SHAPE: u64 = 1_130_993_202_199_627_466;
+
+    #[test]
+    fn base_names_the_shape_of_the_venues() {
+        // Ward-Beck-Audio-Tap#18: a saved patch is laid on the venues' programming named by BASE. When the form of
+        // that programming changes, an old patch must not be laid on it.
+        let h = host();
+        let mut lines = std::collections::BTreeSet::new();
+        // Depth 1 holds the venue keys of each field ("sports.x", "sports.x/7").
+        shape(&h.base, "", 0, &[1], &mut lines);
+        let text = lines.into_iter().collect::<Vec<_>>().join("\n");
+        assert_eq!(
+            fnv(&text),
+            BASE_SHAPE,
+            "the form of the venues' programming changed. Bump BASE in rust/src/host.rs and src/local/host.ts, \
+             then set BASE_SHAPE to the new hash. The shape:\n{text}"
+        );
+    }
+
+    #[test]
+    fn base_is_the_same_in_the_browser_engine() {
+        let ts = include_str!("../../src/local/host.ts");
+        assert!(ts.contains(&format!("export const BASE = '{BASE}';")), "BASE differs in src/local/host.ts");
     }
 }

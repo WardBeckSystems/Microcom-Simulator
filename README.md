@@ -107,6 +107,7 @@ Each file has one job. The module comment at the top of each file gives the deta
 | `rust/src/js.rs` | The JavaScript and Python value rules of the replies |
 | `rust/src/omap.rs` | A map with the insertion order of a JavaScript Map |
 | `rust/tests/parity.rs` | The parity test against the recorded trace of the browser engine |
+| `rust/tests/wbs_round_trip.rs` | The whole-console .WBS test: microcom.json out through GET /api/settings and back in through POST /api/settings, then a restart; the presets come back |
 | `src/local/worker.ts` | The SharedWorker entry: one engine for all the pages |
 | `src/local/serve.ts` | Runs one host and serves the pages over MessagePorts |
 | `src/local/socket.ts` | The page side: a WebSocket look-alike and the frame-link byte stream |
