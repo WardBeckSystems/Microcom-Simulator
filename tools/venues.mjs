@@ -4,7 +4,7 @@
  * The venues the matrix's productions are (user, 2026-12-12: "all the panels for all the events and the turrets
  * always defined in the space … call it a nice 150 places", "all the panels should be named by venue").
  *
- * Reads  the placements (Placements.WBSps.ca: index.json's sports, places and venues order; placements/<rack>.<key>.json
+ * Reads  the placements (Placements.WBSps.ca: index.json's sports, places and venues order; Places/<KEY>/<rack>.<key>.json
  *        intercom: show, ports 1-32 [mnemonic, role], keys mnemonic → [mnemonic …]).
  * Writes data/venues.json: [{key, name, rack, ports: [[mn, role] × 32], keys: {mn: [mn …]}}]. Production n is venue n
  *        (the Rust engine include_str!s it, the browser engine imports it). Productions past the last venue are spares.
@@ -39,7 +39,7 @@ const kept = before.filter((v) => placed.has(id(v)));
 const known = new Set(kept.map(id));
 const order = [...kept, ...fresh.filter((v) => !known.has(id(v)))];
 const venues = order.map(([rack, key]) => {
-  const p = JSON.parse(readFileSync(join(dir, 'placements', `${rack}.${key}.json`), 'utf8'));
+  const p = JSON.parse(readFileSync(join(dir, 'Places', key.toUpperCase(), `${rack}.${key}.json`), 'utf8'));
   const ic = p.intercom;
   const ports = Array.from({ length: 32 }, (_, i) => ic.ports[String(i + 1)] ?? [`P${String(i + 1).padStart(3, '0')}`, '']);
   return { key, name: p.name, rack, ports, keys: ic.keys ?? {} };
