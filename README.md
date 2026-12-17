@@ -56,7 +56,7 @@ APK.audio's TRUNK-CASTER pins this repo and builds it into its own tracked `inte
 
 ## In the XTM
 
-The XTM shows MICROCOM III on the INTERCOM tab ([COMS.WBSps.ca](https://github.com/WardBeckSystems/COMS.WBSps.ca),
+The XTM shows MICROCOM III on the INTERCOM tab ([COMS.WBSps.ca](https://github.com/WardBeckSystems/M451-COMS.WBSps.ca),
 `web/mc3.ts`). COMS.WBSps.ca holds this repo as its submodule `Microcom-Simulator/`. The XTM imports `src/mc3`
 and `src/local` from there. The matrix engine of the INTERCOM tab runs in the Tap (`rust/`). Without the Tap, the
 engine of this simulator runs in the browser.
