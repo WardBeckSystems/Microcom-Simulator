@@ -5,10 +5,10 @@
  * Why a separate file: this is the program's top level. The browser front end (web.ts), the terminal front end and
  * the tests (test/mc3/harness.ts) make an App and call `run`.
  */
-import { clock, drawStatusPanel, notYet, refreshStatus, type Ctx } from './ctx';
-import { EngineClient, type WsFactory } from './engine';
+import { clock, drawStatusPanel, notYet, refreshStatus, type ScreenContext } from './ctx';
+import { EngineClient, type WebSocketFactory } from './engine';
 import { HELP } from './help';
-import { K } from './keys';
+import { KEY } from './keys';
 import { Workspace } from './model';
 import { Runtime, type Host } from './runtime';
 import { assignmentMenu } from './screens/assign';
@@ -19,18 +19,18 @@ import { overlayDefinition } from './screens/overlay';
 import { peoplePlaces, productionSetup } from './screens/people';
 import { copyProduction, goProduction, printerSetup, selectProduction } from './screens/prodsel';
 import { dataLinkTest, transfer } from './screens/transfer';
-import { clearMsg, confirm, helpWindow, menuBar, wopen, type BarItem } from './tcxl';
+import { clearMessage, confirm, helpWindow, menuBar, openWindow, type BarItem } from './tcxl';
 
 /** The version that the About box shows. Why: the title says Release 4.0. */
 export const VERSION = '4.00';
 
 /**
- * The options of an App: the engine URL and socket factory, the host, the server name and the first production. Why:
+ * The options of an App: the engine URL (Uniform Resource Locator) and socket factory, the host, the server name and the first production. Why:
  * each front end gives its own socket and host.
  */
 export interface AppOptions {
   url: string;
-  factory: WsFactory;
+  factory: WebSocketFactory;
   host?: Host;
   /** Shown in the status panel as "Matrix Engine:". */
   server?: string;
@@ -52,45 +52,45 @@ const LOGO = [
  * Why: the front ends need one object that runs the whole program on a screen and a key source.
  */
 export class App {
-  readonly rt: Runtime;
-  readonly eng: EngineClient;
-  readonly ws: Workspace;
-  readonly ctx: Ctx;
+  readonly runtime: Runtime;
+  readonly engine: EngineClient;
+  readonly workspace: Workspace;
+  readonly context: ScreenContext;
   private inMenu = false;
   private quit = false;
   /**
    * A production asked for from outside (goProduction) while a screen was open, and the production that was active
    * then. Why: it is applied when the main menu shows again, so that an open edit is not torn.
    */
-  private pending: { f: number; from: number } | null = null;
+  private pending: { facility: number; from: number } | null = null;
 
   /**
    * Makes the runtime, the engine client and the workspace, and picks the first production. It is kept to the
    * engine's productions when the snapshot comes (run), not to 32 here: the venues' matrix has 150. Why: `run` needs
    * them ready.
    */
-  constructor(o: AppOptions) {
-    this.rt = o.runtime ?? new Runtime(o.host ?? {});
-    if (o.host) this.rt.host = o.host;
-    this.eng = new EngineClient(o.url, o.factory);
-    this.ws = new Workspace(this.eng);
-    const first = Math.floor(o.production ?? 0);
-    this.ws.current = Number.isFinite(first) ? Math.max(0, first) : 0;
-    this.ctx = { rt: this.rt, eng: this.eng, ws: this.ws, printer: { type: 0 }, server: o.server ?? o.url };
+  constructor(options: AppOptions) {
+    this.runtime = options.runtime ?? new Runtime(options.host ?? {});
+    if (options.host) this.runtime.host = options.host;
+    this.engine = new EngineClient(options.url, options.factory);
+    this.workspace = new Workspace(this.engine);
+    const first = Math.floor(options.production ?? 0);
+    this.workspace.current = Number.isFinite(first) ? Math.max(0, first) : 0;
+    this.context = { runtime: this.runtime, engine: this.engine, workspace: this.workspace, printer: { type: 0 }, server: options.server ?? options.url };
   }
 
   /** Draws the title screen and the status panel (1000:00f0). Why: the program shows it under the menus. */
   drawTitle() {
-    const s = this.rt.screen;
-    s.fill(0, 0, 24, 79, 0x70);
-    s.put(1, 0, 0x70, '▀'.repeat(80));
-    s.put(4, 21, 0x74, LOGO[0]);
-    s.put(5, 21, 0x70, LOGO[1]);
-    s.put(6, 21, 0x70, LOGO[2]);
-    s.put(8, 20, 0x74, 'C O M M U N I C A T I O N S  S Y S T E M');
-    s.put(9, 35, 0x70, 'Release 4.0');
+    const screen = this.runtime.screen;
+    screen.fill(0, 0, 24, 79, 0x70);
+    screen.put(1, 0, 0x70, '▀'.repeat(80));
+    screen.put(4, 21, 0x74, LOGO[0]);
+    screen.put(5, 21, 0x70, LOGO[1]);
+    screen.put(6, 21, 0x70, LOGO[2]);
+    screen.put(8, 20, 0x74, 'C O M M U N I C A T I O N S  S Y S T E M');
+    screen.put(9, 35, 0x70, 'Release 4.0');
     this.drawMatrixLine();
-    drawStatusPanel(this.ctx);
+    drawStatusPanel(this.context);
   }
 
   /**
@@ -99,21 +99,21 @@ export class App {
    * Why: the size depends on the engine's profile (the venues: 9600 ports, 150 productions; classic: 2048, 32).
    */
   drawMatrixLine() {
-    const pr = this.eng.profile;
+    const pr = this.engine.profile;
     const what = pr ? `${pr.ports} Port Virtual Matrix - ${pr.facilities} Productions` : 'Virtual Matrix';
-    this.rt.screen.put(11, 0, 0x70, ' '.repeat(80));
-    this.rt.screen.put(11, Math.floor((80 - what.length) / 2), 0x78, what);
+    this.runtime.screen.put(11, 0, 0x70, ' '.repeat(80));
+    this.runtime.screen.put(11, Math.floor((80 - what.length) / 2), 0x78, what);
   }
 
-  /** Shows the About box for 1 s (Alt-V, 1000:0b50). Why: the original has it. */
+  /** Shows the About box for 1 seconds (Alt-V, 1000:0b50). Why: the original has it. */
   async about() {
-    const w = wopen(this.rt, 17, 10, 20, 43, 5, 0x2f, 0x2f);
-    w.prints(0, 1, 0x24, 'MicroCOM III Assignment Software');
-    w.prints(1, 10, 0x2f, `Version ${VERSION}`);
-    w.prints(2, 1, 0x2f, 'Developed for WARD-BECK SYSTEMS');
-    w.prints(3, 2, 0x2f, 'by WEITECH Computer Solutions');
-    await this.rt.waitKey(1000);
-    w.close();
+    const window = openWindow(this.runtime, 17, 10, 20, 43, 5, 0x2f, 0x2f);
+    window.prints(0, 1, 0x24, 'MicroCOM III Assignment Software');
+    window.prints(1, 10, 0x2f, `Version ${VERSION}`);
+    window.prints(2, 1, 0x2f, 'Developed for WARD-BECK SYSTEMS');
+    window.prints(3, 2, 0x2f, 'by WEITECH Computer Solutions');
+    await this.runtime.waitKey(1000);
+    window.close();
   }
 
   /**
@@ -121,17 +121,17 @@ export class App {
    *
    * Why: each screen must give back a clean status line and the menu's idle clock and Alt-P key.
    */
-  private act(fn: () => Promise<unknown>, close = false): () => Promise<void | 'close'> {
+  private act(action: () => Promise<unknown>, close = false): () => Promise<void | 'close'> {
     return async () => {
       this.inMenu = false;
-      this.rt.idle = null;
-      this.rt.onKey(K.ALT_P, null);
+      this.runtime.idle = null;
+      this.runtime.onKey(KEY.ALTERNATE_P, null);
       try {
-        await fn();
+        await action();
       } finally {
-        clearMsg(this.rt);
-        this.rt.screen.hideCursor();
-        refreshStatus(this.ctx);
+        clearMessage(this.runtime);
+        this.runtime.screen.hideCursor();
+        refreshStatus(this.context);
         this.enterMenu();
       }
       return close || this.quit ? 'close' : undefined;
@@ -144,10 +144,10 @@ export class App {
    */
   private enterMenu() {
     this.inMenu = true;
-    this.rt.idle = () => clock(this.ctx);
-    this.rt.onKey(K.ALT_P, async () => {
+    this.runtime.idle = () => clock(this.context);
+    this.runtime.onKey(KEY.ALTERNATE_P, async () => {
       this.inMenu = false;
-      try { await selectProduction(this.ctx); } finally { refreshStatus(this.ctx); this.inMenu = true; this.applyPending(); }
+      try { await selectProduction(this.context); } finally { refreshStatus(this.context); this.inMenu = true; this.applyPending(); }
     });
     this.applyPending();
   }
@@ -157,18 +157,18 @@ export class App {
    * it switches at once; while a screen is open, it switches when the main menu shows again. Before the engine's
    * snapshot it only sets the production that the software starts with.
    *
-   * Why: a place picked outside the software (the XTM's SPORTS / PLACES / PLACEMENT) shows its production at once.
+   * Why: a place picked outside the software (the XTM (Ward-Beck XTM console) SPORTS / PLACES / PLACEMENT) shows its production at once.
    */
-  goProduction(f: number): void {
-    f = Math.floor(f);
-    if (!Number.isFinite(f) || f < 0) return;
-    if (!this.eng.connected || !this.eng.profile) {
-      this.ws.current = f;
-      if (this.inMenu) refreshStatus(this.ctx);
+  goProduction(facility: number): void {
+    facility = Math.floor(facility);
+    if (!Number.isFinite(facility) || facility < 0) return;
+    if (!this.engine.connected || !this.engine.profile) {
+      this.workspace.current = facility;
+      if (this.inMenu) refreshStatus(this.context);
       return;
     }
-    f = Math.min(f, this.eng.facilities - 1);
-    if (this.inMenu) { this.pending = null; void goProduction(this.ctx, f); } else this.pending = { f, from: this.ws.current };
+    facility = Math.min(facility, this.engine.facilities - 1);
+    if (this.inMenu) { this.pending = null; void goProduction(this.context, facility); } else this.pending = { facility, from: this.workspace.current };
   }
 
   /**
@@ -176,10 +176,10 @@ export class App {
    * production of his own since then. Why: the main menu shows again.
    */
   private applyPending() {
-    const p = this.pending;
+    const pending = this.pending;
     this.pending = null;
-    if (!p || this.ws.current !== p.from || p.f === this.ws.current) return;
-    void goProduction(this.ctx, p.f);
+    if (!pending || this.workspace.current !== pending.from || pending.facility === this.workspace.current) return;
+    void goProduction(this.context, pending.facility);
   }
 
   /**
@@ -187,54 +187,54 @@ export class App {
    * must not point past the end of this one.
    */
   private keepInRange() {
-    if (this.eng.profile && this.ws.current >= this.eng.facilities) this.ws.current = this.eng.facilities - 1;
+    if (this.engine.profile && this.workspace.current >= this.engine.facilities) this.workspace.current = this.engine.facilities - 1;
   }
 
   /** Gives the main menu bar and its pull-down menus. Why: `menuBar` shows it in each pass of the main loop. */
   private menu(): BarItem[] {
-    const c = this.ctx;
-    const a = (fn: () => Promise<unknown>, close = false) => this.act(fn, close);
+    const context = this.context;
+    const act = (action: () => Promise<unknown>, close = false) => this.act(action, close);
     return [
-      { text: 'Define System', col: 3, hot: 0, help: 1, pull: { srow: 1, scol: 3, erow: 10, ecol: 25, barwidth: 21, init: 2, items: [
-        { text: 'Matrix Index Table', hot: 0, help: 2, run: a(() => matrixIndexTable(c)) },
-        { text: 'Keypad Prefix Codes', hot: 0, help: 3, run: a(() => keypadPrefix(c)) },
-        { text: 'Overlay Definition', hot: 0, run: a(() => overlayDefinition(c)) },
-        { text: 'IFB/PGM Sound', hot: 0, run: a(() => ifbEditor(c)) },
-        { text: 'Camera Array', hot: 0, run: a(() => cameraArray(c)) },
-        { text: 'Electronic Pegboard', hot: 0, run: a(() => epcEditor(c)) },
-        { text: 'Call Array         ', hot: 5, run: a(() => callArray(c)) },
-        { text: 'Relay Control      ', hot: 0, run: a(() => relayEditor(c)) },
+      { text: 'Define System', column: 3, hot: 0, help: 1, pull: { startRow: 1, startColumn: 3, endRow: 10, endColumn: 25, barWidth: 21, initialIndex: 2, items: [
+        { text: 'Matrix Index Table', hot: 0, help: 2, run: act(() => matrixIndexTable(context)) },
+        { text: 'Keypad Prefix Codes', hot: 0, help: 3, run: act(() => keypadPrefix(context)) },
+        { text: 'Overlay Definition', hot: 0, run: act(() => overlayDefinition(context)) },
+        { text: 'IFB/PGM Sound', hot: 0, run: act(() => ifbEditor(context)) },
+        { text: 'Camera Array', hot: 0, run: act(() => cameraArray(context)) },
+        { text: 'Electronic Pegboard', hot: 0, run: act(() => epcEditor(context)) },
+        { text: 'Call Array         ', hot: 5, run: act(() => callArray(context)) },
+        { text: 'Relay Control      ', hot: 0, run: act(() => relayEditor(context)) },
       ] } },
-      { text: 'Data Transfer', col: 20, hot: 5, help: 6, pull: { srow: 1, scol: 20, erow: 12, ecol: 42, barwidth: 22, init: 1, items: [
-        { text: 'Index & Keypad      ', hot: 0, help: 6, run: a(() => transfer(c, 'index')) },
-        { text: 'Matrix Index Overlay', hot: 0, help: 6, run: a(() => transfer(c, 'overlay')) },
-        { text: 'Phantom Overlay     ', hot: 0, help: 6, run: a(() => transfer(c, 'phantom')) },
-        { text: 'IFB/PGM Sound       ', hot: 1, help: 6, run: a(() => transfer(c, 'ifb')) },
-        { text: 'Camera Array        ', hot: 0, help: 6, run: a(() => transfer(c, 'camera')) },
-        { text: 'Electronic Pegboard ', hot: 0, help: 6, run: a(() => transfer(c, 'epc')) },
-        { text: 'Call Array          ', hot: 5, help: 6, run: a(() => transfer(c, 'call')) },
-        { text: 'Relay Control       ', hot: 0, help: 6, run: a(() => transfer(c, 'relay')) },
-        { text: 'Terminal Assignment ', hot: 0, help: 6, run: a(() => transfer(c, 'terminal')) },
-        { text: 'Whole Production    ', hot: 0, help: 6, run: a(() => transfer(c, 'all')) },
+      { text: 'Data Transfer', column: 20, hot: 5, help: 6, pull: { startRow: 1, startColumn: 20, endRow: 12, endColumn: 42, barWidth: 22, initialIndex: 1, items: [
+        { text: 'Index & Keypad      ', hot: 0, help: 6, run: act(() => transfer(context, 'index')) },
+        { text: 'Matrix Index Overlay', hot: 0, help: 6, run: act(() => transfer(context, 'overlay')) },
+        { text: 'Phantom Overlay     ', hot: 0, help: 6, run: act(() => transfer(context, 'phantom')) },
+        { text: 'IFB/PGM Sound       ', hot: 1, help: 6, run: act(() => transfer(context, 'ifb')) },
+        { text: 'Camera Array        ', hot: 0, help: 6, run: act(() => transfer(context, 'camera')) },
+        { text: 'Electronic Pegboard ', hot: 0, help: 6, run: act(() => transfer(context, 'epc')) },
+        { text: 'Call Array          ', hot: 5, help: 6, run: act(() => transfer(context, 'call')) },
+        { text: 'Relay Control       ', hot: 0, help: 6, run: act(() => transfer(context, 'relay')) },
+        { text: 'Terminal Assignment ', hot: 0, help: 6, run: act(() => transfer(context, 'terminal')) },
+        { text: 'Whole Production    ', hot: 0, help: 6, run: act(() => transfer(context, 'all')) },
       ] } },
-      { text: 'Terminal Assignments', col: 36, hot: 9, help: 1, pull: { srow: 1, scol: 36, erow: 7, ecol: 58, barwidth: 21, init: 1, items: [
-        { text: 'Select Definition  ', hot: 0, help: 7, run: a(() => selectProduction(c)) },
-        { text: 'Assignment Edit    ', hot: 11, help: 4, run: a(() => assignmentMenu(c, 1)) },
-        { text: 'Terminal Group Edit', hot: 9, help: 8, run: a(() => assignmentMenu(c, 2)) },
-        { text: 'Transfer Assignment', hot: 9, help: 6, run: a(() => assignmentMenu(c, 3)) },
-        { text: 'Transfer Group     ', hot: 0, help: 6, run: a(() => assignmentMenu(c, 4)) },
+      { text: 'Terminal Assignments', column: 36, hot: 9, help: 1, pull: { startRow: 1, startColumn: 36, endRow: 7, endColumn: 58, barWidth: 21, initialIndex: 1, items: [
+        { text: 'Select Definition  ', hot: 0, help: 7, run: act(() => selectProduction(context)) },
+        { text: 'Assignment Edit    ', hot: 11, help: 4, run: act(() => assignmentMenu(context, 1)) },
+        { text: 'Terminal Group Edit', hot: 9, help: 8, run: act(() => assignmentMenu(context, 2)) },
+        { text: 'Transfer Assignment', hot: 9, help: 6, run: act(() => assignmentMenu(context, 3)) },
+        { text: 'Transfer Group     ', hot: 0, help: 6, run: act(() => assignmentMenu(context, 4)) },
       ] } },
-      { text: 'Utilities', col: 60, hot: 0, help: 1, pull: { srow: 1, scol: 57, erow: 8, ecol: 77, barwidth: 20, init: 0, items: [
-        { text: 'Select Production', hot: 0, help: 7, run: a(() => selectProduction(c), true) },
-        { text: 'Production Setup ', hot: 0, run: a(() => productionSetup(c), true) },
-        { text: 'People & Places  ', hot: 4, help: 5, run: a(() => peoplePlaces(c)) },
-        { text: 'Copy Production  ', hot: 0, run: a(() => copyProduction(c)) },
-        { text: 'Printer Setup    ', hot: 1, run: a(() => printerSetup(c)) },
-        { text: 'Data Link Test   ', hot: 10, run: a(() => dataLinkTest(c)) },
+      { text: 'Utilities', column: 60, hot: 0, help: 1, pull: { startRow: 1, startColumn: 57, endRow: 8, endColumn: 77, barWidth: 20, initialIndex: 0, items: [
+        { text: 'Select Production', hot: 0, help: 7, run: act(() => selectProduction(context), true) },
+        { text: 'Production Setup ', hot: 0, run: act(() => productionSetup(context), true) },
+        { text: 'People & Places  ', hot: 4, help: 5, run: act(() => peoplePlaces(context)) },
+        { text: 'Copy Production  ', hot: 0, run: act(() => copyProduction(context)) },
+        { text: 'Printer Setup    ', hot: 1, run: act(() => printerSetup(context)) },
+        { text: 'Data Link Test   ', hot: 10, run: act(() => dataLinkTest(context)) },
       ] } },
-      { text: 'Quit', col: 72, hot: 0, help: 1, pull: { srow: 1, scol: 72, erow: 4, ecol: 77, barwidth: 5, init: 0, items: [
+      { text: 'Quit', column: 72, hot: 0, help: 1, pull: { startRow: 1, startColumn: 72, endRow: 4, endColumn: 77, barWidth: 5, initialIndex: 0, items: [
         { text: 'No ', hot: 0, close: true },
-        { text: 'Yes', hot: 0, run: a(() => this.confirmQuit()) },
+        { text: 'Yes', hot: 0, run: act(() => this.confirmQuit()) },
       ] } },
     ];
   }
@@ -244,32 +244,32 @@ export class App {
    * lose changes without a warning.
    */
   private async confirmQuit() {
-    const dirty = this.ws.dirtyProductions();
+    const dirty = this.workspace.dirtyProductions();
     if (dirty.length) {
-      const names = dirty.map(f => this.eng.fname(f)).join(' ');
-      if (!await confirm(this.rt, 1, `Changes for ${names} not applied! <ENTER> quits anyway, any other key returns.`.slice(0, 79))) return;
+      const names = dirty.map(facility => this.engine.facilityName(facility)).join(' ');
+      if (!await confirm(this.runtime, 1, `Changes for ${names} not applied! <ENTER> quits anyway, any other key returns.`.slice(0, 79))) return;
     }
     this.quit = true;
   }
 
   /** Runs the main program (1000:0000). The promise resolves when the user quits. Why: the front ends await it. */
   async run(): Promise<void> {
-    const { rt } = this;
-    rt.onKey(K.F1, async () => helpWindow(rt, HELP[rt.helpCat] ?? null, rt.helpCat));
-    rt.onKey(K.ALT_V, async () => this.about());
-    rt.screen.hideCursor();
+    const { runtime } = this;
+    runtime.onKey(KEY.F1, async () => helpWindow(runtime, HELP[runtime.helpCategory] ?? null, runtime.helpCategory));
+    runtime.onKey(KEY.ALTERNATE_V, async () => this.about());
+    runtime.screen.hideCursor();
     this.drawTitle();
-    this.eng.on(() => { this.keepInRange(); if (this.inMenu) { this.drawMatrixLine(); refreshStatus(this.ctx); } });
-    this.eng.connect();
+    this.engine.on(() => { this.keepInRange(); if (this.inMenu) { this.drawMatrixLine(); refreshStatus(this.context); } });
+    this.engine.connect();
     while (!this.quit) {
-      refreshStatus(this.ctx);
+      refreshStatus(this.context);
       this.enterMenu();
-      await menuBar(rt, this.menu(), 2);
+      await menuBar(runtime, this.menu(), 2);
     }
     this.inMenu = false;
-    rt.idle = null;
-    this.eng.close();
-    rt.host.quit?.();
+    runtime.idle = null;
+    this.engine.close();
+    runtime.host.quit?.();
   }
 }
 

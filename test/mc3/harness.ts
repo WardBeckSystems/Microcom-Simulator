@@ -5,9 +5,9 @@
  * Why a separate file: test/mc3/app.test.ts and test/mc3/arrays.test.ts use it.
  */
 import { App } from '../../src/mc3/core/app';
-import type { Cfg, WsLike } from '../../src/mc3/core/engine';
+import type { FacilityConfiguration, WebSocketLike } from '../../src/mc3/core/engine';
 import { parseKeys } from '../../src/mc3/core/keys';
-import { emptyCfg } from '../../src/mc3/core/model';
+import { emptyConfiguration } from '../../src/mc3/core/model';
 
 /** The mnemonics of the first 24 ports of each demo production. Why: the tests find ports by these names. */
 const ROLES = ['DIR', 'PRD', 'TD', 'AUD', 'CAM1', 'CAM2', 'CAM3', 'CAM4', 'CAM5', 'CAM6', 'CAM7', 'CAM8',
@@ -17,8 +17,8 @@ const ROLES = ['DIR', 'PRD', 'TD', 'AUD', 'CAM1', 'CAM2', 'CAM3', 'CAM4', 'CAM5'
  * Makes the demo configuration of production `f`: 64 named ports, terminals, keys, groups and keypad codes. Why: the
  * screens need data.
  */
-function demoCfg(f: number): Cfg {
-  const c = emptyCfg();
+function demoCfg(f: number): FacilityConfiguration {
+  const c = emptyConfiguration();
   c.size = 96;
   for (let b = 1; b <= 64; b++) {
     const mn = b <= 24 ? ROLES[b - 1] : b <= 32 ? `IF${String(b - 24).padStart(2, '0')}` : b <= 48 ? `R${String(b - 32).padStart(2, '0')}` : `U${String(b - 48).padStart(2, '0')}`;
@@ -41,7 +41,7 @@ function demoCfg(f: number): Cfg {
  */
 export class FakeEngine {
   readonly n: number;
-  cfg: Cfg[];
+  cfg: FacilityConfiguration[];
   extKeys: Record<string, { label: string; targets: number[]; talk: boolean; listen: boolean }[]> = {
     '1': [{ label: 'P02', targets: [65], talk: true, listen: true }],
   };
@@ -104,15 +104,15 @@ export class FakeEngine {
   }
 
   /** Makes a fake socket to this engine. Why: the App takes a socket factory. */
-  factory = (url: string): WsLike => {
+  factory = (url: string): WebSocketLike => {
     const ws = new FakeWs(this, url);
     this.sockets.push(ws);
     return ws;
   };
 }
 
-/** A socket to the fake engine. Why: the App needs a WsLike. */
-export class FakeWs implements WsLike {
+/** A socket to the fake engine. Why: the App needs a WebSocketLike. */
+export class FakeWs implements WebSocketLike {
   readyState = 0;
   onopen: ((ev: unknown) => void) | null = null;
   onmessage: ((ev: { data: unknown }) => void) | null = null;
@@ -150,7 +150,7 @@ export async function settle(app: App) {
   let stable = 0;
   for (let i = 0; i < 2000 && stable < 3; i++) {
     await tick();
-    stable = app.rt.blocked ? stable + 1 : 0;
+    stable = app.runtime.blocked ? stable + 1 : 0;
   }
 }
 
@@ -163,8 +163,8 @@ export async function startApp(production = 29, productions = 32) {
   const printed: [string, string][] = [];
   const app = new App({ url: 'ws://test/ws', factory: eng.factory, server: '127.0.0.1:8048', production,
     host: { print: (n, t) => { printed.push([n, t]); return n; } } });
-  app.rt.timeScale = 0.001;
-  app.rt.now = () => new Date(2026, 9, 21, 19, 46);
+  app.runtime.timeScale = 0.001;
+  app.runtime.now = () => new Date(2026, 9, 21, 19, 46);
   const done = app.run();
   await settle(app);
   return { app, eng, printed, done };
@@ -176,10 +176,10 @@ export async function startApp(production = 29, productions = 32) {
  */
 export async function type(app: App, script: string) {
   for (const k of parseKeys(script)) {
-    app.rt.push(k);
+    app.runtime.push(k);
     await settle(app);
   }
 }
 
 /** Gives the text of the screen. Why: the tests check the screen. */
-export const screen = (app: App) => app.rt.screen.text();
+export const screen = (app: App) => app.runtime.screen.text();

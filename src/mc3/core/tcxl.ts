@@ -1,15 +1,15 @@
 /**
- * A small TCXL 5.5 work-alike: windows with borders and shadows, line drawing that joins lines, the message line on
+ * A small TCXL (the text window library the MicroCOM software was written with) 5.5 work-alike: windows with borders and shadows, line drawing that joins lines, the message line on
  * row 24, pick lists, input forms with one or more fields, the menu bar with pull-down menus, and the help window.
  * The behaviour follows mcom-web/specs/01-core-files.md §4 and §8.
  *
- * Why a separate file: MCOM was written with the TCXL library. Each screen of MicroCOM III uses these functions as
+ * Why a separate file: MCOM (MicroCOM, the Ward-Beck assignment software) was written with the TCXL library. Each screen of MicroCOM III uses these functions as
  * MCOM used TCXL. This is one job: the user interface library.
  */
 import { BOX, lineWeight, merge } from './boxes';
-import { isChar, K, type Key } from './keys';
+import { isCharacter, KEY, type Key } from './keys';
 import type { Runtime } from './runtime';
-import { cellLen, cells, fit, type Saved } from './screen';
+import { cellLength, cells, fit, type Saved } from './screen';
 
 // ---------------------------------------------------------------------------------------------
 // Windows.
@@ -18,148 +18,148 @@ import { cellLen, cells, fit, type Saved } from './screen';
  * One TCXL window: its frame, its colours and the cells that it covers. Why: the screens open windows and write into
  * them with window-relative positions.
  */
-export class Win {
-  readonly rt: Runtime;
-  readonly srow: number; readonly scol: number; readonly erow: number; readonly ecol: number;
-  readonly btype: number; readonly battr: number; readonly wattr: number;
+export class TextWindow {
+  readonly runtime: Runtime;
+  readonly startRow: number; readonly startColumn: number; readonly endRow: number; readonly endColumn: number;
+  readonly borderType: number; readonly borderAttribute: number; readonly windowAttribute: number;
   private saved: Saved;
   closed = false;
 
   /**
-   * Saves the cells under the window and its shadow, then draws the window, the border (btype 5 = none) and the
+   * Saves the cells under the window and its shadow, then draws the window, the border (border type 5 = none) and the
    * shadow. Why: `close` puts the saved cells back.
    */
-  constructor(rt: Runtime, srow: number, scol: number, erow: number, ecol: number,
-    btype: number, battr: number, wattr: number, shadow: boolean) {
-    this.rt = rt;
-    this.srow = srow; this.scol = scol; this.erow = erow; this.ecol = ecol;
-    this.btype = btype; this.battr = battr; this.wattr = wattr;
-    const s = rt.screen;
-    this.saved = s.save(srow, scol, erow + (shadow ? 1 : 0), ecol + (shadow ? 2 : 0));
-    s.fill(srow, scol, erow, ecol, wattr);
-    if (btype !== 5) {
-      const b = BOX[btype] ?? BOX[0];
-      s.putc(srow, scol, battr, b[0]);
-      s.putc(srow, ecol, battr, b[2]);
-      s.putc(erow, scol, battr, b[5]);
-      s.putc(erow, ecol, battr, b[7]);
-      for (let c = scol + 1; c < ecol; c++) { s.putc(srow, c, battr, b[1]); s.putc(erow, c, battr, b[6]); }
-      for (let r = srow + 1; r < erow; r++) { s.putc(r, scol, battr, b[3]); s.putc(r, ecol, battr, b[4]); }
+  constructor(runtime: Runtime, startRow: number, startColumn: number, endRow: number, endColumn: number,
+    borderType: number, borderAttribute: number, windowAttribute: number, shadow: boolean) {
+    this.runtime = runtime;
+    this.startRow = startRow; this.startColumn = startColumn; this.endRow = endRow; this.endColumn = endColumn;
+    this.borderType = borderType; this.borderAttribute = borderAttribute; this.windowAttribute = windowAttribute;
+    const screen = runtime.screen;
+    this.saved = screen.save(startRow, startColumn, endRow + (shadow ? 1 : 0), endColumn + (shadow ? 2 : 0));
+    screen.fill(startRow, startColumn, endRow, endColumn, windowAttribute);
+    if (borderType !== 5) {
+      const boxCharacters = BOX[borderType] ?? BOX[0];
+      screen.putCharacter(startRow, startColumn, borderAttribute, boxCharacters[0]);
+      screen.putCharacter(startRow, endColumn, borderAttribute, boxCharacters[2]);
+      screen.putCharacter(endRow, startColumn, borderAttribute, boxCharacters[5]);
+      screen.putCharacter(endRow, endColumn, borderAttribute, boxCharacters[7]);
+      for (let column = startColumn + 1; column < endColumn; column++) { screen.putCharacter(startRow, column, borderAttribute, boxCharacters[1]); screen.putCharacter(endRow, column, borderAttribute, boxCharacters[6]); }
+      for (let row = startRow + 1; row < endRow; row++) { screen.putCharacter(row, startColumn, borderAttribute, boxCharacters[3]); screen.putCharacter(row, endColumn, borderAttribute, boxCharacters[4]); }
     }
     if (shadow) {
-      for (let r = srow + 1; r <= erow + 1; r++) {
-        s.setAttr(r, ecol + 1, 0x08);
-        s.setAttr(r, ecol + 2, 0x08);
+      for (let row = startRow + 1; row <= endRow + 1; row++) {
+        screen.setAttribute(row, endColumn + 1, 0x08);
+        screen.setAttribute(row, endColumn + 2, 0x08);
       }
-      for (let c = scol + 2; c <= ecol + 2; c++) s.setAttr(erow + 1, c, 0x08);
+      for (let column = startColumn + 2; column <= endColumn + 2; column++) screen.setAttribute(endRow + 1, column, 0x08);
     }
   }
 
   /** The first row of the interior. */
-  get top() { return this.btype === 5 ? this.srow : this.srow + 1; }
+  get top() { return this.borderType === 5 ? this.startRow : this.startRow + 1; }
   /** The first column of the interior. */
-  get left() { return this.btype === 5 ? this.scol : this.scol + 1; }
+  get left() { return this.borderType === 5 ? this.startColumn : this.startColumn + 1; }
   /** The number of rows of the interior. */
-  get height() { return this.btype === 5 ? this.erow - this.srow + 1 : this.erow - this.srow - 1; }
+  get height() { return this.borderType === 5 ? this.endRow - this.startRow + 1 : this.endRow - this.startRow - 1; }
   /** The number of columns of the interior. */
-  get width() { return this.btype === 5 ? this.ecol - this.scol + 1 : this.ecol - this.scol - 1; }
+  get width() { return this.borderType === 5 ? this.endColumn - this.startColumn + 1 : this.endColumn - this.startColumn - 1; }
 
   /**
    * Writes text at a window-relative position, cut at the interior (wprints). A row outside it writes nothing. Why:
    * the screens write into windows.
    */
-  prints(row: number, col: number, attr: number, text: string) {
-    if (row < 0 || row >= this.height || col >= this.width) return;
-    const c = cells(text);
-    const room = this.width - col;
-    this.rt.screen.put(this.top + row, this.left + col, attr, c.slice(0, Math.max(0, room)).join(''));
+  prints(row: number, column: number, attribute: number, text: string) {
+    if (row < 0 || row >= this.height || column >= this.width) return;
+    const textCells = cells(text);
+    const room = this.width - column;
+    this.runtime.screen.put(this.top + row, this.left + column, attribute, textCells.slice(0, Math.max(0, room)).join(''));
   }
 
   /** Writes one character at a window-relative position (wprintc). Why: marks and progress cells. */
-  printc(row: number, col: number, attr: number, ch: string) {
-    if (row < 0 || row >= this.height || col < 0 || col >= this.width) return;
-    this.rt.screen.putc(this.top + row, this.left + col, attr, ch);
+  printCharacter(row: number, column: number, attribute: number, character: string) {
+    if (row < 0 || row >= this.height || column < 0 || column >= this.width) return;
+    this.runtime.screen.putCharacter(this.top + row, this.left + column, attribute, character);
   }
 
-  /** Writes text in the centre of a row (wcenters: col = innerWidth/2 − strlen/2). Why: titles in windows. */
-  centers(row: number, attr: number, text: string) {
-    this.prints(row, Math.max(0, Math.floor(this.width / 2) - Math.floor(cellLen(text) / 2)), attr, text);
+  /** Writes text in the centre of a row (wcenters: column = innerWidth/2 − strlen/2). Why: titles in windows. */
+  centers(row: number, attribute: number, text: string) {
+    this.prints(row, Math.max(0, Math.floor(this.width / 2) - Math.floor(cellLength(text) / 2)), attribute, text);
   }
 
   /** Clears the interior. Why: a window shows new content. */
-  clear(attr = this.wattr) {
-    this.rt.screen.fill(this.top, this.left, this.top + this.height - 1, this.left + this.width - 1, attr);
+  clear(attribute = this.windowAttribute) {
+    this.runtime.screen.fill(this.top, this.left, this.top + this.height - 1, this.left + this.width - 1, attribute);
   }
 
   /** Clears one row of the interior. Why: a list row shows new content. */
-  clearRow(row: number, attr = this.wattr) {
-    this.prints(row, 0, attr, ' '.repeat(this.width));
+  clearRow(row: number, attribute = this.windowAttribute) {
+    this.prints(row, 0, attribute, ' '.repeat(this.width));
   }
 
   /** Changes the attribute of a run of cells and keeps the characters. Why: a selection bar moves over text. */
-  paint(row: number, col: number, count: number, attr: number) {
-    for (let i = 0; i < count; i++) {
-      if (col + i >= 0 && col + i < this.width && row >= 0 && row < this.height) {
-        this.rt.screen.setAttr(this.top + row, this.left + col + i, attr);
+  paint(row: number, column: number, count: number, attribute: number) {
+    for (let offset = 0; offset < count; offset++) {
+      if (column + offset >= 0 && column + offset < this.width && row >= 0 && row < this.height) {
+        this.runtime.screen.setAttribute(this.top + row, this.left + column + offset, attribute);
       }
     }
   }
 
   /** Draws a horizontal line that joins the lines it crosses and the border (whline). Why: tables in windows. */
-  hline(row: number, col: number, count: number, btype: number, attr: number) {
-    const w = lineWeight(btype).h;
-    const s = this.rt.screen;
-    const r = this.top + row;
-    for (let i = 0; i < count; i++) {
-      const c = this.left + col + i;
-      if (col + i < 0 || col + i >= this.width) continue;
-      s.putc(r, c, attr, merge(s.charAt(r, c), [0, 0, w, w]));
+  horizontalLine(row: number, column: number, count: number, borderType: number, attribute: number) {
+    const weight = lineWeight(borderType).horizontal;
+    const screen = this.runtime.screen;
+    const screenRow = this.top + row;
+    for (let offset = 0; offset < count; offset++) {
+      const screenColumn = this.left + column + offset;
+      if (column + offset < 0 || column + offset >= this.width) continue;
+      screen.putCharacter(screenRow, screenColumn, attribute, merge(screen.characterAt(screenRow, screenColumn), [0, 0, weight, weight]));
     }
-    if (this.btype !== 5) {
-      if (col <= 0) s.putc(r, this.scol, this.battr, merge(s.charAt(r, this.scol), [0, 0, 0, w]));
-      if (col + count >= this.width) s.putc(r, this.ecol, this.battr, merge(s.charAt(r, this.ecol), [0, 0, w, 0]));
+    if (this.borderType !== 5) {
+      if (column <= 0) screen.putCharacter(screenRow, this.startColumn, this.borderAttribute, merge(screen.characterAt(screenRow, this.startColumn), [0, 0, 0, weight]));
+      if (column + count >= this.width) screen.putCharacter(screenRow, this.endColumn, this.borderAttribute, merge(screen.characterAt(screenRow, this.endColumn), [0, 0, weight, 0]));
     }
   }
 
   /** Draws a vertical line that joins the lines it crosses and the border (wvline). Why: tables in windows. */
-  vline(row: number, col: number, count: number, btype: number, attr: number) {
-    const w = lineWeight(btype).v;
-    const s = this.rt.screen;
-    const c = this.left + col;
-    for (let i = 0; i < count; i++) {
-      const r = this.top + row + i;
-      if (row + i < 0 || row + i >= this.height) continue;
-      s.putc(r, c, attr, merge(s.charAt(r, c), [w, w, 0, 0]));
+  verticalLine(row: number, column: number, count: number, borderType: number, attribute: number) {
+    const weight = lineWeight(borderType).vertical;
+    const screen = this.runtime.screen;
+    const screenColumn = this.left + column;
+    for (let offset = 0; offset < count; offset++) {
+      const screenRow = this.top + row + offset;
+      if (row + offset < 0 || row + offset >= this.height) continue;
+      screen.putCharacter(screenRow, screenColumn, attribute, merge(screen.characterAt(screenRow, screenColumn), [weight, weight, 0, 0]));
     }
-    if (this.btype !== 5) {
-      if (row <= 0) s.putc(this.srow, c, this.battr, merge(s.charAt(this.srow, c), [0, w, 0, 0]));
-      if (row + count >= this.height) s.putc(this.erow, c, this.battr, merge(s.charAt(this.erow, c), [w, 0, 0, 0]));
+    if (this.borderType !== 5) {
+      if (row <= 0) screen.putCharacter(this.startRow, screenColumn, this.borderAttribute, merge(screen.characterAt(this.startRow, screenColumn), [0, weight, 0, 0]));
+      if (row + count >= this.height) screen.putCharacter(this.endRow, screenColumn, this.borderAttribute, merge(screen.characterAt(this.endRow, screenColumn), [weight, 0, 0, 0]));
     }
   }
 
-  /** Writes a title on the top border (wtitle): pos 1 = left, 2 = centre, else right. Why: windows show their name. */
-  title(text: string, pos: number, attr: number) {
-    const w = this.ecol - this.scol + 1;
-    const len = cellLen(text);
-    const col = pos === 1 ? this.scol + 1 : pos === 2 ? this.scol + Math.floor((w - len) / 2) : this.ecol - len;
-    this.rt.screen.put(this.srow, col, attr, text);
+  /** Writes a title on the top border (wtitle): position 1 = left, 2 = centre, else right. Why: windows show their name. */
+  title(text: string, position: number, attribute: number) {
+    const frameWidth = this.endColumn - this.startColumn + 1;
+    const textWidth = cellLength(text);
+    const column = position === 1 ? this.startColumn + 1 : position === 2 ? this.startColumn + Math.floor((frameWidth - textWidth) / 2) : this.endColumn - textWidth;
+    this.runtime.screen.put(this.startRow, column, attribute, text);
   }
 
   /** Writes text on the bottom border at a border-relative column. Why: windows show key hints there. */
-  footer(text: string, col: number, attr: number) {
-    this.rt.screen.put(this.erow, this.scol + col, attr, text);
+  footer(text: string, column: number, attribute: number) {
+    this.runtime.screen.put(this.endRow, this.startColumn + column, attribute, text);
   }
 
   /** Puts the hardware cursor at a window-relative position. Why: input fields show the cursor. */
-  cursor(row: number, col: number, visible = true) {
-    this.rt.screen.setCursor(this.top + row, this.left + col, visible);
+  cursor(row: number, column: number, visible = true) {
+    this.runtime.screen.setCursor(this.top + row, this.left + column, visible);
   }
 
   /** Puts back the cells under the window, once. Why: a closed window shows what was under it. */
   close() {
     if (this.closed) return;
     this.closed = true;
-    this.rt.screen.restore(this.saved);
+    this.runtime.screen.restore(this.saved);
   }
 }
 
@@ -167,102 +167,102 @@ export class Win {
  * Opens a window with a shadow (wopen and wshadow 0x08, the standard open function of the app). Why: each screen
  * opens its windows with it.
  */
-export function wopen(rt: Runtime, srow: number, scol: number, erow: number, ecol: number,
-  btype: number, battr: number, wattr: number, shadow = true): Win {
-  return new Win(rt, srow, scol, erow, ecol, btype, battr, wattr, shadow);
+export function openWindow(runtime: Runtime, startRow: number, startColumn: number, endRow: number, endColumn: number,
+  borderType: number, borderAttribute: number, windowAttribute: number, shadow = true): TextWindow {
+  return new TextWindow(runtime, startRow, startColumn, endRow, endColumn, borderType, borderAttribute, windowAttribute, shadow);
 }
 
 // ---------------------------------------------------------------------------------------------
-// The message line on row 24 (spec 01 §8.5).
+// The message line on row 24 (specification 01 §8.5).
 
 /** The row of the message line. Why: all messages go there. */
-export const MSG_ROW = 24;
+export const MESSAGE_ROW = 24;
 
 /** Clears the message line. Why: a screen removes its hint when it closes. */
-export function clearMsg(rt: Runtime) {
-  rt.screen.fill(MSG_ROW, 0, MSG_ROW, 79, 0x4f);
+export function clearMessage(runtime: Runtime) {
+  runtime.screen.fill(MESSAGE_ROW, 0, MESSAGE_ROW, 79, 0x4f);
 }
 
 /** Writes a message on the message line at a column. Why: each screen shows its key hints there. */
-export function msg(rt: Runtime, col: number, text: string, attr = 0x4f) {
-  clearMsg(rt);
-  rt.screen.put(MSG_ROW, col, attr, text);
+export function message(runtime: Runtime, column: number, text: string, attribute = 0x4f) {
+  clearMessage(runtime);
+  runtime.screen.put(MESSAGE_ROW, column, attribute, text);
 }
 
 /** Writes a centred message. Why: MicroCOM III messages that have no column in the original. */
-export function msgC(rt: Runtime, text: string, attr = 0x4f) {
-  msg(rt, Math.max(0, Math.floor((80 - cellLen(text)) / 2)), text, attr);
+export function messageCentred(runtime: Runtime, text: string, attribute = 0x4f) {
+  message(runtime, Math.max(0, Math.floor((80 - cellLength(text)) / 2)), text, attribute);
 }
 
 /**
- * Shows a message, beeps, waits approx. 1 s or for a key, then clears it. Why: the standard error and information
+ * Shows a message, beeps, waits about 1 second or for a key, then clears it. Why: the standard error and information
  * message of the app.
  */
-export async function msgWait(rt: Runtime, col: number | null, text: string, beep = true, ms = 1000) {
-  if (col === null) msgC(rt, text);
-  else msg(rt, col, text);
-  if (beep) rt.beep();
-  await rt.waitKey(ms);
-  clearMsg(rt);
+export async function messageWait(runtime: Runtime, column: number | null, text: string, beep = true, waitMilliseconds = 1000) {
+  if (column === null) messageCentred(runtime, text);
+  else message(runtime, column, text);
+  if (beep) runtime.beep();
+  await runtime.waitKey(waitMilliseconds);
+  clearMessage(runtime);
 }
 
 // ---------------------------------------------------------------------------------------------
-// The pick list (wpickstr, spec 01 §8.2).
+// The pick list (wpickstr, specification 01 §8.2).
 
 /**
- * Shows a pick list in a window and gives the index that the user picks, or −1 for Esc (wpickstr). Why: the screens
+ * Shows a pick list in a window and gives the index that the user picks, or −1 for Escape (wpickstr). Why: the screens
  * let the user pick from lists.
  */
-export async function pickList(rt: Runtime, srow: number, scol: number, erow: number, ecol: number,
-  btype: number, battr: number, wattr: number, barattr: number, items: string[], init = 0,
-  opts: { title?: string; onMove?: (i: number) => void } = {}): Promise<number> {
-  const w = wopen(rt, srow, scol, erow, ecol, btype, battr, wattr);
-  if (opts.title) w.title(opts.title, 2, battr);
-  const W = w.width;
-  const H = w.height;
-  const maxlen = Math.max(1, ...items.map(cellLen));
-  const ncols = Math.max(1, Math.floor((W - 2) / (maxlen + 2)));
-  const gap = Math.max(0, Math.floor((W - ncols * maxlen) / (ncols + 1)));
-  const margin = Math.max(0, Math.floor(((W - ncols * maxlen) % (ncols + 1)) / 2));
-  const nrows = Math.ceil(items.length / ncols);
-  let cur = Math.min(Math.max(0, init), items.length - 1);
+export async function pickList(runtime: Runtime, startRow: number, startColumn: number, endRow: number, endColumn: number,
+  borderType: number, borderAttribute: number, windowAttribute: number, barAttribute: number, items: string[], initialIndex = 0,
+  options: { title?: string; onMove?: (index: number) => void } = {}): Promise<number> {
+  const window = openWindow(runtime, startRow, startColumn, endRow, endColumn, borderType, borderAttribute, windowAttribute);
+  if (options.title) window.title(options.title, 2, borderAttribute);
+  const innerWidth = window.width;
+  const innerHeight = window.height;
+  const itemWidth = Math.max(1, ...items.map(cellLength));
+  const columnCount = Math.max(1, Math.floor((innerWidth - 2) / (itemWidth + 2)));
+  const gap = Math.max(0, Math.floor((innerWidth - columnCount * itemWidth) / (columnCount + 1)));
+  const margin = Math.max(0, Math.floor(((innerWidth - columnCount * itemWidth) % (columnCount + 1)) / 2));
+  const rowCount = Math.ceil(items.length / columnCount);
+  let current = Math.min(Math.max(0, initialIndex), items.length - 1);
   let topRow = 0;
-  const colOf = (k: number) => margin + gap * ((k % ncols) + 1) + (k % ncols) * maxlen;
+  const columnOf = (itemIndex: number) => margin + gap * ((itemIndex % columnCount) + 1) + (itemIndex % columnCount) * itemWidth;
   const draw = () => {
-    const cr = Math.floor(cur / ncols);
+    const cr = Math.floor(current / columnCount);
     if (cr < topRow) topRow = cr;
-    if (cr >= topRow + H) topRow = cr - H + 1;
-    w.clear();
-    for (let k = topRow * ncols; k < Math.min(items.length, (topRow + H) * ncols); k++) {
-      const r = Math.floor(k / ncols) - topRow;
-      w.prints(r, colOf(k), k === cur ? barattr : wattr, fit(items[k], maxlen));
+    if (cr >= topRow + innerHeight) topRow = cr - innerHeight + 1;
+    window.clear();
+    for (let itemIndex = topRow * columnCount; itemIndex < Math.min(items.length, (topRow + innerHeight) * columnCount); itemIndex++) {
+      const listRow = Math.floor(itemIndex / columnCount) - topRow;
+      window.prints(listRow, columnOf(itemIndex), itemIndex === current ? barAttribute : windowAttribute, fit(items[itemIndex], itemWidth));
     }
-    if (nrows > H && btype !== 5) {
-      rt.screen.putc(srow + 1, ecol, battr, topRow > 0 ? '↑' : BOX[btype][4]);
-      rt.screen.putc(erow - 1, ecol, battr, topRow + H < nrows ? '↓' : BOX[btype][4]);
+    if (rowCount > innerHeight && borderType !== 5) {
+      runtime.screen.putCharacter(startRow + 1, endColumn, borderAttribute, topRow > 0 ? '↑' : BOX[borderType][4]);
+      runtime.screen.putCharacter(endRow - 1, endColumn, borderAttribute, topRow + innerHeight < rowCount ? '↓' : BOX[borderType][4]);
     }
-    opts.onMove?.(cur);
+    options.onMove?.(current);
   };
-  rt.screen.hideCursor();
+  runtime.screen.hideCursor();
   draw();
   for (;;) {
-    const k = await rt.getKey();
-    const n = items.length;
-    if (k === K.ENTER) { w.close(); return cur; }
-    if (k === K.ESC) { w.close(); return -1; }
-    if (k === K.UP) cur = Math.max(cur % ncols, cur - ncols);
-    else if (k === K.DOWN) { if (cur + ncols < n) cur += ncols; }
-    else if (k === K.LEFT) cur = Math.max(0, cur - 1);
-    else if (k === K.RIGHT) cur = Math.min(n - 1, cur + 1);
-    else if (k === K.HOME) cur = 0;
-    else if (k === K.END) cur = n - 1;
-    else if (k === K.PGUP) cur = Math.max(cur % ncols, cur - ncols * H);
-    else if (k === K.PGDN) cur = Math.min(n - 1, cur + ncols * H);
-    else if (isChar(k) && k !== ' ') {
-      const u = k.toUpperCase();
-      for (let i = 1; i <= n; i++) {
-        const j = (cur + i) % n;
-        if (items[j].trimStart().charAt(0).toUpperCase() === u) { cur = j; break; }
+    const key = await runtime.getKey();
+    const itemCount = items.length;
+    if (key === KEY.ENTER) { window.close(); return current; }
+    if (key === KEY.ESCAPE) { window.close(); return -1; }
+    if (key === KEY.UP) current = Math.max(current % columnCount, current - columnCount);
+    else if (key === KEY.DOWN) { if (current + columnCount < itemCount) current += columnCount; }
+    else if (key === KEY.LEFT) current = Math.max(0, current - 1);
+    else if (key === KEY.RIGHT) current = Math.min(itemCount - 1, current + 1);
+    else if (key === KEY.HOME) current = 0;
+    else if (key === KEY.END) current = itemCount - 1;
+    else if (key === KEY.PAGE_UP) current = Math.max(current % columnCount, current - columnCount * innerHeight);
+    else if (key === KEY.PAGE_DOWN) current = Math.min(itemCount - 1, current + columnCount * innerHeight);
+    else if (isCharacter(key) && key !== ' ') {
+      const upperKey = key.toUpperCase();
+      for (let step = 1; step <= itemCount; step++) {
+        const candidate = (current + step) % itemCount;
+        if (items[candidate].trimStart().charAt(0).toUpperCase() === upperKey) { current = candidate; break; }
       }
     } else continue;
     draw();
@@ -270,96 +270,96 @@ export async function pickList(rt: Runtime, srow: number, scol: number, erow: nu
 }
 
 // ---------------------------------------------------------------------------------------------
-// Input fields (winpdef, winpread, spec 01 §8.4).
+// Input fields (winpdef, winpread, specification 01 §8.4).
 
 /** One input field. Why: `editField` and `form` edit fields. */
 export interface Field {
-  row: number; col: number;           // The absolute screen position.
+  row: number; column: number;           // The absolute screen position.
   width: number;
   value: string;
   upper?: boolean;                    // Flags 2: make upper case.
-  charOk?: (ch: string) => boolean;   // The format filter (default: each printable character).
-  validate?: (v: string) => boolean;  // When false, the field does not let the cursor go (the cursor goes to col 0).
+  charOk?: (character: string) => boolean;   // The format filter (default: each printable character).
+  validate?: (value: string) => boolean;  // When false, the field does not let the cursor go (the cursor goes to column 0).
 }
 
 /** The value of a field and the key that ended the edit. Why: the screens act on the key. */
 export interface FieldResult { value: string; key: Key }
 
-/** Accepts printable ASCII 0x20 … 0x7E (TCXL format '*'). Why: the mnemonic fields. */
-export const ASCII = (ch: string) => ch.length === 1 && ch >= ' ' && ch <= '~';
+/** Accepts printable ASCII (American Standard Code for Information Interchange) 0x20 … 0x7E (TCXL format '*'). Why: the mnemonic fields. */
+export const ASCII = (character: string) => character.length === 1 && character >= ' ' && character <= '~';
 /** Accepts digits and the space. Why: the bus number fields. */
-export const DIGITS = (ch: string) => /^[0-9 ]$/.test(ch);
+export const DIGITS = (character: string) => /^[0-9 ]$/.test(character);
 /** Accepts digits, space, point, plus and minus. Why: the coordinate fields. */
-export const NUMERIC = (ch: string) => /^[0-9 .+-]$/.test(ch);
+export const NUMERIC = (character: string) => /^[0-9 .+-]$/.test(character);
 
 /**
- * Edits one field. The edit ends on ENTER (accept), ESC (the original value comes back), or a key for which `exit(k)`
+ * Edits one field. The edit ends on ENTER (accept), Escape (the original value comes back), or a key for which `exit(key)`
  * is true (accept, and give that key). These are the winpkeyfn filters of the app.
  *
  * Why: each input of each screen uses it. The value comes back without trailing blanks (the app always calls
  * strrtrim()).
  */
-export async function editField(rt: Runtime, f: Field, attr: number, exit: (k: Key) => boolean = () => false,
-  doneAttr = attr): Promise<FieldResult> {
-  const s = rt.screen;
-  const orig = fit(f.value, f.width);
-  let buf = cells(orig);
-  const textLen = () => { let n = buf.length; while (n > 0 && buf[n - 1] === ' ') n--; return n; };
-  let pos = Math.min(textLen(), f.width - 1);
+export async function editField(runtime: Runtime, field: Field, attribute: number, exit: (key: Key) => boolean = () => false,
+  doneAttribute = attribute): Promise<FieldResult> {
+  const screen = runtime.screen;
+  const original = fit(field.value, field.width);
+  let characters = cells(original);
+  const textLength = () => { let length = characters.length; while (length > 0 && characters[length - 1] === ' ') length--; return length; };
+  let position = Math.min(textLength(), field.width - 1);
   let first = true;
-  const ok = f.charOk ?? ((ch: string) => ch >= ' ' && !/[\u0000-\u001f\u007f]/.test(ch));
+  const ok = field.charOk ?? ((character: string) => character >= ' ' && !/[\u0000-\u001f\u007f]/.test(character));
   const draw = () => {
-    s.put(f.row, f.col, attr, buf.join(''));
-    s.setCursor(f.row, f.col + Math.min(pos, f.width - 1), true);
+    screen.put(field.row, field.column, attribute, characters.join(''));
+    screen.setCursor(field.row, field.column + Math.min(position, field.width - 1), true);
   };
   const finish = (key: Key, value: string): FieldResult => {
-    s.put(f.row, f.col, doneAttr, fit(value, f.width));
-    s.cursor.insert = false;
-    s.hideCursor();
+    screen.put(field.row, field.column, doneAttribute, fit(value, field.width));
+    screen.cursor.insert = false;
+    screen.hideCursor();
     return { value: value.replace(/\s+$/, ''), key };
   };
   draw();
   for (;;) {
-    const k = await rt.getKey();
-    if (k === K.ESC) return finish(K.ESC, orig);
-    const accepting = k === K.ENTER || k === K.CENTER || exit(k);
+    const key = await runtime.getKey();
+    if (key === KEY.ESCAPE) return finish(KEY.ESCAPE, original);
+    const accepting = key === KEY.ENTER || key === KEY.CONTROL_ENTER || exit(key);
     if (accepting) {
-      const v = buf.join('').replace(/\s+$/, '');
-      if (f.validate && !f.validate(v)) {
-        rt.beep();
-        pos = 0;
+      const value = characters.join('').replace(/\s+$/, '');
+      if (field.validate && !field.validate(value)) {
+        runtime.beep();
+        position = 0;
         first = false;
         draw();
         continue;
       }
-      return finish(k, buf.join(''));
+      return finish(key, characters.join(''));
     }
-    if (isChar(k)) {
-      let ch = k;
-      if (f.upper && /^[a-z]$/.test(ch)) ch = ch.toUpperCase();
-      if (!ok(ch)) { rt.beep(); continue; }
-      if (first) { buf = new Array(f.width).fill(' '); pos = 0; }
+    if (isCharacter(key)) {
+      let character = key;
+      if (field.upper && /^[a-z]$/.test(character)) character = character.toUpperCase();
+      if (!ok(character)) { runtime.beep(); continue; }
+      if (first) { characters = new Array(field.width).fill(' '); position = 0; }
       first = false;
-      if (pos >= f.width) { rt.beep(); continue; }
-      if (s.cursor.insert) { buf.splice(pos, 0, ch); buf.length = f.width; } else buf[pos] = ch;
-      pos++;
+      if (position >= field.width) { runtime.beep(); continue; }
+      if (screen.cursor.insert) { characters.splice(position, 0, character); characters.length = field.width; } else characters[position] = character;
+      position++;
       draw();
       continue;
     }
     first = false;
-    switch (k) {
-      case K.LEFT: pos = Math.max(0, Math.min(pos, f.width - 1) - 1); break;
-      case K.RIGHT: pos = Math.min(f.width - 1, pos + 1); break;
-      case K.HOME: pos = 0; break;
-      case K.END: pos = Math.min(textLen(), f.width - 1); break;
-      case K.BKSP:
-        if (pos > 0) { pos--; buf.splice(pos, 1); buf.push(' '); }
+    switch (key) {
+      case KEY.LEFT: position = Math.max(0, Math.min(position, field.width - 1) - 1); break;
+      case KEY.RIGHT: position = Math.min(field.width - 1, position + 1); break;
+      case KEY.HOME: position = 0; break;
+      case KEY.END: position = Math.min(textLength(), field.width - 1); break;
+      case KEY.BACKSPACE:
+        if (position > 0) { position--; characters.splice(position, 1); characters.push(' '); }
         break;
-      case K.DEL: buf.splice(Math.min(pos, f.width - 1), 1); buf.push(' '); break;
-      case K.INS: s.cursor.insert = !s.cursor.insert; break;
-      case '{CTRL-U}': buf = new Array(f.width).fill(' '); pos = 0; break;
-      case '{CTRL-Y}': for (let i = pos; i < f.width; i++) buf[i] = ' '; break;
-      case '{CTRL-R}': buf = cells(orig); pos = Math.min(textLen(), f.width - 1); break;
+      case KEY.DELETE: characters.splice(Math.min(position, field.width - 1), 1); characters.push(' '); break;
+      case KEY.INSERT: screen.cursor.insert = !screen.cursor.insert; break;
+      case '{CTRL-U}': characters = new Array(field.width).fill(' '); position = 0; break;
+      case '{CTRL-Y}': for (let cellIndex = position; cellIndex < field.width; cellIndex++) characters[cellIndex] = ' '; break;
+      case '{CTRL-R}': characters = cells(original); position = Math.min(textLength(), field.width - 1); break;
       default: continue;
     }
     draw();
@@ -374,46 +374,46 @@ export interface FormResult { values: string[]; key: Key; index: number }
  *
  * - ENTER, TAB and DOWN go to the next field (ENTER on the last field accepts).
  * - SHIFT-TAB and UP go to the previous field. Both wrap.
- * - F10 and Ctrl-ENTER accept. ESC cancels (the original values come back).
- * - An `exit(k)` key accepts and ends the form with that key.
+ * - F10 and Ctrl-ENTER accept. Escape cancels (the original values come back).
+ * - An `exit(key)` key accepts and ends the form with that key.
  *
  * Why: People & Places and Production Setup edit many fields in one window.
  */
-export async function form(rt: Runtime, fields: Field[], attr: number, idleAttr: number,
-  exit: (k: Key) => boolean = () => false, start = 0, navKeys = true): Promise<FormResult> {
-  const values = fields.map(f => f.value);
-  for (const f of fields) rt.screen.put(f.row, f.col, idleAttr, fit(f.value, f.width));
-  let i = start;
-  if (!navKeys) {
+export async function form(runtime: Runtime, fields: Field[], attribute: number, idleAttribute: number,
+  exit: (key: Key) => boolean = () => false, start = 0, navigationKeys = true): Promise<FormResult> {
+  const values = fields.map(field => field.value);
+  for (const field of fields) runtime.screen.put(field.row, field.column, idleAttribute, fit(field.value, field.width));
+  let fieldIndex = start;
+  if (!navigationKeys) {
     // Only ENTER moves between the fields. Each exit() key ends the form (app key filters such as 16b8:1a82).
     for (;;) {
-      const r = await editField(rt, { ...fields[i], value: values[i] }, attr, exit, idleAttr);
-      if (r.key === K.ESC) {
-        fields.forEach(f => rt.screen.put(f.row, f.col, idleAttr, fit(f.value, f.width)));
-        return { values: fields.map(f => f.value.replace(/\s+$/, '')), key: K.ESC, index: i };
+      const result = await editField(runtime, { ...fields[fieldIndex], value: values[fieldIndex] }, attribute, exit, idleAttribute);
+      if (result.key === KEY.ESCAPE) {
+        fields.forEach(field => runtime.screen.put(field.row, field.column, idleAttribute, fit(field.value, field.width)));
+        return { values: fields.map(field => field.value.replace(/\s+$/, '')), key: KEY.ESCAPE, index: fieldIndex };
       }
-      values[i] = r.value;
-      if (r.key === K.ENTER && i < fields.length - 1) { i++; continue; }
-      return { values, key: r.key, index: i };
+      values[fieldIndex] = result.value;
+      if (result.key === KEY.ENTER && fieldIndex < fields.length - 1) { fieldIndex++; continue; }
+      return { values, key: result.key, index: fieldIndex };
     }
   }
-  const nav = (k: Key) => k === K.TAB || k === K.STAB || k === K.UP || k === K.DOWN || k === K.F10 || exit(k);
+  const navigates = (key: Key) => key === KEY.TAB || key === KEY.SHIFT_TAB || key === KEY.UP || key === KEY.DOWN || key === KEY.F10 || exit(key);
   for (;;) {
-    const r = await editField(rt, { ...fields[i], value: values[i] }, attr, nav, idleAttr);
-    if (r.key === K.ESC) {
-      fields.forEach(f => rt.screen.put(f.row, f.col, idleAttr, fit(f.value, f.width)));
-      return { values: fields.map(f => f.value.replace(/\s+$/, '')), key: K.ESC, index: i };
+    const result = await editField(runtime, { ...fields[fieldIndex], value: values[fieldIndex] }, attribute, navigates, idleAttribute);
+    if (result.key === KEY.ESCAPE) {
+      fields.forEach(field => runtime.screen.put(field.row, field.column, idleAttribute, fit(field.value, field.width)));
+      return { values: fields.map(field => field.value.replace(/\s+$/, '')), key: KEY.ESCAPE, index: fieldIndex };
     }
-    values[i] = r.value;
-    if (r.key === K.F10 || r.key === K.CENTER || (exit(r.key) && r.key !== K.TAB && r.key !== K.STAB
-      && r.key !== K.UP && r.key !== K.DOWN)) {
-      return { values, key: r.key, index: i };
+    values[fieldIndex] = result.value;
+    if (result.key === KEY.F10 || result.key === KEY.CONTROL_ENTER || (exit(result.key) && result.key !== KEY.TAB && result.key !== KEY.SHIFT_TAB
+      && result.key !== KEY.UP && result.key !== KEY.DOWN)) {
+      return { values, key: result.key, index: fieldIndex };
     }
-    if (r.key === K.ENTER) {
-      if (i === fields.length - 1) return { values, key: K.ENTER, index: i };
-      i++;
-    } else if (r.key === K.TAB || r.key === K.DOWN) i = (i + 1) % fields.length;
-    else if (r.key === K.STAB || r.key === K.UP) i = (i + fields.length - 1) % fields.length;
+    if (result.key === KEY.ENTER) {
+      if (fieldIndex === fields.length - 1) return { values, key: KEY.ENTER, index: fieldIndex };
+      fieldIndex++;
+    } else if (result.key === KEY.TAB || result.key === KEY.DOWN) fieldIndex = (fieldIndex + 1) % fields.length;
+    else if (result.key === KEY.SHIFT_TAB || result.key === KEY.UP) fieldIndex = (fieldIndex + fields.length - 1) % fields.length;
   }
 }
 
@@ -424,33 +424,33 @@ export async function form(rt: Runtime, fields: Field[], attr: number, idleAttr:
  * Shows a prompt on row 24 and beeps. Gives true when the next key is ENTER. Why: Quit and other risky actions ask
  * first.
  */
-export async function confirm(rt: Runtime, col: number | null, text: string): Promise<boolean> {
-  if (col === null) msgC(rt, text); else msg(rt, col, text);
-  rt.beep();
-  const k = await rt.getKey();
-  clearMsg(rt);
-  return k === K.ENTER;
+export async function confirm(runtime: Runtime, column: number | null, text: string): Promise<boolean> {
+  if (column === null) messageCentred(runtime, text); else message(runtime, column, text);
+  runtime.beep();
+  const key = await runtime.getKey();
+  clearMessage(runtime);
+  return key === KEY.ENTER;
 }
 
 /**
  * Shows a small message box in the MCOM style (white on red or green). A key closes it. Why: information that needs
  * more than one line.
  */
-export async function messageBox(rt: Runtime, lines: string[], attr = 0x2f, titleAttr = 0x24,
+export async function messageBox(runtime: Runtime, lines: string[], attribute = 0x2f, titleAttribute = 0x24,
   wait = -1): Promise<void> {
-  const width = Math.max(...lines.map(cellLen)) + 4;
-  const scol = Math.floor((80 - width) / 2);
-  const srow = Math.max(2, Math.floor((19 - lines.length) / 2));
-  const w = wopen(rt, srow, scol, srow + lines.length + 1, scol + width - 1, 0, attr, attr);
-  lines.forEach((l, i) => w.centers(i, i === 0 ? titleAttr : attr, l));
-  rt.screen.hideCursor();
-  if (wait >= 0) await rt.waitKey(wait);
-  else await rt.getKey();
-  w.close();
+  const width = Math.max(...lines.map(cellLength)) + 4;
+  const startColumn = Math.floor((80 - width) / 2);
+  const startRow = Math.max(2, Math.floor((19 - lines.length) / 2));
+  const window = openWindow(runtime, startRow, startColumn, startRow + lines.length + 1, startColumn + width - 1, 0, attribute, attribute);
+  lines.forEach((line, lineIndex) => window.centers(lineIndex, lineIndex === 0 ? titleAttribute : attribute, line));
+  runtime.screen.hideCursor();
+  if (wait >= 0) await runtime.waitKey(wait);
+  else await runtime.getKey();
+  window.close();
 }
 
 // ---------------------------------------------------------------------------------------------
-// The menu bar and the pull-down menus (wmenubeg, wmenuitm, wmenuend, wmenuget, spec 01 §4).
+// The menu bar and the pull-down menus (wmenubeg, wmenuitm, wmenuend, wmenuget, specification 01 §4).
 
 /** One item of a pull-down menu. Why: app.ts lists the menu items. */
 export interface MenuItem {
@@ -463,197 +463,197 @@ export interface MenuItem {
 }
 
 /** A pull-down menu: its window, its bar width, its items and its first item. Why: each bar item opens one. */
-export interface Pulldown {
-  srow: number; scol: number; erow: number; ecol: number;
-  barwidth: number;
+export interface PullDownMenu {
+  startRow: number; startColumn: number; endRow: number; endColumn: number;
+  barWidth: number;
   items: MenuItem[];
-  init: number;
+  initialIndex: number;
 }
 
 /** One item of the menu bar with its pull-down menu. Why: app.ts lists the bar. */
-export interface BarItem { text: string; col: number; hot: number; help?: number; pull: Pulldown }
+export interface BarItem { text: string; column: number; hot: number; help?: number; pull: PullDownMenu }
 
 /** Draws one bar item, selected or not, with its hot character. Why: the bar shows the selection. */
-function drawBarItem(rt: Runtime, it: BarItem, selected: boolean) {
-  if (selected) rt.screen.put(0, it.col, 0x1f, it.text);
+function drawBarItem(runtime: Runtime, it: BarItem, selected: boolean) {
+  if (selected) runtime.screen.put(0, it.column, 0x1f, it.text);
   else {
-    rt.screen.put(0, it.col, 0x70, it.text);
-    rt.screen.putc(0, it.col + it.hot, 0x74, it.text[it.hot]);
+    runtime.screen.put(0, it.column, 0x70, it.text);
+    runtime.screen.putCharacter(0, it.column + it.hot, 0x74, it.text[it.hot]);
   }
 }
 
-/** Runs the horizontal menu bar until ESC on the bar, or until an item closes it. Why: the main menu of the app. */
-export async function menuBar(rt: Runtime, bar: BarItem[], init: number): Promise<void> {
-  let sel = init;
-  rt.screen.fill(0, 0, 0, 79, 0x70);
-  const drawBar = () => bar.forEach((b, i) => drawBarItem(rt, b, i === sel));
+/** Runs the horizontal menu bar until Escape on the bar, or until an item closes it. Why: the main menu of the app. */
+export async function menuBar(runtime: Runtime, bar: BarItem[], initialIndex: number): Promise<void> {
+  let selected = initialIndex;
+  runtime.screen.fill(0, 0, 0, 79, 0x70);
+  const drawBar = () => bar.forEach((barItem, barIndex) => drawBarItem(runtime, barItem, barIndex === selected));
   drawBar();
   let open = false;
   for (;;) {
     if (!open) {
-      rt.helpCat = bar[sel].help || 1;
-      rt.screen.hideCursor();
-      const k = await rt.getKey();
-      if (k === K.LEFT) sel = (sel + bar.length - 1) % bar.length;
-      else if (k === K.RIGHT) sel = (sel + 1) % bar.length;
-      else if (k === K.ENTER || k === K.DOWN) open = true;
-      else if (k === K.ESC) return;
-      else if (isChar(k)) {
-        const j = bar.findIndex(b => b.text[b.hot].toUpperCase() === k.toUpperCase());
-        if (j < 0) continue;
-        sel = j;
+      runtime.helpCategory = bar[selected].help || 1;
+      runtime.screen.hideCursor();
+      const key = await runtime.getKey();
+      if (key === KEY.LEFT) selected = (selected + bar.length - 1) % bar.length;
+      else if (key === KEY.RIGHT) selected = (selected + 1) % bar.length;
+      else if (key === KEY.ENTER || key === KEY.DOWN) open = true;
+      else if (key === KEY.ESCAPE) return;
+      else if (isCharacter(key)) {
+        const candidate = bar.findIndex(barItem => barItem.text[barItem.hot].toUpperCase() === key.toUpperCase());
+        if (candidate < 0) continue;
+        selected = candidate;
         open = true;
       } else continue;
       drawBar();
       continue;
     }
-    const r = await pulldown(rt, bar[sel].pull);
-    if (r === 'close') return;
-    if (r === 'esc') open = false;
-    else sel = (sel + (r === 'left' ? bar.length - 1 : 1)) % bar.length;
+    const choice = await runPullDownMenu(runtime, bar[selected].pull);
+    if (choice === 'close') return;
+    if (choice === 'esc') open = false;
+    else selected = (selected + (choice === 'left' ? bar.length - 1 : 1)) % bar.length;
     drawBar();
   }
 }
 
 /**
- * Runs one pull-down menu. Gives 'left', 'right', 'esc' or 'close'. Why: Left and Right move to the next pull-down
+ * Runs one pull-down menu. Gives `left`, `right`, `esc` (escape) or `close`. Why: Left and Right move to the next pull-down
  * menu.
  */
-async function pulldown(rt: Runtime, pd: Pulldown): Promise<'left' | 'right' | 'esc' | 'close'> {
-  const w = wopen(rt, pd.srow, pd.scol, pd.erow, pd.ecol, 0, 0x17, 0x17);
-  const bw = Math.min(pd.barwidth, w.width);
-  let cur = pd.init;
-  const drawItem = (i: number) => {
-    const it = pd.items[i];
-    const t = fit(' ' + it.text, bw);
-    if (i === cur) w.prints(i, 0, 0x71, t);
+async function runPullDownMenu(runtime: Runtime, pullDownMenu: PullDownMenu): Promise<'left' | 'right' | 'esc' | 'close'> {
+  const window = openWindow(runtime, pullDownMenu.startRow, pullDownMenu.startColumn, pullDownMenu.endRow, pullDownMenu.endColumn, 0, 0x17, 0x17);
+  const barWidth = Math.min(pullDownMenu.barWidth, window.width);
+  let current = pullDownMenu.initialIndex;
+  const drawItem = (itemIndex: number) => {
+    const it = pullDownMenu.items[itemIndex];
+    const itemText = fit(' ' + it.text, barWidth);
+    if (itemIndex === current) window.prints(itemIndex, 0, 0x71, itemText);
     else {
-      w.prints(i, 0, 0x17, t);
-      w.printc(i, 1 + it.hot, 0x1f, it.text[it.hot]);
+      window.prints(itemIndex, 0, 0x17, itemText);
+      window.printCharacter(itemIndex, 1 + it.hot, 0x1f, it.text[it.hot]);
     }
   };
-  const drawAll = () => pd.items.forEach((_, i) => drawItem(i));
+  const drawAll = () => pullDownMenu.items.forEach((_, itemIndex) => drawItem(itemIndex));
   drawAll();
   const run = async (): Promise<boolean> => {
-    const it = pd.items[cur];
-    pd.init = cur;
-    rt.helpCat = it.help || 1;
-    const res = it.run ? await it.run() : undefined;
-    if (it.close || res === 'close') { w.close(); return true; }
+    const it = pullDownMenu.items[current];
+    pullDownMenu.initialIndex = current;
+    runtime.helpCategory = it.help || 1;
+    const result = it.run ? await it.run() : undefined;
+    if (it.close || result === 'close') { window.close(); return true; }
     drawAll();
     return false;
   };
   for (;;) {
-    rt.helpCat = pd.items[cur].help || 1;
-    rt.screen.hideCursor();
-    const k = await rt.getKey();
-    const n = pd.items.length;
-    const prev = cur;
-    if (k === K.UP) cur = (cur + n - 1) % n;
-    else if (k === K.DOWN) cur = (cur + 1) % n;
-    else if (k === K.HOME) cur = 0;
-    else if (k === K.END) cur = n - 1;
-    else if (k === K.ENTER) { if (await run()) return 'close'; continue; }
-    else if (k === K.LEFT || k === K.RIGHT || k === K.ESC) {
-      pd.init = cur;
-      w.close();
-      return k === K.LEFT ? 'left' : k === K.RIGHT ? 'right' : 'esc';
-    } else if (isChar(k)) {
-      const u = k.toUpperCase();
+    runtime.helpCategory = pullDownMenu.items[current].help || 1;
+    runtime.screen.hideCursor();
+    const key = await runtime.getKey();
+    const itemCount = pullDownMenu.items.length;
+    const previous = current;
+    if (key === KEY.UP) current = (current + itemCount - 1) % itemCount;
+    else if (key === KEY.DOWN) current = (current + 1) % itemCount;
+    else if (key === KEY.HOME) current = 0;
+    else if (key === KEY.END) current = itemCount - 1;
+    else if (key === KEY.ENTER) { if (await run()) return 'close'; continue; }
+    else if (key === KEY.LEFT || key === KEY.RIGHT || key === KEY.ESCAPE) {
+      pullDownMenu.initialIndex = current;
+      window.close();
+      return key === KEY.LEFT ? 'left' : key === KEY.RIGHT ? 'right' : 'esc';
+    } else if (isCharacter(key)) {
+      const upperKey = key.toUpperCase();
       let found = -1;
-      for (let i = 1; i <= n; i++) {
-        const j = (cur + i) % n;
-        if (pd.items[j].text[pd.items[j].hot].toUpperCase() === u) { found = j; break; }
+      for (let step = 1; step <= itemCount; step++) {
+        const candidate = (current + step) % itemCount;
+        if (pullDownMenu.items[candidate].text[pullDownMenu.items[candidate].hot].toUpperCase() === upperKey) { found = candidate; break; }
       }
       if (found < 0) continue;
-      cur = found;
-      drawItem(prev);
-      drawItem(cur);
+      current = found;
+      drawItem(previous);
+      drawItem(current);
       if (await run()) return 'close';
       continue;
     } else continue;
-    drawItem(prev);
-    drawItem(cur);
+    drawItem(previous);
+    drawItem(current);
   }
 }
 
 /**
- * Runs a vertical menu that is not on the bar (for example, the Overlay Definition sub-menu) until ESC. Why:
+ * Runs a vertical menu that is not on the bar (for example, the Overlay Definition sub-menu) until Escape. Why:
  * sub-menus of screens.
  */
-export async function vmenu(rt: Runtime, srow: number, scol: number, erow: number, ecol: number,
-  attr: number, hotAttr: number, barAttr: number, items: MenuItem[], init = 0) {
-  const w = wopen(rt, srow, scol, erow, ecol, 0, attr, attr);
-  let cur = init;
-  const drawItem = (i: number) => {
-    const it = items[i];
-    w.prints(i, 0, i === cur ? barAttr : attr, it.text);
-    if (i !== cur) w.printc(i, it.hot, hotAttr, it.text[it.hot]);
+export async function verticalMenu(runtime: Runtime, startRow: number, startColumn: number, endRow: number, endColumn: number,
+  attribute: number, hotAttribute: number, barAttribute: number, items: MenuItem[], initialIndex = 0) {
+  const window = openWindow(runtime, startRow, startColumn, endRow, endColumn, 0, attribute, attribute);
+  let current = initialIndex;
+  const drawItem = (itemIndex: number) => {
+    const it = items[itemIndex];
+    window.prints(itemIndex, 0, itemIndex === current ? barAttribute : attribute, it.text);
+    if (itemIndex !== current) window.printCharacter(itemIndex, it.hot, hotAttribute, it.text[it.hot]);
   };
-  const all = () => items.forEach((_, i) => drawItem(i));
+  const all = () => items.forEach((_, itemIndex) => drawItem(itemIndex));
   all();
   for (;;) {
-    rt.helpCat = items[cur].help || 1;
-    rt.screen.hideCursor();
-    const k = await rt.getKey();
-    const n = items.length;
+    runtime.helpCategory = items[current].help || 1;
+    runtime.screen.hideCursor();
+    const key = await runtime.getKey();
+    const itemCount = items.length;
     let run = false;
-    if (k === K.UP) cur = (cur + n - 1) % n;
-    else if (k === K.DOWN) cur = (cur + 1) % n;
-    else if (k === K.HOME) cur = 0;
-    else if (k === K.END) cur = n - 1;
-    else if (k === K.ENTER) run = true;
-    else if (k === K.ESC) { w.close(); return; }
-    else if (isChar(k)) {
-      const j = items.findIndex(it => it.text[it.hot].toUpperCase() === k.toUpperCase());
-      if (j < 0) continue;
-      cur = j;
+    if (key === KEY.UP) current = (current + itemCount - 1) % itemCount;
+    else if (key === KEY.DOWN) current = (current + 1) % itemCount;
+    else if (key === KEY.HOME) current = 0;
+    else if (key === KEY.END) current = itemCount - 1;
+    else if (key === KEY.ENTER) run = true;
+    else if (key === KEY.ESCAPE) { window.close(); return; }
+    else if (isCharacter(key)) {
+      const candidate = items.findIndex(it => it.text[it.hot].toUpperCase() === key.toUpperCase());
+      if (candidate < 0) continue;
+      current = candidate;
       run = true;
     } else continue;
     all();
-    if (run && items[cur].run) {
-      rt.helpCat = items[cur].help || 1;
-      await items[cur].run!();
+    if (run && items[current].run) {
+      runtime.helpCategory = items[current].help || 1;
+      await items[current].run!();
       all();
     }
   }
 }
 
 // ---------------------------------------------------------------------------------------------
-// The help window (spec 01 §9).
+// The help window (specification 01 §9).
 
-/** Shows the help pages of a category, page by page, until ESC. Why: F1 in each screen. */
-export async function helpWindow(rt: Runtime, lines: string[] | null, cat: number) {
-  const w = wopen(rt, 6, 16, 20, 62, 1, 0x4f, 0x4f);
-  w.title('[ Help ]', 2, 0x4f);
-  const saveCur = { ...rt.screen.cursor };
-  rt.screen.hideCursor();
-  const body = lines ?? ['No help category defined.', '', `Help category not found:    ${cat}`];
+/** Shows the help pages of a category, page by page, until Escape. Why: F1 in each screen. */
+export async function helpWindow(runtime: Runtime, lines: string[] | null, category: number) {
+  const window = openWindow(runtime, 6, 16, 20, 62, 1, 0x4f, 0x4f);
+  window.title('[ Help ]', 2, 0x4f);
+  const savedCursor = { ...runtime.screen.cursor };
+  runtime.screen.hideCursor();
+  const body = lines ?? ['No help category defined.', '', `Help category not found:    ${category}`];
   const pages: string[][] = [[]];
-  for (const l of body) {
-    if (l === '*P' || pages[pages.length - 1].length >= w.height) {
+  for (const line of body) {
+    if (line === '*P' || pages[pages.length - 1].length >= window.height) {
       pages.push([]);
-      if (l === '*P') continue;
+      if (line === '*P') continue;
     }
-    pages[pages.length - 1].push(l);
+    pages[pages.length - 1].push(line);
   }
-  let p = 0;
+  let page = 0;
   const draw = () => {
-    w.clear();
-    pages[p].forEach((l, i) => w.prints(i, 0, 0x4f, l));
+    window.clear();
+    pages[page].forEach((line, lineIndex) => window.prints(lineIndex, 0, 0x4f, line));
     if (pages.length > 1) {
-      const ind = p === 0 ? '─────PgDn' : p === pages.length - 1 ? '─────PgUp' : 'PgUp/PgDn';
-      w.footer(ind, w.ecol - w.scol - 10, 0x4f);
+      const ind = page === 0 ? '─────PgDn' : page === pages.length - 1 ? '─────PgUp' : 'PgUp/PgDn';
+      window.footer(ind, window.endColumn - window.startColumn - 10, 0x4f);
     }
   };
   draw();
   for (;;) {
-    const k = await rt.getKey();
-    if (k === K.ESC || k === K.F1) break;
-    if (k === K.PGDN && p < pages.length - 1) { p++; draw(); }
-    if (k === K.PGUP && p > 0) { p--; draw(); }
+    const key = await runtime.getKey();
+    if (key === KEY.ESCAPE || key === KEY.F1) break;
+    if (key === KEY.PAGE_DOWN && page < pages.length - 1) { page++; draw(); }
+    if (key === KEY.PAGE_UP && page > 0) { page--; draw(); }
   }
-  w.close();
-  Object.assign(rt.screen.cursor, saveCur);
-  rt.screen.touch();
+  window.close();
+  Object.assign(runtime.screen.cursor, savedCursor);
+  runtime.screen.touch();
 }

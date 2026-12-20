@@ -15,9 +15,9 @@ describe('MicroCOM III shell', () => {
   it('draws the title screen and status panel (snapshot)', async () => {
     const { app } = await startApp();
     expect(screen(app)).toMatchSnapshot();
-    expect(app.rt.screen.attrAt(0, 36)).toBe(0x1f);          // "Terminal Assignments" selected
-    expect(app.rt.screen.attrAt(0, 3)).toBe(0x74);           // hot letter D
-    expect(app.rt.screen.attrAt(24, 0)).toBe(0x4f);          // message line
+    expect(app.runtime.screen.attributeAt(0, 36)).toBe(0x1f);          // "Terminal Assignments" selected
+    expect(app.runtime.screen.attributeAt(0, 3)).toBe(0x74);           // hot letter D
+    expect(app.runtime.screen.attributeAt(24, 0)).toBe(0x4f);          // message line
   });
 
   it('navigates the menu bar and pulldowns like TCXL', async () => {
@@ -25,14 +25,14 @@ describe('MicroCOM III shell', () => {
     await type(app, '{DOWN}');
     let t = screen(app);
     expect(row(t, 2)).toContain('│ Select Definition   │');
-    expect(app.rt.screen.attrAt(3, 37)).toBe(0x71);           // initial item: Assignment Edit
+    expect(app.runtime.screen.attributeAt(3, 37)).toBe(0x71);           // initial item: Assignment Edit
     await type(app, '{RIGHT}');
     t = screen(app);
     expect(row(t, 2)).toContain('Select Production');
     await type(app, '{ESC}{LEFT}{LEFT}{LEFT}{ENTER}');
     t = screen(app);
     expect(row(t, 2)).toContain('Matrix Index Table');
-    expect(app.rt.screen.attrAt(4, 4)).toBe(0x71);            // Overlay Definition preselected (row 4)
+    expect(app.runtime.screen.attributeAt(4, 4)).toBe(0x71);            // Overlay Definition preselected (row 4)
     await type(app, '{ESC}{ESC}');
   });
 
@@ -55,7 +55,7 @@ describe('MicroCOM III shell', () => {
     await settle(app);
     expect(row(screen(app), 22)).toContain('PROD01');
     expect(row(screen(app), 22)).toContain('Hockey Night');
-    expect(app.ws.current).toBe(0);
+    expect(app.workspace.current).toBe(0);
   });
 
   it('goProduction switches the running software at once (a place picked outside it, COMS.WBSps.ca#1)', async () => {
@@ -63,7 +63,7 @@ describe('MicroCOM III shell', () => {
     expect(row(screen(app), 22)).toContain('PROD01');
     app.goProduction(140);
     await settle(app);
-    expect(app.ws.current).toBe(140);
+    expect(app.workspace.current).toBe(140);
     expect(row(screen(app), 22)).toContain('PROD141');
   });
 
@@ -72,18 +72,18 @@ describe('MicroCOM III shell', () => {
     await type(app, '{ALT-P}');
     app.goProduction(140);
     await settle(app);
-    expect(app.ws.current).toBe(0);                            // the picker stays as it was
+    expect(app.workspace.current).toBe(0);                            // the picker stays as it was
     await type(app, '{ESC}');
-    expect(app.ws.current).toBe(140);                          // the main menu shows: it switches
+    expect(app.workspace.current).toBe(140);                          // the main menu shows: it switches
     expect(row(screen(app), 22)).toContain('PROD141');
   });
 
   it('keeps a first production above 32 when the engine has 150, and keeps it in range of a smaller one', async () => {
     const big = await startApp(99, 150);
-    expect(big.app.ws.current).toBe(99);
+    expect(big.app.workspace.current).toBe(99);
     expect(row(screen(big.app), 22)).toContain('PROD100');
     const small = await startApp(99, 32);
-    expect(small.app.ws.current).toBe(31);
+    expect(small.app.workspace.current).toBe(31);
   });
 });
 
@@ -121,7 +121,7 @@ describe('Matrix Index Table', () => {
     await type(app, '{ESC}');
     await type(app, 'm');
     expect(row(screen(app), 8)).toContain('│002│PRD │    │x│x│');
-    expect(app.ws.dirtyProductions()).toEqual([]);
+    expect(app.workspace.dirtyProductions()).toEqual([]);
   });
 
   it('shows IFB/Mic ports as talent positions', async () => {
@@ -191,7 +191,7 @@ describe('Assignment Edit', () => {
     expect(screen(app)).toContain('█ CODE ║ZZZZ│GRP1│');
     await type(app, '{CTRL-U}ev02{ENTER}{F10}');
     await type(app, '{ESC}');
-    expect(app.ws.get(29)!.cfg.keys['1'][0]).toEqual([2, 0xc6]);
+    expect(app.workspace.get(29)!.configuration.keys['1'][0]).toEqual([2, 0xc6]);
     expect(eng.received.some(m => m.t === 'setcfg')).toBe(false);
   });
 
@@ -257,7 +257,7 @@ describe('Terminal Group Edit / Transfer', () => {
     let t = screen(app);
     expect(t).toContain('█ GRP1│ CODES   ║CAM1│CAM2│CAM3│....│');
     await type(app, '{TAB}{TAB}{TAB}td{ENTER}{F10}{ESC}');
-    expect(app.ws.get(29)!.cfg.groups['1'].slice(0, 6)).toEqual([5, 6, 7, 3, 0, 0]);
+    expect(app.workspace.get(29)!.configuration.groups['1'].slice(0, 6)).toEqual([5, 6, 7, 3, 0, 0]);
     await type(app, '{DOWN}{DOWN}{ENTER}{ENTER}');                 // Transfer Group, bus 1
     t = screen(app);
     expect(t).toContain('Press <ENTER> to continue!');
@@ -274,14 +274,14 @@ describe('Keypad Prefix Codes and Overlay Definition', () => {
     await type(app, 'dk');
     expect(screen(app)).toContain('║ $0.. ║ $1.. ║ $2.. ║ SAVE ║');
     await type(app, '{ENTER}KEY1{F10}{F10}');
-    expect(app.ws.get(29)!.cfg.keypad[0]).toBe('KEY1');
+    expect(app.workspace.get(29)!.configuration.keypad[0]).toBe('KEY1');
   });
   it('edits phantom overlay codes (Group)', async () => {
     const { app } = await startApp(29);
     await type(app, 'dog');
     expect(screen(app)).toContain('│Code│Overlay│');
     await type(app, 'ALL1{F10}{ESC}{ESC}');
-    expect(app.ws.get(29)!.cfg.phantom[0]).toBe('ALL1');
-    expect(app.ws.get(29)!.changed()).toEqual(['phantom']);
+    expect(app.workspace.get(29)!.configuration.phantom[0]).toBe('ALL1');
+    expect(app.workspace.get(29)!.changed()).toEqual(['phantom']);
   });
 });

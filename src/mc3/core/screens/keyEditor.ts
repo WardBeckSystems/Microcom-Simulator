@@ -5,12 +5,12 @@
  * Why a separate file: the key editor is one screen with its own model of key cells. assign.ts opens it from the bus
  * list.
  */
-import { pad2, pad3, type Ctx } from '../ctx';
+import { padTwo, padThree, type ScreenContext } from '../ctx';
 import type { ExtKey } from '../engine';
-import { K, type Key } from '../keys';
+import { KEY, type Key } from '../keys';
 import { KEY_LABELS, PANEL_MODELS, parsePhantom, phantomName, phantomOverlay, type Production } from '../model';
 import { runPrint } from '../printer';
-import { ASCII, clearMsg, editField, msg, msgWait, pickList, wopen, type Win } from '../tcxl';
+import { ASCII, clearMessage, editField, message, messageWait, pickList, openWindow, type TextWindow } from '../tcxl';
 import { codePicker, mnemonicOf, pickProduction } from './pickers';
 import { applyStations } from './transfer';
 
@@ -54,7 +54,7 @@ export function slotVal(p: Production, code: number, attr: number): Val {
   if (attr & 0x05) {
     return phantomName(attr, code) ? { t: 'ph', attr, code } : EMPTY;
   }
-  return code <= p.N ? { t: 'bus', f: p.f, bus: code, attr } : EMPTY;
+  return code <= p.busCount ? { t: 'bus', f: p.facility, bus: code, attr } : EMPTY;
 }
 
 /**
@@ -64,7 +64,7 @@ export function slotVal(p: Production, code: number, attr: number): Val {
 export function extVal(p: Production, k: ExtKey): Val {
   const attr = (k.talk !== false ? 0x40 : 0) | (k.listen ? 0x80 : 0);
   if (k.targets.length === 1) {
-    const [f, bus] = p.eng.local(k.targets[0]);
+    const [f, bus] = p.engine.local(k.targets[0]);
     return { t: 'bus', f, bus, attr, label: k.label };
   }
   return { t: 'multi', label: k.label, targets: [...k.targets], talk: k.talk !== false, listen: !!k.listen };
@@ -76,16 +76,16 @@ export function cellText(p: Production, v: Val): [string, string, string] {
     case 'empty': return ['....', '    ', '../.'];
     case 'ph': {
       const t = `${v.attr & 0x40 ? 'T' : ' '}${v.attr & 0x80 ? 'L' : ' '}/${v.attr & 0x20 ? 'M' : ' '}`;
-      return [phantomName(v.attr, v.code) ?? '????', phantomOverlay(p.cfg, v.attr, v.code), t];
+      return [phantomName(v.attr, v.code) ?? '????', phantomOverlay(p.configuration, v.attr, v.code), t];
     }
     case 'bus': {
       const code = (v.label && v.label.trim() !== mnemonicOf(p, v.f, v.bus).trim() ? v.label : mnemonicOf(p, v.f, v.bus))
         .padEnd(4).slice(0, 4);
-      const ovl = v.f === p.f ? p.ovl(v.bus) : `P${pad2(v.f + 1)} `;
+      const ovl = v.f === p.facility ? p.overlay(v.bus) : `P${padTwo(v.f + 1)} `;
       return [code, ovl, `${v.attr & 0x40 ? 'T' : ' '}${v.attr & 0x80 ? 'L' : ' '}/${v.attr & 0x20 ? 'M' : ' '}`];
     }
     case 'multi':
-      return [v.label.padEnd(4).slice(0, 4), `+${pad2(v.targets.length)} `.slice(0, 4), `${v.talk ? 'T' : ' '}${v.listen ? 'L' : ' '}/ `];
+      return [v.label.padEnd(4).slice(0, 4), `+${padTwo(v.targets.length)} `.slice(0, 4), `${v.talk ? 'T' : ' '}${v.listen ? 'L' : ' '}/ `];
   }
 }
 
@@ -98,20 +98,20 @@ export function resolve(p: Production, cell: Cell, text: string, tp: number, thi
   if (!t) return EMPTY;
   const [cur] = cellText(p, cell.val);
   if (t === cur.trimEnd()) return cell.val;
-  const own = tp === p.f;
+  const own = tp === p.facility;
   if (own && cell.kind !== 'ext') {
     const ph = parsePhantom(t);
     if (ph) return { t: 'ph', attr: ph[0], code: ph[1] };
   }
   if (own) {
     const b = p.findBus(t);
-    if (b) return { t: 'bus', f: p.f, bus: b, attr: p.attr(b) | (p.attr(thisBus) & 0x18) };
+    if (b) return { t: 'bus', f: p.facility, bus: b, attr: p.attribute(b) | (p.attribute(thisBus) & 0x18) };
     return undefined;
   }
   if (cell.kind === 'slot') return undefined;
   const want = t.padEnd(4).slice(0, 4);
   let hit = 0;
-  for (let b = 1; b <= p.eng.slice; b++) if (mnemonicOf(p, tp, b) === want) hit = b;
+  for (let b = 1; b <= p.engine.slice; b++) if (mnemonicOf(p, tp, b) === want) hit = b;
   return hit ? { t: 'bus', f: tp, bus: hit, attr: 0xc0 } : undefined;
 }
 
@@ -142,7 +142,7 @@ export function buildLayout(p: Production, bus: number): Layout {
   const term = p.term(bus);
   const model = p.model(bus);
   const keys = p.keys(bus);
-  const ext = p.extKeys(bus);
+  const ext = p.extendedKeysOf(bus);
   const labels = KEY_LABELS[term] ?? KEY_LABELS['0'];
   const cells: Cell[] = [];
   const banks: Bank[] = [];
@@ -204,7 +204,7 @@ function toExt(p: Production, v: Val): ExtKey | null {
   if (v.t === 'multi') return { label: v.label, targets: v.targets, talk: v.talk, listen: v.listen };
   if (v.t !== 'bus') return null;
   const label = (v.label ?? mnemonicOf(p, v.f, v.bus)).trim() || 'EXT';
-  return { label: label.slice(0, 8), targets: [p.eng.gid(v.f, v.bus)], talk: !!(v.attr & 0x40), listen: !!(v.attr & 0x80) };
+  return { label: label.slice(0, 8), targets: [p.engine.globalPortId(v.f, v.bus)], talk: !!(v.attr & 0x40), listen: !!(v.attr & 0x80) };
 }
 
 /**
@@ -226,7 +226,7 @@ export function storeLayout(p: Production, bus: number, lay: Layout): string {
     for (const c of lay.cells) {
       const v = c.val;
       if (v.t === 'empty') continue;
-      const local = v.t === 'ph' || (v.t === 'bus' && v.f === p.f && !sawExt && !v.label);
+      const local = v.t === 'ph' || (v.t === 'bus' && v.f === p.facility && !sawExt && !v.label);
       if (local && li < usable.length) {
         keys[usable[li++]] = v.t === 'ph' ? [v.code, v.attr] : [(v as { bus: number }).bus, (v as { attr: number }).attr];
         if (sawExt && v.t === 'ph') warn = 'Phantom keys come first on matrix panels - keys reordered.';
@@ -249,7 +249,7 @@ export function storeLayout(p: Production, bus: number, lay: Layout): string {
     }
   }
   p.setKeys(bus, keys);
-  p.setExtKeys(bus, [...ext, ...lay.extra]);
+  p.setExtendedKeys(bus, [...ext, ...lay.extra]);
   return warn;
 }
 
@@ -280,16 +280,16 @@ export function bankArt(b: Bank, labels: string[]): string[] {
  * them.
  */
 class KeyEditor {
-  readonly ctx: Ctx;
+  readonly ctx: ScreenContext;
   readonly p: Production;
   readonly bus: number;
   lay: Layout;
-  w: Win | null = null;
+  w: TextWindow | null = null;
   page = -1;
   tp = new Map<number, number>();      // Cell → the target production of the typed code.
 
   /** Makes the layout of the station. Why: `show` draws it. */
-  constructor(ctx: Ctx, p: Production, bus: number) {
+  constructor(ctx: ScreenContext, p: Production, bus: number) {
     this.ctx = ctx;
     this.p = p;
     this.bus = bus;
@@ -322,7 +322,7 @@ class KeyEditor {
     this.w?.close();
     this.page = page;
     const g = this.geom(page);
-    const w = wopen(this.ctx.rt, g.srow, g.scol, g.srow + g.height - 1, g.scol + g.width - 1, 5, 0x30, 0x30);
+    const w = openWindow(this.ctx.runtime, g.srow, g.scol, g.srow + g.height - 1, g.scol + g.width - 1, 5, 0x30, 0x30);
     this.w = w;
     const p = this.p;
     const narrow = g.width < 50;
@@ -334,15 +334,15 @@ class KeyEditor {
     hdr(0, 'Station:', 'Overlay:');
     hdr(1, 'Bus No.:', 'Priority:');
     hdr(2, 'Type:', 'Production:');
-    const pr = p.attr(this.bus) & 0x18;
-    w.prints(0, 10, 0x1c, p.mn(this.bus));
-    w.prints(0, vc, 0x1c, p.ovl(this.bus));
-    w.prints(1, 10, 0x1c, pad3(this.bus));
+    const pr = p.attribute(this.bus) & 0x18;
+    w.prints(0, 10, 0x1c, p.mnemonic(this.bus));
+    w.prints(0, vc, 0x1c, p.overlay(this.bus));
+    w.prints(1, 10, 0x1c, padThree(this.bus));
     w.prints(1, vc, 0x1c, pr === 0x08 ? '1' : pr === 0x10 ? '2' : '3');
     w.prints(2, narrow ? 8 : 10, 0x1c, p.typeName(this.bus).trim());
-    w.prints(2, narrow ? vc + 2 : vc + 2, 0x1c, p.eng.fname(p.f));
+    w.prints(2, narrow ? vc + 2 : vc + 2, 0x1c, p.engine.facilityName(p.facility));
     if (!narrow) {
-      const meta = p.eng.meta[String(p.gid(this.bus))];
+      const meta = p.engine.meta[String(p.globalPortId(this.bus))];
       if (meta?.name) w.prints(0, 45, 0x1c, `${meta.emoji ? meta.emoji + ' ' : ''}${meta.name}`.slice(0, g.width - 46));
       if (this.pages > 1) w.prints(1, g.width - 12, 0x1f, `Page ${page + 1} of ${this.pages}`);
       if (g.banks.some(b => b.title === 'MTRX')) w.prints(2, 45, 0x1e, 'Matrix Keys (X1..)'.slice(0, g.width - 46));
@@ -382,17 +382,17 @@ class KeyEditor {
  * Why: the operator assigns the keys of a terminal. F2 picks a code, F3 sets the attribute, F5 picks a target
  * production, F9 sends, F10 saves.
  */
-export async function keyEditor(ctx: Ctx, p: Production, bus: number) {
-  const { rt } = ctx;
+export async function keyEditor(ctx: ScreenContext, p: Production, bus: number) {
+  const { runtime: rt } = ctx;
   const ed = new KeyEditor(ctx, p, bus);
   const n = ed.lay.cells.length;
   let cur = 0;
-  const filter = (k: Key) => /^\{F([2-9]|10)\}$/.test(k) || k === K.SF6 || k === K.SF7 || k === K.UP || k === K.DOWN
-    || k === K.PGUP || k === K.PGDN || k === K.HOME || k === K.END || k === K.TAB || k === K.STAB;
+  const filter = (k: Key) => /^\{F([2-9]|10)\}$/.test(k) || k === KEY.SHIFT_F6 || k === KEY.SHIFT_F7 || k === KEY.UP || k === KEY.DOWN
+    || k === KEY.PAGE_UP || k === KEY.PAGE_DOWN || k === KEY.HOME || k === KEY.END || k === KEY.TAB || k === KEY.SHIFT_TAB;
   const help = () => {
-    clearMsg(rt);
-    if (ed.lay.cells[cur].kind === 'slot') msg(rt, 2, '<F2> Select Code, <F3> Set Attribute, <F9> Upload, <F10> Save, <ESC> abort');
-    else msg(rt, 0, '<F2>Code <F3>Attr <F5>Production <F9>Apply <F10>Save <ESC>Abort <PgDn>Page');
+    clearMessage(rt);
+    if (ed.lay.cells[cur].kind === 'slot') message(rt, 2, '<F2> Select Code, <F3> Set Attribute, <F9> Upload, <F10> Save, <ESC> abort');
+    else message(rt, 0, '<F2>Code <F3>Attr <F5>Production <F9>Apply <F10>Save <ESC>Abort <PgDn>Page');
   };
   const save = () => {
     const warn = storeLayout(p, bus, ed.lay);
@@ -404,67 +404,67 @@ export async function keyEditor(ctx: Ctx, p: Production, bus: number) {
     help();
     ed.drawCell(cur, true);
     const cell = ed.lay.cells[cur];
-    const tp = ed.tp.get(cur) ?? (cell.val.t === 'bus' ? cell.val.f : p.f);
-    if (tp !== p.f) msg(rt, 1, `Key targets ${ctx.eng.fname(tp)} ${ctx.eng.prodName(tp)} - type a Mnemonic of that Production, F5 changes`.slice(0, 78));
+    const tp = ed.tp.get(cur) ?? (cell.val.t === 'bus' ? cell.val.f : p.facility);
+    if (tp !== p.facility) message(rt, 1, `Key targets ${ctx.engine.facilityName(tp)} ${ctx.engine.productionName(tp)} - type a Mnemonic of that Production, F5 changes`.slice(0, 78));
     const [r, c] = ed.pos(cur);
     const w = ed.w!;
     const [code] = cellText(p, cell.val);
     const res = await editField(rt, {
-      row: w.top + r, col: w.left + c, width: 4, value: cell.val.t === 'empty' ? '' : code, upper: true, charOk: ASCII,
+      row: w.top + r, column: w.left + c, width: 4, value: cell.val.t === 'empty' ? '' : code, upper: true, charOk: ASCII,
       validate: v => resolve(p, cell, v, tp, bus) !== undefined,
     }, 0x1f, filter, 0x31);
-    if (res.key === K.ESC) { ed.close(); return; }
+    if (res.key === KEY.ESCAPE) { ed.close(); return; }
     const v = resolve(p, cell, res.value, tp, bus);
     if (v) cell.val = v;
     ed.drawCell(cur, false);
     const bi = ed.bankOf(cur);
     switch (res.key) {
-      case K.ENTER: case K.TAB: cur = (cur + 1) % n; break;
-      case K.STAB: if (cur > 0) cur--; break;
-      case K.UP: case K.DOWN: {
+      case KEY.ENTER: case KEY.TAB: cur = (cur + 1) % n; break;
+      case KEY.SHIFT_TAB: if (cur > 0) cur--; break;
+      case KEY.UP: case KEY.DOWN: {
         const banks = ed.lay.banks;
         const k = banks[bi].cells.indexOf(cur);
         let nb = bi;
-        do { nb = (nb + (res.key === K.DOWN ? 1 : banks.length - 1)) % banks.length; } while (!banks[nb].cells.length);
+        do { nb = (nb + (res.key === KEY.DOWN ? 1 : banks.length - 1)) % banks.length; } while (!banks[nb].cells.length);
         cur = banks[nb].cells[Math.min(k, banks[nb].cells.length - 1)];
         break;
       }
-      case K.PGDN: case K.PGUP: {
-        const pg = (ed.pageOf(cur) + (res.key === K.PGDN ? 1 : ed.pages - 1)) % ed.pages;
+      case KEY.PAGE_DOWN: case KEY.PAGE_UP: {
+        const pg = (ed.pageOf(cur) + (res.key === KEY.PAGE_DOWN ? 1 : ed.pages - 1)) % ed.pages;
         cur = ed.lay.banks.slice(pg * 2).find(b => b.cells.length)!.cells[0];
         break;
       }
-      case K.HOME: cur = 0; break;
-      case K.END: cur = n - 1; break;
-      case K.F2: {
+      case KEY.HOME: cur = 0; break;
+      case KEY.END: cur = n - 1; break;
+      case KEY.F2: {
         const pick = await codePicker(ctx, p, cell.kind === 'slot' ? null : tp);
         if (pick) {
           const [f, b] = pick;
-          cell.val = { t: 'bus', f, bus: b, attr: f === p.f ? p.attr(b) | (p.attr(bus) & 0x18) : 0xc0 };
+          cell.val = { t: 'bus', f, bus: b, attr: f === p.facility ? p.attribute(b) | (p.attribute(bus) & 0x18) : 0xc0 };
           ed.tp.set(cur, f);
         }
         break;
       }
-      case K.F3: await setAttribute(ctx, cell); break;
-      case K.F5: {
+      case KEY.F3: await setAttribute(ctx, cell); break;
+      case KEY.F5: {
         if (cell.kind === 'slot') {
-          await msgWait(rt, 4, 'Other Productions only on the Matrix Keys page (PgDn) or matrix panels!');
+          await messageWait(rt, 4, 'Other Productions only on the Matrix Keys page (PgDn) or matrix panels!');
           break;
         }
         const f = await pickProduction(ctx, tp, 'Target Production of Key');
         if (f >= 0) ed.tp.set(cur, f);
         break;
       }
-      case K.SF6: cell.val = EMPTY; ed.tp.delete(cur); cur = (cur + 1) % n; break;
-      case K.SF7: await printTerminal(ctx, p, bus, ed.lay); break;
-      case K.F9: case K.CENTER: case K.F10: {
-        msg(rt, 12, 'Saving Terminal Assignment Table - please wait!');
+      case KEY.SHIFT_F6: cell.val = EMPTY; ed.tp.delete(cur); cur = (cur + 1) % n; break;
+      case KEY.SHIFT_F7: await printTerminal(ctx, p, bus, ed.lay); break;
+      case KEY.F9: case KEY.CONTROL_ENTER: case KEY.F10: {
+        message(rt, 12, 'Saving Terminal Assignment Table - please wait!');
         const warn = save();
         await rt.sleep(120);
-        clearMsg(rt);
-        if (warn) await msgWait(rt, null, warn);
-        if (res.key === K.F9) await applyStations(ctx, p, [bus], 'keys');
-        if (res.key === K.F10) { ed.close(); return; }
+        clearMessage(rt);
+        if (warn) await messageWait(rt, null, warn);
+        if (res.key === KEY.F9) await applyStations(ctx, p, [bus], 'keys');
+        if (res.key === KEY.F10) { ed.close(); return; }
         ed.page = -1;
         break;
       }
@@ -477,11 +477,11 @@ export async function keyEditor(ctx: Ctx, p: Production, bus: number) {
  * Lets the user pick the talk and listen attribute of a key (F3). Why: a phantom key has a fixed attribute; the
  * others can change.
  */
-async function setAttribute(ctx: Ctx, cell: Cell) {
-  const { rt } = ctx;
+async function setAttribute(ctx: ScreenContext, cell: Cell) {
+  const { runtime: rt } = ctx;
   const v = cell.val;
   if (v.t === 'empty') return;
-  if (v.t === 'ph') { await msgWait(rt, 20, 'Cannot change Attribute for Phantom Codes!'); return; }
+  if (v.t === 'ph') { await messageWait(rt, 20, 'Cannot change Attribute for Phantom Codes!'); return; }
   const items = ['Talk only', 'Listen only', 'Talk & Listen', 'Talk & Listen/Mute'].map(s => s.padEnd(18));
   const cur = v.t === 'multi' ? (v.talk && v.listen ? 2 : v.listen ? 1 : 0)
     : [0x40, 0x80, 0xc0, 0xe0].indexOf(v.attr & 0xe0);
@@ -489,34 +489,34 @@ async function setAttribute(ctx: Ctx, cell: Cell) {
   if (ch < 0) return;
   const bits = [0x40, 0x80, 0xc0, 0xe0][ch];
   if (v.t === 'multi') { v.talk = !!(bits & 0x40); v.listen = !!(bits & 0x80); return; }
-  v.attr = (v.attr & 0x1f) | (cell.kind === 'slot' || (cell.kind === 'pm' && v.f === ctx.ws.current) ? bits : bits & 0xc0);
+  v.attr = (v.attr & 0x1f) | (cell.kind === 'slot' || (cell.kind === 'pm' && v.f === ctx.workspace.current) ? bits : bits & 0xc0);
 }
 
 // ---------------------------------------------------------------------------------------------
 // The printout (2379:2202).
 
 /** Prints the key assignment of a station (Shift F7). Why: the key editor and the bus list both print it. */
-export async function printTerminal(ctx: Ctx, p: Production, bus: number, lay: Layout) {
+export async function printTerminal(ctx: ScreenContext, p: Production, bus: number, lay: Layout) {
   await runPrint(ctx, 'Terminal Assignment Data', 'Printing Terminal Assignment Data of current Production!',
-    `${ctx.eng.fname(p.f)}-${p.mn(bus).trim() || pad3(bus)}-keys.txt`, pr => {
-      const pri = p.attr(bus) & 0x18;
-      pr.header(`Terminal Assignment Data for ${p.mn(bus)}`);
-      pr.w('\n');
-      pr.w(`        Terminal Type: ${p.typeName(bus).padStart(8)}   Priority:  ${pri === 0x08 ? '1' : pri === 0x10 ? '2' : '3'}\n\r`);
-      pr.w(`        Station Name:  ${p.mn(bus)}       Bus No.: ${String(bus).padStart(3)}   Overlay: ${p.ovl(bus)}\r\n\n`);
-      pr.w(`${pr.BOLD}                        Key Assignment\n\r`);
-      pr.w('        Key #  Bus #  Mnemonic  Overlay  Talk Listen L/M\n\r');
-      pr.w(`        ${pr.UL}${' '.repeat(48)}\n\r${pr.NOUL}${pr.NOBOLD}\n`);
+    `${ctx.engine.facilityName(p.facility)}-${p.mnemonic(bus).trim() || padThree(bus)}-keys.txt`, pr => {
+      const pri = p.attribute(bus) & 0x18;
+      pr.header(`Terminal Assignment Data for ${p.mnemonic(bus)}`);
+      pr.write('\n');
+      pr.write(`        Terminal Type: ${p.typeName(bus).padStart(8)}   Priority:  ${pri === 0x08 ? '1' : pri === 0x10 ? '2' : '3'}\n\r`);
+      pr.write(`        Station Name:  ${p.mnemonic(bus)}       Bus No.: ${String(bus).padStart(3)}   Overlay: ${p.overlay(bus)}\r\n\n`);
+      pr.write(`${pr.BOLD}                        Key Assignment\n\r`);
+      pr.write('        Key #  Bus #  Mnemonic  Overlay  Talk Listen L/M\n\r');
+      pr.write(`        ${pr.UNDERLINE}${' '.repeat(48)}\n\r${pr.UNDERLINE_OFF}${pr.BOLD_OFF}\n`);
       let lines = 0;
       for (const c of lay.cells) {
         const v = c.val;
-        pr.w(`${pr.BOLD}        ${c.label.padStart(3).slice(0, 3)}${pr.NOBOLD}`);
+        pr.write(`${pr.BOLD}        ${c.label.padStart(3).slice(0, 3)}${pr.BOLD_OFF}`);
         if (v.t !== 'empty') {
           const [code, ovl, at] = cellText(p, v);
-          const busStr = v.t === 'bus' ? (v.f === p.f ? pad3(v.bus) : `${pad2(v.f + 1)}:${pad3(v.bus)}`.slice(-6)) : '   ';
-          pr.w(`    ${busStr.padEnd(6)} ${code}      ${ovl}      ${at[0] === 'T' ? 'x' : ' '}    ${at[1] === 'L' ? 'x' : ' '}    ${at[3] === 'M' ? 'x' : ' '}`);
+          const busStr = v.t === 'bus' ? (v.f === p.facility ? padThree(v.bus) : `${padTwo(v.f + 1)}:${padThree(v.bus)}`.slice(-6)) : '   ';
+          pr.write(`    ${busStr.padEnd(6)} ${code}      ${ovl}      ${at[0] === 'T' ? 'x' : ' '}    ${at[1] === 'L' ? 'x' : ' '}    ${at[3] === 'M' ? 'x' : ' '}`);
         }
-        pr.w('\r\n');
+        pr.write('\r\n');
         lines++;
       }
       pr.footer(lines + 12);

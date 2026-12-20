@@ -7,7 +7,7 @@
  */
 import './emu.css';
 import { VRAM } from './bios';
-import { CP437, typedCp437 } from '../mc3/core/cp437';
+import { CP437, typedCodePage437 } from '../mc3/core/cp437';
 import { Drive, type FileNode } from './drive';
 import { browserKey, KEY_TOKENS, SCAN } from './keys';
 import { hasEngineLink, type LinkChoice, openBackend } from './link';
@@ -301,7 +301,7 @@ async function boot() {
   const com1 = await openBackend(link, realClock, matrixLog);
   if (token !== runToken) { com1.close?.(); return; }
   pc = new Pc({
-    drive, executable: executable, clock: realClock, com1,
+    drive, executable, clock: realClock, com1,
     log: message => { if (/unhandled|unimplemented|fault/i.test(message)) console.warn('[pc]', message); },
     serialLog: addSerial,
     printer: data => { printed.push(...data); printDirty = true; },
@@ -386,7 +386,7 @@ canvas.addEventListener('pointerdown', () => canvas.focus());
 // Soft keyboards: the characters come as input events on the hidden textarea.
 typein.addEventListener('input', () => {
   for (const character of typein.value) {
-    const code = character === '\n' ? KEY_TOKENS.ENTER : (SCAN[character.toLowerCase()] ?? 0) << 8 | (typedCp437(character) ?? character.charCodeAt(0) & 0xFF);
+    const code = character === '\n' ? KEY_TOKENS.ENTER : (SCAN[character.toLowerCase()] ?? 0) << 8 | (typedCodePage437(character) ?? character.charCodeAt(0) & 0xFF);
     sendKey(code);
   }
   typein.value = '';

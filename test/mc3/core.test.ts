@@ -7,11 +7,11 @@
 import { describe, expect, it } from 'vitest';
 import { incomplete, parseInput, AnsiRenderer } from '../../src/mc3/ansi';
 import { arms, glyph, merge } from '../../src/mc3/core/boxes';
-import { CP437, decodeCp437, encodeCp437, toCp437, typedCp437 } from '../../src/mc3/core/cp437';
+import { CP437, decodeCodePage437, encodeCodePage437, toCodePage437, typedCodePage437 } from '../../src/mc3/core/cp437';
 import { parseKeys } from '../../src/mc3/core/keys';
 import { Runtime } from '../../src/mc3/core/runtime';
 import { cells, fit, Screen } from '../../src/mc3/core/screen';
-import { editField, form, pickList, wopen } from '../../src/mc3/core/tcxl';
+import { editField, form, pickList, openWindow } from '../../src/mc3/core/tcxl';
 import { keyOf } from '../../src/mc3/webkeys';
 
 describe('CP437', () => {
@@ -25,15 +25,15 @@ describe('CP437', () => {
     expect(CP437[0x41]).toBe('A');
   });
   it('round-trips all 256 bytes except the two blanks', () => {
-    for (let i = 1; i < 255; i++) expect(toCp437(CP437[i])).toBe(i);
-    expect(decodeCp437(encodeCp437('╒╦══╤ ░▒▓ Ç'))).toBe('╒╦══╤ ░▒▓ Ç');
-    expect([...encodeCp437('€')]).toEqual([0x3f]);
+    for (let i = 1; i < 255; i++) expect(toCodePage437(CP437[i])).toBe(i);
+    expect(decodeCodePage437(encodeCodePage437('╒╦══╤ ░▒▓ Ç'))).toBe('╒╦══╤ ░▒▓ Ç');
+    expect([...encodeCodePage437('€')]).toEqual([0x3f]);
   });
   it('maps typed characters the way the emulator keyboard sends them', () => {
-    for (let i = 32; i < 255; i++) expect(typedCp437(CP437[i])).toBe(i);
-    expect(typedCp437('\u00a0')).toBe(0xff);
-    expect(typedCp437('☺')).toBeUndefined();
-    expect(typedCp437('€')).toBeUndefined();
+    for (let i = 32; i < 255; i++) expect(typedCodePage437(CP437[i])).toBe(i);
+    expect(typedCodePage437('\u00a0')).toBe(0xff);
+    expect(typedCodePage437('☺')).toBeUndefined();
+    expect(typedCodePage437('€')).toBeUndefined();
   });
 });
 
@@ -42,20 +42,20 @@ describe('Screen', () => {
     const s = new Screen();
     s.put(0, 78, 0x1f, 'ABCD');
     expect(s.rowText(0).slice(76)).toBe('  AB');
-    expect(s.attrAt(0, 79)).toBe(0x1f);
+    expect(s.attributeAt(0, 79)).toBe(0x1f);
     const saved = s.save(0, 70, 1, 79);
     s.fill(0, 0, 1, 79, 0x70, 'x');
     s.restore(saved);
     expect(s.rowText(0).slice(78)).toBe('AB');
-    expect(s.charAt(0, 0)).toBe('x');
+    expect(s.characterAt(0, 0)).toBe('x');
   });
   it('treats an emoji with modifiers as one cell', () => {
     expect(cells('a🎛️b')).toEqual(['a', '🎛️', 'b']);
     expect(fit('🎬 Ava', 4)).toBe('🎬 Av');
     const s = new Screen();
     s.put(1, 0, 7, '🎤X');
-    expect(s.charAt(1, 0)).toBe('🎤');
-    expect(s.charAt(1, 1)).toBe('X');
+    expect(s.characterAt(1, 0)).toBe('🎤');
+    expect(s.characterAt(1, 1)).toBe('X');
   });
 });
 
@@ -70,25 +70,25 @@ describe('box lines', () => {
   });
   it('wvline/whline join the window border like TCXL', () => {
     const rt = new Runtime();
-    const w = wopen(rt, 3, 2, 8, 20, 0, 0x30, 0x30, false);
-    w.hline(2, 0, w.width, 0, 0x30);
-    w.vline(0, 5, w.height, 0, 0x30);
+    const w = openWindow(rt, 3, 2, 8, 20, 0, 0x30, 0x30, false);
+    w.horizontalLine(2, 0, w.width, 0, 0x30);
+    w.verticalLine(0, 5, w.height, 0, 0x30);
     const s = rt.screen;
-    expect(s.charAt(3, 8)).toBe('┬');
-    expect(s.charAt(6, 2)).toBe('├');
-    expect(s.charAt(6, 20)).toBe('┤');
-    expect(s.charAt(6, 8)).toBe('┼');
-    expect(s.charAt(8, 8)).toBe('┴');
+    expect(s.characterAt(3, 8)).toBe('┬');
+    expect(s.characterAt(6, 2)).toBe('├');
+    expect(s.characterAt(6, 20)).toBe('┤');
+    expect(s.characterAt(6, 8)).toBe('┼');
+    expect(s.characterAt(8, 8)).toBe('┴');
   });
   it('windows get a TCXL shadow (attribute 0x08, characters kept)', () => {
     const rt = new Runtime();
     rt.screen.put(5, 11, 0x70, 'Q');
-    const w = wopen(rt, 2, 2, 4, 10, 0, 0x17, 0x17);
-    expect(rt.screen.attrAt(3, 11)).toBe(0x08);
-    expect(rt.screen.attrAt(5, 11)).toBe(0x08);
-    expect(rt.screen.charAt(5, 11)).toBe('Q');
+    const w = openWindow(rt, 2, 2, 4, 10, 0, 0x17, 0x17);
+    expect(rt.screen.attributeAt(3, 11)).toBe(0x08);
+    expect(rt.screen.attributeAt(5, 11)).toBe(0x08);
+    expect(rt.screen.characterAt(5, 11)).toBe('Q');
     w.close();
-    expect(rt.screen.attrAt(5, 11)).toBe(0x70);
+    expect(rt.screen.attributeAt(5, 11)).toBe(0x70);
   });
 });
 
@@ -101,30 +101,30 @@ const run = async <T>(rt: Runtime, p: Promise<T>, script: string): Promise<T> =>
 describe('input fields (winpdef)', () => {
   it('first printable key clears the field; upper case; ENTER accepts', async () => {
     const rt = new Runtime();
-    const r = await run(rt, editField(rt, { row: 5, col: 10, width: 4, value: 'DIR', upper: true }, 0x1f), 'ab{ENTER}');
+    const r = await run(rt, editField(rt, { row: 5, column: 10, width: 4, value: 'DIR', upper: true }, 0x1f), 'ab{ENTER}');
     expect(r).toEqual({ value: 'AB', key: '{ENTER}' });
     expect(rt.screen.rowText(5).slice(10, 14)).toBe('AB  ');
   });
   it('an editing key first keeps the text; ESC restores', async () => {
     const rt = new Runtime();
-    expect(await run(rt, editField(rt, { row: 0, col: 0, width: 6, value: 'Mic 1' }, 0x1f), '{BKSP}2{ENTER}')).toEqual({ value: 'Mic 2', key: '{ENTER}' });
-    expect(await run(rt, editField(rt, { row: 0, col: 0, width: 6, value: 'Mic 1' }, 0x1f), 'zz{ESC}')).toEqual({ value: 'Mic 1', key: '{ESC}' });
+    expect(await run(rt, editField(rt, { row: 0, column: 0, width: 6, value: 'Mic 1' }, 0x1f), '{BKSP}2{ENTER}')).toEqual({ value: 'Mic 2', key: '{ENTER}' });
+    expect(await run(rt, editField(rt, { row: 0, column: 0, width: 6, value: 'Mic 1' }, 0x1f), 'zz{ESC}')).toEqual({ value: 'Mic 1', key: '{ESC}' });
   });
   it('exit keys accept; validation refuses to leave', async () => {
     const rt = new Runtime();
-    const f = { row: 0, col: 0, width: 4, value: '', upper: true, validate: (v: string) => v === 'CAM1' || v === '' };
+    const f = { row: 0, column: 0, width: 4, value: '', upper: true, validate: (v: string) => v === 'CAM1' || v === '' };
     const r = await run(rt, editField(rt, f, 0x1f, k => k === '{TAB}'), 'xx{TAB}{CTRL-U}cam1{TAB}');
     expect(r).toEqual({ value: 'CAM1', key: '{TAB}' });
   });
   it('typing past the end beeps', async () => {
     let beeps = 0;
     const rt = new Runtime({ beep: () => { beeps++; } });
-    expect((await run(rt, editField(rt, { row: 0, col: 0, width: 2, value: '' }, 0x1f), 'abc{ENTER}')).value).toBe('ab');
+    expect((await run(rt, editField(rt, { row: 0, column: 0, width: 2, value: '' }, 0x1f), 'abc{ENTER}')).value).toBe('ab');
     expect(beeps).toBe(1);
   });
   it('forms move with ENTER/TAB/UP and accept with F10', async () => {
     const rt = new Runtime();
-    const fields = [0, 1, 2].map(i => ({ row: i, col: 0, width: 5, value: `v${i}` }));
+    const fields = [0, 1, 2].map(i => ({ row: i, column: 0, width: 5, value: `v${i}` }));
     const r = await run(rt, form(rt, fields, 0x20, 0x2f), 'a{ENTER}b{UP}c{F10}');
     expect(r.values).toEqual(['c', 'b', 'v2']);
     expect(r.key).toBe('{F10}');
@@ -193,7 +193,7 @@ describe('EngineClient', () => {
       extKeys: { 4: [] }, panelModels: {} });
     expect(seen).toEqual(['snapshot']);
     expect(c.port(3)?.[3]).toBe('NEW');
-    expect(Object.keys(c.extKeys)).toEqual(['1', '4']);
+    expect(Object.keys(c.extendedKeys)).toEqual(['1', '4']);
     expect(c.panelModels).toEqual({});
     expect(c.configured).toEqual([true, true]);
   });
@@ -205,11 +205,11 @@ describe('EngineClient', () => {
     const c = new EngineClient('ws://x', () => ws);
     c.connect();
     c.handle({ t: 'snapshot', state: { profile: { slice: 2, facilities: 2 }, ports: [], meta: {}, metaOnDemand: true } });
-    const cfg = c.getConfig(1);
+    const cfg = c.getConfiguration(1);
     c.handle({ t: 'metas', facility: 1, meta: { 3: { name: 'Pat' } } });
     c.handle({ t: 'cfg', facility: 1, cfg: { size: 2 } });
     await cfg;
-    void c.getConfig(1).catch(() => undefined);
+    void c.getConfiguration(1).catch(() => undefined);
     expect(sent.map(m => m.t)).toEqual(['getmeta', 'getcfg', 'getcfg']);
     expect(c.meta['3']).toEqual({ name: 'Pat' });
     c.close();

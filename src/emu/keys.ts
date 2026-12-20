@@ -3,7 +3,7 @@
  *
  * Why a separate file: the key map is one job. `main.ts` and `bios.ts` use it.
  */
-import { typedCp437 } from '../mc3/core/cp437';
+import { typedCodePage437 } from '../mc3/core/cp437';
 
 /** Key-script token -> BIOS key code (scan << 8 | ASCII (American Standard Code for Information Interchange)). */
 export const KEY_TOKENS: Record<string, number> = {
@@ -77,7 +77,7 @@ export function browserKey(keyEvent: Pick<KeyboardEvent, 'key' | 'code' | 'shift
   const scan = SCAN[base] ?? 0;
   if (keyEvent.altKey && /[a-z]/i.test(character)) return [scan << 8, flags];
   if (keyEvent.ctrlKey && /[a-z]/i.test(character)) return [(scan << 8) | (character.toLowerCase().charCodeAt(0) - 96), flags];
-  const code = character.charCodeAt(0) < 0x80 ? character.charCodeAt(0) : typedCp437(character);
+  const code = character.charCodeAt(0) < 0x80 ? character.charCodeAt(0) : typedCodePage437(character);
   if (code === undefined) return null;
   return [(scan << 8) | code, flags];
 }

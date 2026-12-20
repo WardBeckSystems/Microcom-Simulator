@@ -1,5 +1,6 @@
 /**
- * IBM PC code page 437 (the VGA text-mode character set) to Unicode and back, and the CGA 16-colour palette.
+ * IBM PC code page 437 (the VGA (Video Graphics Array) text-mode character set) to Unicode and back, and the CGA (Color
+ * Graphics Adapter) 16-colour palette.
  *
  * Why a separate file: this is the one CP437 table of mcom-web. MicroCOM III and the 8086 emulator (src/emu/) both
  * import it. (mcom-tui/mcomtui/terminal.py draws the same glyphs in Python.)
@@ -14,17 +15,17 @@ const HIGH = 'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒ�
  * Gives the Unicode character of each CP437 byte (0x00 and 0xFF give a no-break space, as on the screen). Why:
  * screens hold Unicode.
  */
-export const CP437: readonly string[] = Array.from({ length: 256 }, (_, i) =>
-  i < 32 ? LOW[i] : i < 127 ? String.fromCharCode(i) : i === 127 ? '⌂' : HIGH[i - 128]);
+export const CP437: readonly string[] = Array.from({ length: 256 }, (_, code) =>
+  code < 32 ? LOW[code] : code < 127 ? String.fromCharCode(code) : code === 127 ? '⌂' : HIGH[code - 128]);
 
 /** Gives the CP437 byte of each character. The lowest byte wins, and a space is 0x20. Why: `toCp437` uses it. */
 const REVERSE = new Map<string, number>();
-for (let i = 255; i >= 0; i--) REVERSE.set(CP437[i], i);
+for (let code = 255; code >= 0; code--) REVERSE.set(CP437[code], code);
 REVERSE.set(' ', 32);
 
 /** Gives the CP437 byte of a character, or −1 when CP437 has no glyph for it. Why: the emulator writes bytes. */
-export function toCp437(ch: string): number {
-  return REVERSE.get(ch) ?? -1;
+export function toCodePage437(character: string): number {
+  return REVERSE.get(character) ?? -1;
 }
 
 /**
@@ -32,27 +33,27 @@ export function toCp437(ch: string): number {
  *
  * Why: only printable bytes are typed (nobody types the 0x01-0x1F glyphs). A no-break space is 0xFF, not NUL.
  */
-export function typedCp437(ch: string): number | undefined {
-  const b = ch === '\u00a0' ? 0xff : toCp437(ch);
-  return b >= 32 ? b : undefined;
+export function typedCodePage437(character: string): number | undefined {
+  const code = character === '\u00a0' ? 0xff : toCodePage437(character);
+  return code >= 32 ? code : undefined;
 }
 
 /** Changes CP437 bytes (for example, from MCOM.EXE) into Unicode. Why: the emulator reads text from memory. */
-export function decodeCp437(bytes: ArrayLike<number>): string {
-  let s = '';
-  for (let i = 0; i < bytes.length; i++) s += CP437[bytes[i] & 0xff];
-  return s;
+export function decodeCodePage437(bytes: ArrayLike<number>): string {
+  let text = '';
+  for (let index = 0; index < bytes.length; index++) text += CP437[bytes[index] & 0xff];
+  return text;
 }
 
 /**
  * Changes Unicode into CP437 bytes. A character outside the code page becomes '?'. Why: the emulator writes text to
  * memory.
  */
-export function encodeCp437(text: string): Uint8Array {
+export function encodeCodePage437(text: string): Uint8Array {
   const out: number[] = [];
-  for (const ch of text) {
-    const b = toCp437(ch);
-    out.push(b < 0 ? 0x3f : b);
+  for (const character of text) {
+    const code = toCodePage437(character);
+    out.push(code < 0 ? 0x3f : code);
   }
   return Uint8Array.from(out);
 }
@@ -63,14 +64,15 @@ export const CGA: readonly string[] = [
   '#555555', '#5555ff', '#55ff55', '#55ffff', '#ff5555', '#ff55ff', '#ffff55', '#ffffff',
 ];
 
-/** The CGA palette as RGB triplets. Why: the ANSI renderer sends truecolor numbers. */
-export const CGA_RGB: readonly [number, number, number][] = CGA.map(h =>
-  [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]);
+/** The CGA palette as red, green, blue triplets. Why: the ANSI (American National Standards Institute) renderer sends
+ * truecolor numbers. */
+export const CGA_RED_GREEN_BLUE: readonly [number, number, number][] = CGA.map(hexadecimal =>
+  [parseInt(hexadecimal.slice(1, 3), 16), parseInt(hexadecimal.slice(3, 5), 16), parseInt(hexadecimal.slice(5, 7), 16)]);
 
 /** Gives the foreground palette index of a text attribute. Why: the renderers split each attribute. */
-export const fgOf = (attr: number) => attr & 0x0f;
+export const foregroundOf = (attribute: number) => attribute & 0x0f;
 /**
  * Gives the background palette index of a text attribute (bit 7 = bright background, no blink). Why: the renderers
  * split each attribute.
  */
-export const bgOf = (attr: number) => (attr >> 4) & 0x0f;
+export const backgroundOf = (attribute: number) => (attribute >> 4) & 0x0f;

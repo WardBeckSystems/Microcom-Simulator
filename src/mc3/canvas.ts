@@ -9,7 +9,7 @@
  */
 import { arms } from './core/boxes';
 import { CGA } from './core/cp437';
-import { COLS, ROWS, type Screen } from './core/screen';
+import { COLUMNS, ROWS, type Screen } from './core/screen';
 
 /**
  * The font stack of the cells: VGA fonts first, then system monospace fonts. Why: the screen looks like the DOS
@@ -50,9 +50,9 @@ export class CanvasRenderer {
     const s = Math.max(0.5, Math.min(w / 720, h / 400));
     this.cw = Math.max(5, Math.floor(9 * s * dpr));
     this.chh = Math.max(9, Math.floor(16 * s * dpr));
-    this.canvas.width = this.cw * COLS;
+    this.canvas.width = this.cw * COLUMNS;
     this.canvas.height = this.chh * ROWS;
-    this.canvas.style.width = `${(this.cw * COLS) / dpr}px`;
+    this.canvas.style.width = `${(this.cw * COLUMNS) / dpr}px`;
     this.canvas.style.height = `${(this.chh * ROWS) / dpr}px`;
     this.prev = [];
     this.draw();
@@ -72,12 +72,12 @@ export class CanvasRenderer {
     g.textAlign = 'center';
     g.font = `${Math.round(this.chh * 0.82)}px ${FONT_STACK}`;
     for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        const i = r * COLS + c;
-        const sig = s.ch[i] + s.at[i];
+      for (let c = 0; c < COLUMNS; c++) {
+        const i = r * COLUMNS + c;
+        const sig = s.characters[i] + s.attributes[i];
         if (this.prev[i] === sig) continue;
         this.prev[i] = sig;
-        this.cell(r, c, s.ch[i], s.at[i]);
+        this.cell(r, c, s.characters[i], s.attributes[i]);
       }
     }
     this.drawCursor();
@@ -208,15 +208,15 @@ export class CanvasRenderer {
     // Draw again the cell where the cursor was.
     if (this.lastCursor) {
       const [r, c] = this.lastCursor;
-      const i = r * COLS + c;
-      if (i >= 0 && i < COLS * ROWS) { this.prev[i] = ''; this.cell(r, c, s.ch[i], s.at[i]); this.prev[i] = s.ch[i] + s.at[i]; }
+      const i = r * COLUMNS + c;
+      if (i >= 0 && i < COLUMNS * ROWS) { this.prev[i] = ''; this.cell(r, c, s.characters[i], s.attributes[i]); this.prev[i] = s.characters[i] + s.attributes[i]; }
       this.lastCursor = null;
     }
-    if (!cur.visible || !this.blinkOn || cur.row < 0 || cur.row >= ROWS || cur.col < 0 || cur.col >= COLS) return;
-    const at = s.at[cur.row * COLS + cur.col];
+    if (!cur.visible || !this.blinkOn || cur.row < 0 || cur.row >= ROWS || cur.column < 0 || cur.column >= COLUMNS) return;
+    const at = s.attributes[cur.row * COLUMNS + cur.column];
     this.g.fillStyle = CGA[at & 0x0f];
     const h = cur.insert ? Math.floor(this.chh / 2) : Math.max(2, Math.round(this.chh / 8));
-    this.g.fillRect(cur.col * this.cw, (cur.row + 1) * this.chh - h - Math.round(this.chh / 16), this.cw, h);
-    this.lastCursor = [cur.row, cur.col];
+    this.g.fillRect(cur.column * this.cw, (cur.row + 1) * this.chh - h - Math.round(this.chh / 16), this.cw, h);
+    this.lastCursor = [cur.row, cur.column];
   }
 }

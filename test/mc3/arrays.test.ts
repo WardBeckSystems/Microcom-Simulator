@@ -9,7 +9,7 @@ import { ifbBuses, lowOf } from '../../src/mc3/core/screens/ifb';
 import { screen, startApp, type } from './harness';
 
 /** Gives the working copy of production 30 (index 29). Why: the tests check the saved data. */
-const prod = (app: Awaited<ReturnType<typeof startApp>>['app']) => app.ws.get(29)!;
+const prod = (app: Awaited<ReturnType<typeof startApp>>['app']) => app.workspace.get(29)!;
 
 describe('IFB/PGM Sound', () => {
   it('derives IFB buses from IFnn mnemonics and the source range from the mode', async () => {
@@ -30,7 +30,7 @@ describe('IFB/PGM Sound', () => {
     await type(app, '030{ENTER}');                       // out of range 45..48: refused
     expect(screen(app)).toContain('Program Sound Assignment must be within defined Range!');
     await type(app, '{CTRL-U}047{ENTER}{F10}');
-    const c = prod(app).cfg;
+    const c = prod(app).configuration;
     expect(c.ifb_mode).toBe(1);
     expect(c.pgm_limit).toBe(48);
     expect(c.ifb_pgm[0]).toBe(47);
@@ -48,7 +48,7 @@ describe('Camera Array', () => {
     expect(s).toContain('│IS01│CAM1║IS13│');
     await type(app, 'XXXX{ENTER}');                      // not an ISO mnemonic: refused, field stays
     await type(app, '{CTRL-U}CAM2{ENTER}CAM1{ENTER}{F3} {ENTER}{F10}');
-    const c = prod(app).cfg;
+    const c = prod(app).configuration;
     expect(c.cam.slice(0, 3)).toEqual([6, 5, 0]);
     expect(c.iso.slice(0, 8)).toEqual([5, 6, 7, 8, 9, 10, 11, 12]);
     expect(c.cam_flags[0]).toBe(0x80);
@@ -57,7 +57,7 @@ describe('Camera Array', () => {
   it('Shift-F6 deletes a member and packs the array', async () => {
     const { app } = await startApp();
     await type(app, 'dcCAM1{ENTER}CAM2{ENTER}{UP}{UP}{SF6}{F10}');
-    expect(prod(app).cfg.cam.slice(0, 2)).toEqual([6, 0]);
+    expect(prod(app).configuration.cam.slice(0, 2)).toEqual([6, 0]);
   });
 });
 
@@ -67,7 +67,7 @@ describe('Call Array', () => {
     await type(app, 'da');
     expect(screen(app)).toContain('CAL:║CA01│CA02│CA03│');
     await type(app, 'DIR{ENTER}{F2}{DOWN}{DOWN}{ENTER}{ENTER}{TAB}TD{ENTER}{F10}');
-    const c = prod(app).cfg;
+    const c = prod(app).configuration;
     expect(c.call[0].slice(0, 3)).toEqual([1, 3, 0]);
     expect(c.call[1][0]).toBe(3);
   });
@@ -89,7 +89,7 @@ describe('Relay Control', () => {
     await type(app, '{ENTER}049{ENTER}');
     expect(screen(app)).toContain('Bus#│Code│Sel');
     await type(app, ' {DOWN} {F10}');                    // deselect buses 1 and 2 (new relays are all selected)
-    const c = prod(app).cfg;
+    const c = prod(app).configuration;
     expect(c.relay_out[0]).toBe(49);
     expect(c.relay_mask[0].slice(0, 2)).toBe('fc');
     await type(app, '{ESC}');
@@ -103,7 +103,7 @@ describe('Electronic Pegboard', () => {
     expect(screen(app)).toContain('│Item│Input│Output│ Control │');
     await type(app, '033{ENTER}004{ENTER}p{ENTER}R01 to AUD{ENTER}');
     await type(app, '001{ENTER}049{ENTER}ev1{ENTER}event{ENTER}{UP}{F3}{DOWN}{DOWN}{ENTER}{F10}');
-    expect(prod(app).cfg.epc).toEqual([
+    expect(prod(app).configuration.epc).toEqual([
       { in: 33, out: 4, type: 0x40, ext: 0xff, comment: 'R01 to AUD' },
       { in: 1, out: 49, type: 0xc4, ext: 1, comment: 'event' },
     ]);

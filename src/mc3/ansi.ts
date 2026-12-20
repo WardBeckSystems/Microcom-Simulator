@@ -7,9 +7,9 @@
  * Why a separate file: the terminal front end (bin/mc3.mjs) needs the output and the input of one terminal. The core
  * stays free of terminal code. test/mc3/core.test.ts tests it.
  */
-import { CGA_RGB } from './core/cp437';
+import { CGA_RED_GREEN_BLUE } from './core/cp437';
 import type { Key } from './core/keys';
-import { cells, COLS, ROWS, type Screen } from './core/screen';
+import { cells, COLUMNS, ROWS, type Screen } from './core/screen';
 
 /**
  * Matches the characters that take two terminal columns. Why: after a wide glyph, the renderer skips the blank cell
@@ -38,24 +38,24 @@ export class AnsiRenderer {
     let last = -1;
     for (let r = 0; r < ROWS; r++) {
       let sig = '';
-      for (let c = 0; c < COLS; c++) sig += s.ch[r * COLS + c] + String.fromCharCode(s.at[r * COLS + c] + 0x100);
+      for (let c = 0; c < COLUMNS; c++) sig += s.characters[r * COLUMNS + c] + String.fromCharCode(s.attributes[r * COLUMNS + c] + 0x100);
       if (this.prev[r] === sig) continue;
       this.prev[r] = sig;
       out.push(`\x1b[${r + 1};1H`);
-      for (let c = 0; c < COLS; c++) {
-        const i = r * COLS + c;
-        const a = s.at[i];
+      for (let c = 0; c < COLUMNS; c++) {
+        const i = r * COLUMNS + c;
+        const a = s.attributes[i];
         if (a !== last) {
-          const fg = CGA_RGB[a & 0x0f];
-          const bg = CGA_RGB[(a >> 4) & 0x0f];
+          const fg = CGA_RED_GREEN_BLUE[a & 0x0f];
+          const bg = CGA_RED_GREEN_BLUE[(a >> 4) & 0x0f];
           out.push(`\x1b[0;38;2;${fg[0]};${fg[1]};${fg[2]};48;2;${bg[0]};${bg[1]};${bg[2]}m`);
           last = a;
         }
-        let ch = s.ch[i];
+        let ch = s.characters[i];
         if (ch === ' ') ch = ' ';
         if (ch.length > 1 || WIDE.test(ch)) {
           out.push(ch);
-          if (c + 1 < COLS && s.ch[i + 1] === ' ' && s.at[i + 1] === a) c++;   // The glyph covers the blank cell.
+          if (c + 1 < COLUMNS && s.characters[i + 1] === ' ' && s.attributes[i + 1] === a) c++;   // The glyph covers the blank cell.
           out.push(`\x1b[${r + 1};${c + 2}H`);
           continue;
         }
@@ -63,10 +63,10 @@ export class AnsiRenderer {
       }
     }
     const cur = s.cursor;
-    const cs = `${cur.visible}:${cur.row}:${cur.col}:${cur.insert}`;
+    const cs = `${cur.visible}:${cur.row}:${cur.column}:${cur.insert}`;
     if (out.length || cs !== this.prevCursor) {
       this.prevCursor = cs;
-      if (cur.visible) out.push(`\x1b[${cur.insert ? 1 : 3} q\x1b[${cur.row + 1};${cur.col + 1}H\x1b[?25h`);
+      if (cur.visible) out.push(`\x1b[${cur.insert ? 1 : 3} q\x1b[${cur.row + 1};${cur.column + 1}H\x1b[?25h`);
       else out.push('\x1b[?25l');
     }
     return out.length ? out.join('') : '';

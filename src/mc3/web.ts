@@ -74,7 +74,7 @@ const app = new App({
     beep,
     print: download,
     quit: () => {
-      const s = app.rt.screen;
+      const s = app.runtime.screen;
       s.fill(0, 0, 24, 79, 0x07);
       s.put(0, 0, 0x07, 'MicroCOM III terminated.');
       s.put(2, 0, 0x07, 'Press any key to restart.');
@@ -86,7 +86,7 @@ const app = new App({
 (window as unknown as { mc3: App }).mc3 = app;
 
 /** The renderer of the screen on the canvas. Why: it draws each change. */
-const renderer = new CanvasRenderer(canvas, app.rt.screen);
+const renderer = new CanvasRenderer(canvas, app.runtime.screen);
 /** Fits the screen into the window. Why: the page calls it on a resize and when the fonts are ready. */
 const fit = () => renderer.resize(window.innerWidth - 16, window.innerHeight - 40);
 addEventListener('resize', fit);
@@ -95,10 +95,10 @@ fit();
 void document.fonts?.ready.then(() => fit());
 
 // Keep the active production for the next visit.
-let lastProd = app.ws.current;
-app.rt.screen.onChange(() => {
-  if (app.ws.current !== lastProd) {
-    lastProd = app.ws.current;
+let lastProd = app.workspace.current;
+app.runtime.screen.onChange(() => {
+  if (app.workspace.current !== lastProd) {
+    lastProd = app.workspace.current;
     try { localStorage.setItem('mc3.prod', String(lastProd + 1)); } catch { /* Private mode. */ }
   }
 });
@@ -109,13 +109,13 @@ canvas.addEventListener('keydown', e => {
   if (k === null) return;
   e.preventDefault();
   e.stopPropagation();
-  app.rt.push(k);
+  app.runtime.push(k);
 });
 canvas.addEventListener('paste', e => {
   const t = e.clipboardData?.getData('text') ?? '';
   e.preventDefault();
   const seg = new Intl.Segmenter('en', { granularity: 'grapheme' });
-  for (const s of seg.segment(t.replace(/[\r\n]+/g, ''))) app.rt.push(s.segment);
+  for (const s of seg.segment(t.replace(/[\r\n]+/g, ''))) app.runtime.push(s.segment);
 });
 // While the screen has the focus, stop the browser actions of F1 (help), F5 (reload) and the other function keys.
 addEventListener('keydown', e => { if (document.activeElement === canvas && /^F\d+$/.test(e.key)) e.preventDefault(); });
@@ -129,5 +129,5 @@ canvas.addEventListener('mousedown', () => canvas.focus());
 canvas.focus();
 focusHint();
 
-app.rt.start();
+app.runtime.start();
 void resolveEngine().then(() => app.run());

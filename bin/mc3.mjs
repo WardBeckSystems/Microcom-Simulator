@@ -58,14 +58,14 @@ const app = new App({
 });
 
 function draw() {
-  const s = renderer.frame(app.rt.screen);
+  const s = renderer.frame(app.runtime.screen);
   if (s) out.write(s);
 }
 
 function finish(code) {
   if (done) return;
   done = true;
-  app.rt.stop();
+  app.runtime.stop();
   out.write('\x1b[0m\x1b[0 q\x1b[?7h\x1b[?25h\x1b[2J\x1b[H\x1b[?1049l');
   if (inp.isTTY) inp.setRawMode(false);
   inp.pause();
@@ -87,7 +87,7 @@ const flush = () => {
   buf = '';
   for (const k of keys) {
     if (k === QUIT) { finish(0); return; }
-    app.rt.push(k);
+    app.runtime.push(k);
   }
 };
 inp.on('data', d => {
@@ -101,8 +101,8 @@ out.on('resize', () => { renderer.invalidate(); out.write('\x1b[2J'); draw(); })
 process.on('SIGTERM', () => finish(0));
 process.on('SIGHUP', () => finish(0));
 
-app.rt.screen.onChange(draw);
-app.rt.start();
+app.runtime.screen.onChange(draw);
+app.runtime.start();
 draw();
 app.run().then(() => finish(0), e => {
   out.write('\x1b[0m\x1b[?1049l');
