@@ -1,16 +1,16 @@
 /**
- * The 8250/16450 UART with back-ends that plug in, and a traffic log of each byte (the port of mcomtui/uart.py).
+ * The 8250/16450 UART (Universal Asynchronous Receiver-Transmitter) with back-ends that plug in, and a traffic log of each byte (the port of mcomtui/uart.py).
  *
  * Why a separate file: the serial port is one job. `pc.ts` makes COM1 and COM2; `link.ts` and `sim.ts` give back-ends.
  */
 import type { Clock, Machine } from './machine';
 
-/** The register bits of the UART. */
-const LCR_DLAB = 0x80;
-const LSR_DR = 0x01, LSR_THRE = 0x20, LSR_TEMT = 0x40;
-/** The modem status bits. Why: the back-ends give these bits. */
-export const MSR_CTS = 0x10, MSR_DSR = 0x20, MSR_RI = 0x40, MSR_DCD = 0x80;
-/** LCR parity bits -> letter. */
+/** The register bits of the UART: line control [`LCR`] and line status [`LSR`]. */
+const LINE_CONTROL_DIVISOR_LATCH = 0x80;
+const LINE_STATUS_DATA_READY = 0x01, LINE_STATUS_HOLDING_EMPTY = 0x20, LINE_STATUS_TRANSMITTER_EMPTY = 0x40;
+/** The modem status [`MSR`] bits. Why: the back-ends give these bits. */
+export const MODEM_STATUS_CLEAR_TO_SEND = 0x10, MODEM_STATUS_DATA_SET_READY = 0x20, MODEM_STATUS_RING_INDICATOR = 0x40, MODEM_STATUS_CARRIER_DETECT = 0x80;
+/** The line control parity bits -> letter. */
 const PARITY: Record<number, string> = { 0: 'N', 1: 'O', 3: 'E', 5: 'M', 7: 'S' };
 
 /** What is plugged into the serial port. Why: the UART does not know if it talks to the engine or the simulator. */
@@ -18,7 +18,7 @@ export interface Backend {
   name: string;
   write(data: Uint8Array): void;
   read(): Uint8Array;
-  modem(): number;                 // The MSR status bits (CTS/DSR/DCD/RI).
+  modem(): number;                 // The modem status bits (`CTS`/`DSR`/`DCD`/`RI`).
   configure?(baud: number, bits: number, parity: string, stop: number): void;
   close?(): void;
 }
@@ -28,21 +28,21 @@ export const nullBackend = (): Backend => ({
   name: 'none', write() {}, read: () => new Uint8Array(0), modem: () => 0,
 });
 
-/** Writes the lines of serial.log: time, direction, up to 16 bytes as hex and text. Why: the page shows the serial traffic. */
+/** Writes the lines of serial.log: time, direction, up to 16 bytes as hexadecimal and text. Why: the page shows the serial traffic. */
 export class TrafficLog {
-  private dir: string | null = null;
+  private direction: string | null = null;
   private line: number[] = [];
-  readonly t0: number;
-  constructor(readonly clock: Clock, readonly out: (line: string) => void) { this.t0 = clock.now(); }
+  readonly startTime: number;
+  constructor(readonly clock: Clock, readonly out: (line: string) => void) { this.startTime = clock.now(); }
 
-  /** Gives the time since the start, in s. */
-  private stamp() { return (this.clock.now() - this.t0).toFixed(3).padStart(10); }
+  /** Gives the time since the start, in seconds. */
+  private stamp() { return (this.clock.now() - this.startTime).toFixed(3).padStart(10); }
 
   /** Adds bytes in one direction; a change of direction or 16 bytes ends the line. */
   add(direction: string, data: Uint8Array) {
-    if (direction !== this.dir || this.line.length >= 16) {
+    if (direction !== this.direction || this.line.length >= 16) {
       this.flush();
-      this.dir = direction;
+      this.direction = direction;
     }
     this.line.push(...data);
   }
@@ -54,140 +54,142 @@ export class TrafficLog {
   /** Writes the open line. */
   flush() {
     if (!this.line.length) return;
-    const hexs = this.line.map(b => b.toString(16).padStart(2, '0')).join(' ');
-    const text = this.line.map(b => (b >= 32 && b < 127 ? String.fromCharCode(b) : '.')).join('');
-    this.out(`${this.stamp()}  ${this.dir}  ${hexs.padEnd(48)}  ${text}`);
+    const hexadecimalText = this.line.map(byte => byte.toString(16).padStart(2, '0')).join(' ');
+    const text = this.line.map(byte => (byte >= 32 && byte < 127 ? String.fromCharCode(byte) : '.')).join('');
+    this.out(`${this.stamp()}  ${this.direction}  ${hexadecimalText.padEnd(48)}  ${text}`);
     this.line = [];
   }
 }
 
 /** One UART (COM1 or COM2). */
 export class Uart {
-  private dll = 12; private dlm = 0;         // 9600 baud.
-  private ier = 0; private lcr = 0; private mcr = 0; private scr = 0;
-  private readonly rx: number[] = [];
-  private lastMsr = 0;
-  private thrEmptyPending = false;
-  private config = '';
+  private divisorLow = 12; private divisorHigh = 0;         // 9600 baud.
+  private interruptEnable = 0; private lineControl = 0; private modemControl = 0; private scratch = 0;
+  private readonly received: number[] = [];
+  private lastModemStatus = 0;
+  private holdingEmptyPending = false;
+  private lineSettings = '';
 
   /** Connects the 8 registers at `base` to the machine's ports. */
-  constructor(readonly m: Machine, readonly base: number, readonly irqInt: number, public backend: Backend,
+  constructor(readonly machine: Machine, readonly base: number, readonly interruptRequestVector: number, public backend: Backend,
               readonly log: TrafficLog, readonly name: string) {
-    for (let i = 0; i < 8; i++) {
-      m.portIn.set(base + i, () => this.readReg(i));
-      m.portOut.set(base + i, v => this.writeReg(i, v));
+    for (let registerIndex = 0; registerIndex < 8; registerIndex++) {
+      machine.portIn.set(base + registerIndex, () => this.readRegister(registerIndex));
+      machine.portOut.set(base + registerIndex, value => this.writeRegister(registerIndex, value));
     }
   }
 
-  /** Reads register r. */
-  readReg(r: number): number {
-    switch (r) {
+  /** Reads the register at `registerIndex`. */
+  readRegister(registerIndex: number): number {
+    switch (registerIndex) {
       case 0: {
-        if (this.lcr & LCR_DLAB) return this.dll;
+        if (this.lineControl & LINE_CONTROL_DIVISOR_LATCH) return this.divisorLow;
         this.poll();
-        const b = this.rx.shift();
-        if (b === undefined) return 0;
-        this.log.add('RX', Uint8Array.of(b));
-        return b;
+        const receivedByte = this.received.shift();
+        if (receivedByte === undefined) return 0;
+        this.log.add('RX', Uint8Array.of(receivedByte));
+        return receivedByte;
       }
-      case 1: return this.lcr & LCR_DLAB ? this.dlm : this.ier;
+      case 1: return this.lineControl & LINE_CONTROL_DIVISOR_LATCH ? this.divisorHigh : this.interruptEnable;
       case 2:
         this.poll();
-        if (this.ier & 1 && this.rx.length) return 0x04;
-        if (this.ier & 2 && this.thrEmptyPending) { this.thrEmptyPending = false; return 0x02; }
-        if (this.ier & 8 && this.msrChanged()) return 0x00;
+        if (this.interruptEnable & 1 && this.received.length) return 0x04;
+        if (this.interruptEnable & 2 && this.holdingEmptyPending) { this.holdingEmptyPending = false; return 0x02; }
+        if (this.interruptEnable & 8 && this.modemStatusChanged()) return 0x00;
         return 0x01;
-      case 3: return this.lcr;
-      case 4: return this.mcr;
-      case 5: this.poll(); return LSR_THRE | LSR_TEMT | (this.rx.length ? LSR_DR : 0);
-      case 6: return this.msr();
-      default: return this.scr;
+      case 3: return this.lineControl;
+      case 4: return this.modemControl;
+      case 5: this.poll(); return LINE_STATUS_HOLDING_EMPTY | LINE_STATUS_TRANSMITTER_EMPTY | (this.received.length ? LINE_STATUS_DATA_READY : 0);
+      case 6: return this.modemStatus();
+      default: return this.scratch;
     }
   }
 
-  /** Writes register r. */
-  writeReg(r: number, v: number) {
-    if (r === 0) {
-      if (this.lcr & LCR_DLAB) { this.dll = v; this.reconfigure(); return; }
-      this.log.add('TX', Uint8Array.of(v));
-      if (this.mcr & 0x10) this.rx.push(v);              // Loopback mode.
-      else this.backend.write(Uint8Array.of(v));
-      this.thrEmptyPending = true;
-      if (this.ier & 2) this.m.raiseIrq(this.irqInt);
-    } else if (r === 1) {
-      if (this.lcr & LCR_DLAB) { this.dlm = v; this.reconfigure(); }
-      else { this.ier = v & 0x0F; if (v & 2) this.thrEmptyPending = true; }
-    } else if (r === 3) { this.lcr = v; this.reconfigure(); }
-    else if (r === 4) this.mcr = v;
-    else if (r === 7) this.scr = v;
+  /** Writes the register at `registerIndex`. */
+  writeRegister(registerIndex: number, value: number) {
+    if (registerIndex === 0) {
+      if (this.lineControl & LINE_CONTROL_DIVISOR_LATCH) { this.divisorLow = value; this.reconfigure(); return; }
+      this.log.add('TX', Uint8Array.of(value));
+      if (this.modemControl & 0x10) this.received.push(value);              // Loopback mode.
+      else this.backend.write(Uint8Array.of(value));
+      this.holdingEmptyPending = true;
+      if (this.interruptEnable & 2) this.machine.raiseInterruptRequest(this.interruptRequestVector);
+    } else if (registerIndex === 1) {
+      if (this.lineControl & LINE_CONTROL_DIVISOR_LATCH) { this.divisorHigh = value; this.reconfigure(); }
+      else { this.interruptEnable = value & 0x0F; if (value & 2) this.holdingEmptyPending = true; }
+    } else if (registerIndex === 3) { this.lineControl = value; this.reconfigure(); }
+    else if (registerIndex === 4) this.modemControl = value;
+    else if (registerIndex === 7) this.scratch = value;
   }
 
   /** Gives the modem status (from the back-end, or the loopback). */
-  private msr(): number {
-    let cur: number;
-    if (this.mcr & 0x10) {                                 // Loopback: RTS->CTS, DTR->DSR, OUT1->RI, OUT2->DCD.
-      cur = (this.mcr & 2 ? MSR_CTS : 0) | (this.mcr & 1 ? MSR_DSR : 0) | (this.mcr & 4 ? MSR_RI : 0) | (this.mcr & 8 ? MSR_DCD : 0);
-    } else cur = this.backend.modem();
-    const delta = ((cur ^ this.lastMsr) >> 4) & 0x0F;
-    this.lastMsr = cur;
-    return cur | delta;
+  private modemStatus(): number {
+    let status: number;
+    // Loopback: RTS (Request To Send) -> CTS (Clear To Send), DTR (Data Terminal Ready) -> DSR (Data Set Ready),
+    // OUT1 -> RI (Ring Indicator), OUT2 -> DCD (Data Carrier Detect).
+    if (this.modemControl & 0x10) {
+      status = (this.modemControl & 2 ? MODEM_STATUS_CLEAR_TO_SEND : 0) | (this.modemControl & 1 ? MODEM_STATUS_DATA_SET_READY : 0) | (this.modemControl & 4 ? MODEM_STATUS_RING_INDICATOR : 0) | (this.modemControl & 8 ? MODEM_STATUS_CARRIER_DETECT : 0);
+    } else status = this.backend.modem();
+    const delta = ((status ^ this.lastModemStatus) >> 4) & 0x0F;
+    this.lastModemStatus = status;
+    return status | delta;
   }
   /** Gives true when a delta bit of the modem status is set. */
-  private msrChanged() { return !!(this.msr() & 0x0F); }
+  private modemStatusChanged() { return !!(this.modemStatus() & 0x0F); }
 
   /** Tells the back-end and the log the new line settings. */
   private reconfigure() {
-    const div = (this.dlm << 8) | this.dll;
-    if (!div) return;
-    const baud = Math.round(115200 / div);
-    const bits = 5 + (this.lcr & 3);
-    const parity = PARITY[(this.lcr >> 3) & 7] ?? 'N';
-    const stop = this.lcr & 4 ? 2 : 1;
-    const cfg = `${baud} ${bits}${parity}${stop}`;
-    if (cfg !== this.config && !(this.lcr & LCR_DLAB)) {
-      this.config = cfg;
-      this.log.note(`${this.name} configured ${cfg}`);
+    const divisor = (this.divisorHigh << 8) | this.divisorLow;
+    if (!divisor) return;
+    const baud = Math.round(115200 / divisor);
+    const bits = 5 + (this.lineControl & 3);
+    const parity = PARITY[(this.lineControl >> 3) & 7] ?? 'N';
+    const stop = this.lineControl & 4 ? 2 : 1;
+    const settings = `${baud} ${bits}${parity}${stop}`;
+    if (settings !== this.lineSettings && !(this.lineControl & LINE_CONTROL_DIVISOR_LATCH)) {
+      this.lineSettings = settings;
+      this.log.note(`${this.name} configured ${settings}`);
       this.backend.configure?.(baud, bits, parity, stop);
     }
   }
 
-  // ---- BIOS INT 14h (MCOM.EXE uses this, through _bios_serialcom) ----------------------
-  /** The baud rates of INT 14h, by code. */
-  private static readonly BIOS_BAUDS = [110, 150, 300, 600, 1200, 2400, 4800, 9600];
+  // ---- BIOS (Basic Input/Output System) `INT` 14h (MCOM.EXE uses this, through _bios_serialcom) ---------------
+  /** The baud rates of `INT` 14h, by code. */
+  private static readonly BIOS_BAUD_RATES = [110, 150, 300, 600, 1200, 2400, 4800, 9600];
 
-  /** Handles INT 14h for this port. Why: MCOM.EXE uses the BIOS, not the registers. */
-  bios(m: Machine) {
-    const ah = m.get8('ah'), al = m.get8('al');
-    if (ah === 0) {                                        // Init: AL = baud<<5 | parity<<3 | stop<<2 | len.
-      const div = Math.floor(115200 / Uart.BIOS_BAUDS[al >> 5]);
-      this.lcr = 0x80;
-      this.writeReg(0, div & 0xFF);
-      this.writeReg(1, div >> 8);
-      this.writeReg(3, al & 0x1F);
-      this.writeReg(4, 0x03);
+  /** Handles `INT` 14h for this port. Why: MCOM.EXE uses the BIOS, not the registers. */
+  serialInterrupt(machine: Machine) {
+    const ah = machine.getByteRegister('ah'), al = machine.getByteRegister('al');
+    if (ah === 0) {                                        // Initialise: `AL` = baud<<5 | parity<<3 | stop<<2 | length.
+      const divisor = Math.floor(115200 / Uart.BIOS_BAUD_RATES[al >> 5]);
+      this.lineControl = 0x80;
+      this.writeRegister(0, divisor & 0xFF);
+      this.writeRegister(1, divisor >> 8);
+      this.writeRegister(3, al & 0x1F);
+      this.writeRegister(4, 0x03);
     } else if (ah === 1) {
-      this.writeReg(0, al);
-      m.set8('ah', this.readReg(5));
-      m.set8('al', al);
+      this.writeRegister(0, al);
+      machine.setByteRegister('ah', this.readRegister(5));
+      machine.setByteRegister('al', al);
       return;
     } else if (ah === 2) {
       this.poll();
-      if (this.rx.length) {
-        m.set8('al', this.readReg(0));
-        m.set8('ah', this.readReg(5) & 0x1E);
-      } else m.set8('ah', 0x80);
+      if (this.received.length) {
+        machine.setByteRegister('al', this.readRegister(0));
+        machine.setByteRegister('ah', this.readRegister(5) & 0x1E);
+      } else machine.setByteRegister('ah', 0x80);
       return;
     }
-    m.set8('ah', this.readReg(5));
-    m.set8('al', this.msr());
+    machine.setByteRegister('ah', this.readRegister(5));
+    machine.setByteRegister('al', this.modemStatus());
   }
 
-  /** Reads the back-end and raises the IRQ when bytes came. Why: the host loop calls it each step. */
+  /** Reads the back-end and raises the interrupt request when bytes came. Why: the host loop calls it each step. */
   poll() {
     const data = this.backend.read();
     if (data.length) {
-      this.rx.push(...data);
-      if (this.ier & 1) this.m.raiseIrq(this.irqInt);
+      this.received.push(...data);
+      if (this.interruptEnable & 1) this.machine.raiseInterruptRequest(this.interruptRequestVector);
     }
   }
 }

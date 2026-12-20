@@ -1,30 +1,30 @@
 /**
  * The 80x25 colour text screen on a canvas.
  *
- * - CP437, with the box-drawing and block characters drawn as geometry. Thus the lines join cleanly (as in the
+ * - CP437 (Code Page 437, the IBM PC character set), with the box-drawing and block characters drawn as geometry. Thus the lines join cleanly (as in the
  *   episode-3.1 screenshots).
  * - Attribute bit 7 gives blink or a bright background.
  * - The hardware cursor.
  *
- * Why a separate file: the drawing of the screen is one job. `main.ts` draws the VRAM with it.
+ * Why a separate file: the drawing of the screen is one job. `main.ts` draws the VRAM (Video Random-Access Memory) with it.
  */
 import { CP437 } from '../mc3/core/cp437';
 
-/** The 16 CGA colours. */
+/** The 16 CGA (Color Graphics Adapter) colours. */
 export const CGA = ['#000000', '#0000aa', '#00aa00', '#00aaaa', '#aa0000', '#aa00aa', '#aa5500', '#aaaaaa',
   '#555555', '#5555ff', '#55ff55', '#55ffff', '#ff5555', '#ff55ff', '#ffff55', '#ffffff'];
 
-/** Canvas pixels for each VGA pixel. */
-const S = 2;
+/** Canvas pixels for each VGA (Video Graphics Array) pixel. */
+const PIXEL_SCALE = 2;
 /** The width and the height of a character cell, in canvas pixels. */
-export const CW = 9 * S, CH = 16 * S;
+export const CELL_WIDTH = 9 * PIXEL_SCALE, CELL_HEIGHT = 16 * PIXEL_SCALE;
 /** The line thickness. */
-const T = S;
+const LINE_THICKNESS = PIXEL_SCALE;
 /** The half spacing of double lines. */
-const D = 2 * S;
+const DOUBLE_LINE_OFFSET = 2 * PIXEL_SCALE;
 
 /** The arms of a box-drawing character: up, down, left, right; 1 single, 2 double. */
-type Arms = Partial<Record<'U' | 'D' | 'L' | 'R', 1 | 2>>;
+type Arms = Partial<Record<'up' | 'down' | 'left' | 'right', 1 | 2>>;
 
 /** The box-drawing arms of CP437 0xB3-0xDA: [up, down, left, right]; 0 none, 1 single, 2 double. */
 const BOX: Record<string, [number, number, number, number]> = {
@@ -38,52 +38,52 @@ const BOX: Record<string, [number, number, number, number]> = {
 };
 /** Character -> arms, made from BOX. */
 const ARMS: Record<string, Arms> = {};
-for (const [ch, [u, d, l, r]] of Object.entries(BOX)) {
-  const a: Arms = {};
-  if (u) a.U = u as 1 | 2;
-  if (d) a.D = d as 1 | 2;
-  if (l) a.L = l as 1 | 2;
-  if (r) a.R = r as 1 | 2;
-  ARMS[ch] = a;
+for (const [character, [up, down, left, right]] of Object.entries(BOX)) {
+  const characterArms: Arms = {};
+  if (up) characterArms.up = up as 1 | 2;
+  if (down) characterArms.down = down as 1 | 2;
+  if (left) characterArms.left = left as 1 | 2;
+  if (right) characterArms.right = right as 1 | 2;
+  ARMS[character] = characterArms;
 }
 
 /** Draws a box-drawing character as lines. */
-function drawBox(g: CanvasRenderingContext2D, x: number, y: number, arms: Arms) {
-  const cx = x + CW / 2, cy = y + CH / 2;
-  const off = (a: keyof Arms) => (arms[a] === 2 ? D : 0);
-  const vmax = arms.U || arms.D ? Math.max(off('U'), off('D')) : 0;
-  const hmax = arms.L || arms.R ? Math.max(off('L'), off('R')) : 0;
-  const hline = (x0: number, x1: number, yy: number) => g.fillRect(Math.min(x0, x1), yy - T / 2, Math.abs(x1 - x0), T);
-  const vline = (y0: number, y1: number, xx: number) => g.fillRect(xx - T / 2, Math.min(y0, y1), T, Math.abs(y1 - y0));
-  for (const [a, edge, sgn] of [['R', x + CW, 1], ['L', x, -1]] as const) {
-    if (!arms[a]) continue;
-    if (arms[a] === 1) hline(vmax ? cx + sgn * vmax : cx - sgn * (T / 2), edge, cy);
+function drawBox(context: CanvasRenderingContext2D, left: number, top: number, arms: Arms) {
+  const horizontalCentre = left + CELL_WIDTH / 2, verticalCentre = top + CELL_HEIGHT / 2;
+  const doubleOffset = (arm: keyof Arms) => (arms[arm] === 2 ? DOUBLE_LINE_OFFSET : 0);
+  const verticalOffset = arms.up || arms.down ? Math.max(doubleOffset('up'), doubleOffset('down')) : 0;
+  const horizontalOffset = arms.left || arms.right ? Math.max(doubleOffset('left'), doubleOffset('right')) : 0;
+  const horizontalLine = (from: number, to: number, atVertical: number) => context.fillRect(Math.min(from, to), atVertical - LINE_THICKNESS / 2, Math.abs(to - from), LINE_THICKNESS);
+  const verticalLine = (from: number, to: number, atHorizontal: number) => context.fillRect(atHorizontal - LINE_THICKNESS / 2, Math.min(from, to), LINE_THICKNESS, Math.abs(to - from));
+  for (const [arm, edge, direction] of [['right', left + CELL_WIDTH, 1], ['left', left, -1]] as const) {
+    if (!arms[arm]) continue;
+    if (arms[arm] === 1) horizontalLine(verticalOffset ? horizontalCentre + direction * verticalOffset : horizontalCentre - direction * (LINE_THICKNESS / 2), edge, verticalCentre);
     else {
-      const up = arms.U ? cx + sgn * off('U') : arms.D ? cx - sgn * off('D') : cx;
-      const dn = arms.D ? cx + sgn * off('D') : arms.U ? cx - sgn * off('U') : cx;
-      hline(up, edge, cy - D);
-      hline(dn, edge, cy + D);
+      const upperStart = arms.up ? horizontalCentre + direction * doubleOffset('up') : arms.down ? horizontalCentre - direction * doubleOffset('down') : horizontalCentre;
+      const lowerStart = arms.down ? horizontalCentre + direction * doubleOffset('down') : arms.up ? horizontalCentre - direction * doubleOffset('up') : horizontalCentre;
+      horizontalLine(upperStart, edge, verticalCentre - DOUBLE_LINE_OFFSET);
+      horizontalLine(lowerStart, edge, verticalCentre + DOUBLE_LINE_OFFSET);
     }
   }
-  for (const [a, edge, sgn] of [['D', y + CH, 1], ['U', y, -1]] as const) {
-    if (!arms[a]) continue;
-    if (arms[a] === 1) vline(hmax ? cy + sgn * hmax : cy - sgn * (T / 2), edge, cx);
+  for (const [arm, edge, direction] of [['down', top + CELL_HEIGHT, 1], ['up', top, -1]] as const) {
+    if (!arms[arm]) continue;
+    if (arms[arm] === 1) verticalLine(horizontalOffset ? verticalCentre + direction * horizontalOffset : verticalCentre - direction * (LINE_THICKNESS / 2), edge, horizontalCentre);
     else {
-      const lf = arms.L ? cy + sgn * off('L') : arms.R ? cy - sgn * off('R') : cy;
-      const rt = arms.R ? cy + sgn * off('R') : arms.L ? cy - sgn * off('L') : cy;
-      vline(lf, edge, cx - D);
-      vline(rt, edge, cx + D);
+      const leftStart = arms.left ? verticalCentre + direction * doubleOffset('left') : arms.right ? verticalCentre - direction * doubleOffset('right') : verticalCentre;
+      const rightStart = arms.right ? verticalCentre + direction * doubleOffset('right') : arms.left ? verticalCentre - direction * doubleOffset('left') : verticalCentre;
+      verticalLine(leftStart, edge, horizontalCentre - DOUBLE_LINE_OFFSET);
+      verticalLine(rightStart, edge, horizontalCentre + DOUBLE_LINE_OFFSET);
     }
   }
 }
 
 /** Draws a shade or block character as a dot pattern. */
-function drawShade(g: CanvasRenderingContext2D, x: number, y: number, level: number) {
-  for (let j = 0; j < 16; j++) {
-    for (let i = 0; i < 9; i++) {
-      const on = level === 1 ? (j % 4 === 0 ? i % 2 === 0 : j % 2 === 0 && i % 2 === 1)
-        : level === 2 ? (i + j) % 2 === 0 : !(i % 2 === 0 && j % 2 === 0);
-      if (on) g.fillRect(x + i * S, y + j * S, S, S);
+function drawShade(context: CanvasRenderingContext2D, left: number, top: number, level: number) {
+  for (let dotRow = 0; dotRow < 16; dotRow++) {
+    for (let dotColumn = 0; dotColumn < 9; dotColumn++) {
+      const on = level === 1 ? (dotRow % 4 === 0 ? dotColumn % 2 === 0 : dotRow % 2 === 0 && dotColumn % 2 === 1)
+        : level === 2 ? (dotColumn + dotRow) % 2 === 0 : !(dotColumn % 2 === 0 && dotRow % 2 === 0);
+      if (on) context.fillRect(left + dotColumn * PIXEL_SCALE, top + dotRow * PIXEL_SCALE, PIXEL_SCALE, PIXEL_SCALE);
     }
   }
 }
@@ -99,69 +99,69 @@ export interface ScreenState {
 /** The canvas text screen. It draws only the cells that changed. */
 export class Screen {
   readonly canvas: HTMLCanvasElement;
-  private readonly g: CanvasRenderingContext2D;
-  private prev = new Uint8Array(4000);
-  private prevPhase = -1;
-  private prevCursor = -1;
+  private readonly context: CanvasRenderingContext2D;
+  private previousCells = new Uint8Array(4000);
+  private previousPhase = -1;
+  private previousCursor = -1;
   private font = '';
 
   /** Sizes the canvas for 80x25 cells. */
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    canvas.width = 80 * CW;
-    canvas.height = 25 * CH;
-    this.g = canvas.getContext('2d', { alpha: false })!;
-    this.font = `bold ${Math.round(CH * 0.86)}px "DejaVu Sans Mono", "Cascadia Mono", Consolas, Menlo, "Liberation Mono", monospace`;
-    this.prev.fill(0xFF);
+    canvas.width = 80 * CELL_WIDTH;
+    canvas.height = 25 * CELL_HEIGHT;
+    this.context = canvas.getContext('2d', { alpha: false })!;
+    this.font = `bold ${Math.round(CELL_HEIGHT * 0.86)}px "DejaVu Sans Mono", "Cascadia Mono", Consolas, Menlo, "Liberation Mono", monospace`;
+    this.previousCells.fill(0xFF);
   }
 
-  /** Draws again what changed. `phase` switches the text blink (approx. 1.9 Hz) and the cursor. */
-  draw(st: ScreenState, phase: number, force = false) {
-    const g = this.g, v = st.vram;
-    const blinkChanged = phase !== this.prevPhase;
-    const cur = st.cursorVisible ? st.cursor[0] * 80 + st.cursor[1] : -1;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.font = this.font;
-    for (let i = 0; i < 2000; i++) {
-      const code = v[i * 2], attr = v[i * 2 + 1];
-      const blinking = st.blink && attr & 0x80;
-      const dirty = force || code !== this.prev[i * 2] || attr !== this.prev[i * 2 + 1] ||
-        (blinkChanged && blinking) || i === cur || i === this.prevCursor;
+  /** Draws again what changed. `phase` switches the text blink (about 1.9 hertz) and the cursor. */
+  draw(state: ScreenState, phase: number, force = false) {
+    const context = this.context, cells = state.vram;
+    const blinkChanged = phase !== this.previousPhase;
+    const cursorCell = state.cursorVisible ? state.cursor[0] * 80 + state.cursor[1] : -1;
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.font = this.font;
+    for (let cellIndex = 0; cellIndex < 2000; cellIndex++) {
+      const code = cells[cellIndex * 2], attribute = cells[cellIndex * 2 + 1];
+      const blinking = state.blink && attribute & 0x80;
+      const dirty = force || code !== this.previousCells[cellIndex * 2] || attribute !== this.previousCells[cellIndex * 2 + 1] ||
+        (blinkChanged && blinking) || cellIndex === cursorCell || cellIndex === this.previousCursor;
       if (!dirty) continue;
-      const x = (i % 80) * CW, y = Math.floor(i / 80) * CH;
-      const bg = CGA[st.blink ? (attr >> 4) & 7 : attr >> 4];
-      const fg = CGA[attr & 15];
-      g.fillStyle = bg;
-      g.fillRect(x, y, CW, CH);
-      if (!(blinking && phase)) this.glyph(x, y, CP437[code], fg);
-      if (i === cur && phase === 0) {
-        g.fillStyle = fg;
-        g.fillRect(x, y + CH - 3 * S, CW, 2 * S);
+      const left = (cellIndex % 80) * CELL_WIDTH, top = Math.floor(cellIndex / 80) * CELL_HEIGHT;
+      const background = CGA[state.blink ? (attribute >> 4) & 7 : attribute >> 4];
+      const foreground = CGA[attribute & 15];
+      context.fillStyle = background;
+      context.fillRect(left, top, CELL_WIDTH, CELL_HEIGHT);
+      if (!(blinking && phase)) this.glyph(left, top, CP437[code], foreground);
+      if (cellIndex === cursorCell && phase === 0) {
+        context.fillStyle = foreground;
+        context.fillRect(left, top + CELL_HEIGHT - 3 * PIXEL_SCALE, CELL_WIDTH, 2 * PIXEL_SCALE);
       }
     }
-    this.prev.set(v.subarray(0, 4000));
-    this.prevPhase = phase;
-    this.prevCursor = cur;
+    this.previousCells.set(cells.subarray(0, 4000));
+    this.previousPhase = phase;
+    this.previousCursor = cursorCell;
   }
 
   /** Draws one character: a box line, a shade, or a font glyph. */
-  private glyph(x: number, y: number, ch: string, fg: string) {
-    const g = this.g;
-    g.fillStyle = fg;
-    switch (ch) {
+  private glyph(left: number, top: number, character: string, foreground: string) {
+    const context = this.context;
+    context.fillStyle = foreground;
+    switch (character) {
       case ' ': case ' ': return;
-      case '█': g.fillRect(x, y, CW, CH); return;
-      case '▀': g.fillRect(x, y, CW, CH / 2); return;
-      case '▄': g.fillRect(x, y + CH / 2, CW, CH / 2); return;
-      case '▌': g.fillRect(x, y, CW / 2, CH); return;
-      case '▐': g.fillRect(x + CW / 2, y, CW / 2, CH); return;
-      case '░': drawShade(g, x, y, 1); return;
-      case '▒': drawShade(g, x, y, 2); return;
-      case '▓': drawShade(g, x, y, 3); return;
+      case '█': context.fillRect(left, top, CELL_WIDTH, CELL_HEIGHT); return;
+      case '▀': context.fillRect(left, top, CELL_WIDTH, CELL_HEIGHT / 2); return;
+      case '▄': context.fillRect(left, top + CELL_HEIGHT / 2, CELL_WIDTH, CELL_HEIGHT / 2); return;
+      case '▌': context.fillRect(left, top, CELL_WIDTH / 2, CELL_HEIGHT); return;
+      case '▐': context.fillRect(left + CELL_WIDTH / 2, top, CELL_WIDTH / 2, CELL_HEIGHT); return;
+      case '░': drawShade(context, left, top, 1); return;
+      case '▒': drawShade(context, left, top, 2); return;
+      case '▓': drawShade(context, left, top, 3); return;
     }
-    const arms = ARMS[ch];
-    if (arms) { drawBox(g, x, y, arms); return; }
-    g.fillText(ch, x + CW / 2, y + CH / 2 + S, CW + S);
+    const arms = ARMS[character];
+    if (arms) { drawBox(context, left, top, arms); return; }
+    context.fillText(character, left + CELL_WIDTH / 2, top + CELL_HEIGHT / 2 + PIXEL_SCALE, CELL_WIDTH + PIXEL_SCALE);
   }
 }

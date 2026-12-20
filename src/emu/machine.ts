@@ -1,5 +1,6 @@
 /**
- * The real-mode PC around the CPU: the MZ loader, the dispatch of interrupts and ports, and the IRQs (the port of
+ * The real-mode PC (personal computer) around the CPU (Central Processing Unit): the MZ (MZ executable, the DOS .EXE
+ * header) loader, the dispatch of interrupts and ports, and the IRQs (Interrupt Requests) (the port of
  * mcomtui/machine.py).
  *
  * Why a separate file: the machine is one job, apart from the instruction set (`cpu.ts`) and the services
@@ -10,20 +11,20 @@ import {
   EXTRA_SEGMENT, INTERRUPT_FLAG, SOURCE_INDEX, STACK_POINTER, STACK_SEGMENT,
 } from './cpu';
 
-/** The segment of the default vectors: they point at F000:n*4 (an IRET each). */
-export const BIOS_SEG = 0xF000;
-/** The segment of the PSP. Thus the program loads at 1000:0000, as the Ghidra addresses. */
-export const PSP_SEG = 0x0FF0;
+/** The segment of the default vectors: they point at F000:number*4 (an IRET (Interrupt Return) each). */
+export const BIOS_SEGMENT = 0xF000;
+/** The segment of the PSP (Program Segment Prefix). Thus the program loads at 1000:0000, as the Ghidra addresses. */
+export const PROGRAM_SEGMENT_PREFIX_SEGMENT = 0x0FF0;
 /** The segment of the environment. */
-export const ENV_SEG = 0x0F00;
+export const ENVIRONMENT_SEGMENT = 0x0F00;
 /** The segment after the end of conventional memory. */
-export const TOP_SEG = 0xA000;
+export const TOP_SEGMENT = 0xA000;
 
 /** The host clock: monotonic seconds and the local wall time. Why: the tests give their own clock to stop the time. */
 export interface Clock {
   now(): number;
   wall(): Date;
-  sleep?(secs: number): void;
+  sleep?(seconds: number): void;
 }
 
 /** The clock of the browser. */
@@ -38,63 +39,64 @@ export class Exit extends Error {
 }
 
 /** A handler of a software interrupt. */
-type Handler = (m: Machine) => void;
+type Handler = (machine: Machine) => void;
 /** The 16-bit registers by name. */
-const REG16 = {
+const WORD_REGISTERS = {
   ax: ACCUMULATOR, bx: BASE_REGISTER, cx: COUNTER, dx: DATA_REGISTER,
   si: SOURCE_INDEX, di: DESTINATION_INDEX, bp: BASE_POINTER, sp: STACK_POINTER,
 } as const;
 /** The segment registers by name. */
-const SEG = { cs: CODE_SEGMENT, ds: DATA_SEGMENT, es: EXTRA_SEGMENT, ss: STACK_SEGMENT } as const;
+const SEGMENT_REGISTERS = { cs: CODE_SEGMENT, ds: DATA_SEGMENT, es: EXTRA_SEGMENT, ss: STACK_SEGMENT } as const;
 /** The name of a 16-bit register. */
-export type Reg = keyof typeof REG16 | keyof typeof SEG | 'ip' | 'flags';
+export type Register = keyof typeof WORD_REGISTERS | keyof typeof SEGMENT_REGISTERS | 'ip' | 'flags';
 /** The name of an 8-bit register. */
-export type Reg8 = 'al' | 'ah' | 'bl' | 'bh' | 'cl' | 'ch' | 'dl' | 'dh';
+export type ByteRegister = 'al' | 'ah' | 'bl' | 'bh' | 'cl' | 'ch' | 'dl' | 'dh';
 /** The 8-bit registers by name -> CPU index. */
-const R8: Record<Reg8, number> = { al: 0, cl: 1, dl: 2, bl: 3, ah: 4, ch: 5, dh: 6, bh: 7 };
+const BYTE_REGISTERS: Record<ByteRegister, number> = { al: 0, cl: 1, dl: 2, bl: 3, ah: 4, ch: 5, dh: 6, bh: 7 };
 
-/** The emulated machine. Why: BIOS, DOS and the UARTs need one place for memory, ports and interrupts. */
+/** The emulated machine. Why: BIOS (Basic Input/Output System), DOS (Disk Operating System) and the UARTs (Universal
+ * Asynchronous Receiver-Transmitters) need one place for memory, ports and interrupts. */
 export class Machine {
   readonly cpu = new Cpu();
-  readonly intHandlers = new Map<number, Handler>();
+  readonly interruptHandlers = new Map<number, Handler>();
   readonly portIn = new Map<number, () => number>();
-  readonly portOut = new Map<number, (v: number) => void>();
-  pendingIrqs: number[] = [];
+  readonly portOut = new Map<number, (value: number) => void>();
+  pendingInterruptRequests: number[] = [];
   waitRequested = false;
   exitCode: number | null = null;
 
   /** Makes the machine with an IRET at each default vector and connects the CPU's interrupts and ports. */
-  constructor(readonly log: (msg: string) => void, readonly clock: Clock = realClock) {
-    const c = this.cpu;
-    for (let n = 0; n < 256; n++) {
-      c.memory[BIOS_SEG * 16 + n * 4] = 0xCF;         // IRET
-      this.w16(n * 4, n * 4);
-      this.w16(n * 4 + 2, BIOS_SEG);
+  constructor(readonly log: (message: string) => void, readonly clock: Clock = realClock) {
+    const cpu = this.cpu;
+    for (let vectorNumber = 0; vectorNumber < 256; vectorNumber++) {
+      cpu.memory[BIOS_SEGMENT * 16 + vectorNumber * 4] = 0xCF;         // IRET
+      this.writeWord(vectorNumber * 4, vectorNumber * 4);
+      this.writeWord(vectorNumber * 4 + 2, BIOS_SEGMENT);
     }
-    c.onInterrupt = n => this.onIntr(n);
-    c.portIn = (port, size) => {
-      const fn = this.portIn.get(port);
-      const v = fn ? fn() : 0xFF;
-      return size === 1 ? v & 0xFF : fn ? (v | 0xFF00) & 0xFFFF : 0xFFFF;
+    cpu.onInterrupt = interruptNumber => this.onInterrupt(interruptNumber);
+    cpu.portIn = (portNumber, accessSize) => {
+      const handler = this.portIn.get(portNumber);
+      const value = handler ? handler() : 0xFF;
+      return accessSize === 1 ? value & 0xFF : handler ? (value | 0xFF00) & 0xFFFF : 0xFFFF;
     };
-    c.portOut = (port, size, value) => {
-      const fn = this.portOut.get(port);
-      if (fn) {
-        fn(value & 0xFF);
-        const hi = this.portOut.get(port + 1);
-        if (size === 2 && hi) hi((value >> 8) & 0xFF);
+    cpu.portOut = (portNumber, accessSize, value) => {
+      const handler = this.portOut.get(portNumber);
+      if (handler) {
+        handler(value & 0xFF);
+        const highPortHandler = this.portOut.get(portNumber + 1);
+        if (accessSize === 2 && highPortHandler) highPortHandler((value >> 8) & 0xFF);
       }
     };
   }
 
   // ---- Registers and memory ----------------------------------------------------------------
   /** Gives a register by name. */
-  get(reg: Reg): number {
-    const c = this.cpu;
-    if (reg === 'ip') return c.instructionPointer;
-    if (reg === 'flags') return c.flags;
-    if (reg in REG16) return c.registers[REG16[reg as keyof typeof REG16]];
-    return c.segments[SEG[reg as keyof typeof SEG]];
+  get(registerName: Register): number {
+    const cpu = this.cpu;
+    if (registerName === 'ip') return cpu.instructionPointer;
+    if (registerName === 'flags') return cpu.flags;
+    if (registerName in WORD_REGISTERS) return cpu.registers[WORD_REGISTERS[registerName as keyof typeof WORD_REGISTERS]];
+    return cpu.segments[SEGMENT_REGISTERS[registerName as keyof typeof SEGMENT_REGISTERS]];
   }
   get ax() { return this.cpu.registers[ACCUMULATOR]; } get bx() { return this.cpu.registers[BASE_REGISTER]; }
   get cx() { return this.cpu.registers[COUNTER]; } get dx() { return this.cpu.registers[DATA_REGISTER]; }
@@ -105,131 +107,131 @@ export class Machine {
   get ip() { return this.cpu.instructionPointer; } get flags() { return this.cpu.flags; }
 
   /** Sets registers by name (16 bits). */
-  set(regs: Partial<Record<Reg, number>>) {
-    const c = this.cpu;
-    for (const [k, v0] of Object.entries(regs) as [Reg, number][]) {
-      const v = v0 & 0xFFFF;
-      if (k === 'ip') c.instructionPointer = v;
-      else if (k === 'flags') c.flags = v;
-      else if (k in REG16) c.registers[REG16[k as keyof typeof REG16]] = v;
-      else c.segments[SEG[k as keyof typeof SEG]] = v;
+  set(registerValues: Partial<Record<Register, number>>) {
+    const cpu = this.cpu;
+    for (const [registerName, givenValue] of Object.entries(registerValues) as [Register, number][]) {
+      const value = givenValue & 0xFFFF;
+      if (registerName === 'ip') cpu.instructionPointer = value;
+      else if (registerName === 'flags') cpu.flags = value;
+      else if (registerName in WORD_REGISTERS) cpu.registers[WORD_REGISTERS[registerName as keyof typeof WORD_REGISTERS]] = value;
+      else cpu.segments[SEGMENT_REGISTERS[registerName as keyof typeof SEGMENT_REGISTERS]] = value;
     }
   }
   /** Gives an 8-bit register. */
-  get8(reg: Reg8): number { return this.cpu.get8(R8[reg]); }
+  getByteRegister(registerName: ByteRegister): number { return this.cpu.get8(BYTE_REGISTERS[registerName]); }
   /** Sets an 8-bit register. */
-  set8(reg: Reg8, v: number) { this.cpu.set8(R8[reg], v); }
+  setByteRegister(registerName: ByteRegister, value: number) { this.cpu.set8(BYTE_REGISTERS[registerName], value); }
   /** Sets or clears a flag. */
   setFlag(mask: number, on: boolean) { this.cpu.setFlag(mask, on); }
 
-  /** Reads or writes memory by linear address (r8, r16, w8, w16, read, write). */
-  r8(a: number) { return this.cpu.readByte(a); }
-  r16(a: number) { return this.cpu.readWord(a); }
-  w8(a: number, v: number) { this.cpu.writeByte(a, v); }
-  w16(a: number, v: number) { this.cpu.writeWord(a, v); }
-  read(a: number, n: number): Uint8Array { return this.cpu.memory.slice(a, a + n); }
-  write(a: number, data: ArrayLike<number>) { this.cpu.memory.set(data, a); }
-  /** Gives a zero-terminated string at seg:off (max. `limit` bytes). */
-  asciiz(seg: number, off: number, limit = 256): Uint8Array {
-    const d = this.read(seg * 16 + off, limit);
-    const z = d.indexOf(0);
-    return z < 0 ? d : d.slice(0, z);
+  /** Reads or writes memory by linear address (byte, word, read, write). */
+  readByte(address: number) { return this.cpu.readByte(address); }
+  readWord(address: number) { return this.cpu.readWord(address); }
+  writeByte(address: number, value: number) { this.cpu.writeByte(address, value); }
+  writeWord(address: number, value: number) { this.cpu.writeWord(address, value); }
+  read(address: number, byteCount: number): Uint8Array { return this.cpu.memory.slice(address, address + byteCount); }
+  write(address: number, data: ArrayLike<number>) { this.cpu.memory.set(data, address); }
+  /** Gives a zero-terminated string at segment:offset (at most `limit` bytes). */
+  zeroTerminated(segment: number, offset: number, limit = 256): Uint8Array {
+    const bytes = this.read(segment * 16 + offset, limit);
+    const zeroIndex = bytes.indexOf(0);
+    return zeroIndex < 0 ? bytes : bytes.slice(0, zeroIndex);
   }
-  push(v: number) { this.cpu.push(v); }
+  push(value: number) { this.cpu.push(value); }
 
   // ---- Loading -------------------------------------------------------------------------------
   /** Loads an MZ executable with its PSP and environment, and sets the registers. Gives the first free segment. */
-  loadMz(data: Uint8Array, dosPath: string, args: string, env: Record<string, string>): number {
-    const sig = String.fromCharCode(data[0], data[1]);
-    if (sig !== 'MZ' && sig !== 'ZM') throw new Error('not an MZ executable');
-    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
-    const h = (i: number) => dv.getUint16(2 + i * 2, true);
-    const [cblp, cp, nreloc, hdrPar, minalloc, , ss, sp, , ip, cs, relocOff] = Array.from({ length: 12 }, (_, i) => h(i));
-    const size = (cp - 1) * 512 + (cblp || 512);
-    const image = data.subarray(hdrPar * 16, size);
-    const loadSeg = PSP_SEG + 0x10;
-    this.write(loadSeg * 16, image);
-    for (let i = 0; i < nreloc; i++) {
-      const off = dv.getUint16(relocOff + i * 4, true), seg = dv.getUint16(relocOff + i * 4 + 2, true);
-      const a = (loadSeg + seg) * 16 + off;
-      this.w16(a, this.r16(a) + loadSeg);
+  loadExecutable(data: Uint8Array, dosPath: string, commandTail: string, environment: Record<string, string>): number {
+    const signature = String.fromCharCode(data[0], data[1]);
+    if (signature !== 'MZ' && signature !== 'ZM') throw new Error('not an MZ executable');
+    const headerView = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const headerWord = (wordIndex: number) => headerView.getUint16(2 + wordIndex * 2, true);
+    const [lastPageBytes, pageCount, relocationCount, headerParagraphs, minimumParagraphs, , stackSegment, stackPointer, , entryPointer, codeSegment, relocationTableOffset] = Array.from({ length: 12 }, (_, wordIndex) => headerWord(wordIndex));
+    const size = (pageCount - 1) * 512 + (lastPageBytes || 512);
+    const image = data.subarray(headerParagraphs * 16, size);
+    const loadSegment = PROGRAM_SEGMENT_PREFIX_SEGMENT + 0x10;
+    this.write(loadSegment * 16, image);
+    for (let relocationIndex = 0; relocationIndex < relocationCount; relocationIndex++) {
+      const relocationOffset = headerView.getUint16(relocationTableOffset + relocationIndex * 4, true), relocationSegment = headerView.getUint16(relocationTableOffset + relocationIndex * 4 + 2, true);
+      const address = (loadSegment + relocationSegment) * 16 + relocationOffset;
+      this.writeWord(address, this.readWord(address) + loadSegment);
     }
-    const enc = (s: string) => Array.from(s, ch => ch.charCodeAt(0) & 0xFF);
+    const latin1Bytes = (text: string) => Array.from(text, character => character.charCodeAt(0) & 0xFF);
     const blob: number[] = [];
-    for (const [k, v] of Object.entries(env)) blob.push(...enc(`${k}=${v}`), 0);
-    blob.push(0, 1, 0, ...enc(dosPath), 0);
-    this.write(ENV_SEG * 16, blob);
-    const p = PSP_SEG * 16;
-    this.write(p, [0xCD, 0x20]);
-    this.w16(p + 2, TOP_SEG);
-    this.write(p + 0x18, [1, 1, 1, 0, 2, ...new Array(15).fill(0xFF)]);
-    this.w16(p + 0x2C, ENV_SEG);
-    this.write(p + 0x50, [0xCD, 0x21, 0xCB]);
-    const tail = enc(args ? ' ' + args : '').slice(0, 126);
-    this.w8(p + 0x80, tail.length);
-    this.write(p + 0x81, [...tail, 0x0D]);
-    const endSeg = loadSeg + Math.floor((image.length + 15) / 16) + minalloc;
-    this.set({ cs: loadSeg + cs, ip, ss: loadSeg + ss, sp, ds: PSP_SEG, es: PSP_SEG,
+    for (const [variableName, variableValue] of Object.entries(environment)) blob.push(...latin1Bytes(`${variableName}=${variableValue}`), 0);
+    blob.push(0, 1, 0, ...latin1Bytes(dosPath), 0);
+    this.write(ENVIRONMENT_SEGMENT * 16, blob);
+    const prefixAddress = PROGRAM_SEGMENT_PREFIX_SEGMENT * 16;
+    this.write(prefixAddress, [0xCD, 0x20]);
+    this.writeWord(prefixAddress + 2, TOP_SEGMENT);
+    this.write(prefixAddress + 0x18, [1, 1, 1, 0, 2, ...new Array(15).fill(0xFF)]);
+    this.writeWord(prefixAddress + 0x2C, ENVIRONMENT_SEGMENT);
+    this.write(prefixAddress + 0x50, [0xCD, 0x21, 0xCB]);
+    const tail = latin1Bytes(commandTail ? ' ' + commandTail : '').slice(0, 126);
+    this.writeByte(prefixAddress + 0x80, tail.length);
+    this.write(prefixAddress + 0x81, [...tail, 0x0D]);
+    const endSegment = loadSegment + Math.floor((image.length + 15) / 16) + minimumParagraphs;
+    this.set({ cs: loadSegment + codeSegment, ip: entryPointer, ss: loadSegment + stackSegment, sp: stackPointer, ds: PROGRAM_SEGMENT_PREFIX_SEGMENT, es: PROGRAM_SEGMENT_PREFIX_SEGMENT,
       ax: 0, bx: 0, cx: 0, dx: 0, si: 0, di: 0, bp: 0, flags: 0x0202 });
-    this.log(`loaded image ${image.length} bytes at ${hex(loadSeg)}:0000, entry ${hex(loadSeg + cs)}:${hex(ip)}, ${nreloc} relocs`);
-    return endSeg;
+    this.log(`loaded image ${image.length} bytes at ${hexadecimal(loadSegment)}:0000, entry ${hexadecimal(loadSegment + codeSegment)}:${hexadecimal(entryPointer)}, ${relocationCount} relocs`);
+    return endSegment;
   }
 
   // ---- Interrupts ------------------------------------------------------------------------------
-  /** Gives [segment, offset] of vector n. */
-  vector(n: number): [number, number] { return [this.r16(n * 4 + 2), this.r16(n * 4)]; }
+  /** Gives [segment, offset] of a vector. */
+  vector(vectorNumber: number): [number, number] { return [this.readWord(vectorNumber * 4 + 2), this.readWord(vectorNumber * 4)]; }
 
-  /** Gives true when the program has set vector n. Why: the program's own handler then runs, not the host's. */
-  programOwns(n: number): boolean {
-    const [seg, off] = this.vector(n);
-    return !(seg === BIOS_SEG && off === n * 4);
+  /** Gives true when the program has set a vector. Why: the program's own handler then runs, not the host's. */
+  programOwns(vectorNumber: number): boolean {
+    const [segment, offset] = this.vector(vectorNumber);
+    return !(segment === BIOS_SEGMENT && offset === vectorNumber * 4);
   }
 
-  /** Does what the CPU does for INT n: push FLAGS/CS/IP, clear IF/TF, jump. */
-  enterVector(n: number) {
-    const [seg, off] = this.vector(n);
+  /** Does what the CPU does for `INT` [interrupt]: push `FLAGS`/`CS`/`IP`, clear `IF`/`TF`, jump. */
+  enterVector(vectorNumber: number) {
+    const [segment, offset] = this.vector(vectorNumber);
     this.push(this.flags);
     this.push(this.cs);
     this.push(this.ip);
-    this.set({ flags: this.flags & ~0x0300, cs: seg, ip: off });
+    this.set({ flags: this.flags & ~0x0300, cs: segment, ip: offset });
   }
 
-  /** Runs INT n: the host handler, the program's vector, or a log line. */
-  private onIntr(n: number) {
+  /** Runs an `INT` [interrupt]: the host handler, the program's vector, or a log line. */
+  private onInterrupt(interruptNumber: number) {
     try {
-      const h = this.intHandlers.get(n);
-      if (h && !(n >= 0x20 && this.programOwns(n) && ![0x21, 0x2F, 0x67, 0x33].includes(n))) h(this);
-      else if (this.programOwns(n)) this.enterVector(n);
-      else if (![0x1B, 0x23, 0x24, 0x28, 0x1C, 0x08].includes(n))
-        this.log(`unhandled INT ${hex(n, 2)} AX=${hex(this.ax)} at ${hex(this.cs)}:${hex(this.ip)}`);
-    } catch (e) {
-      if (!(e instanceof Exit)) throw e;
-      this.exitCode = e.code;
+      const handler = this.interruptHandlers.get(interruptNumber);
+      if (handler && !(interruptNumber >= 0x20 && this.programOwns(interruptNumber) && ![0x21, 0x2F, 0x67, 0x33].includes(interruptNumber))) handler(this);
+      else if (this.programOwns(interruptNumber)) this.enterVector(interruptNumber);
+      else if (![0x1B, 0x23, 0x24, 0x28, 0x1C, 0x08].includes(interruptNumber))
+        this.log(`unhandled INT ${hexadecimal(interruptNumber, 2)} AX=${hexadecimal(this.ax)} at ${hexadecimal(this.cs)}:${hexadecimal(this.ip)}`);
+    } catch (error) {
+      if (!(error instanceof Exit)) throw error;
+      this.exitCode = error.code;
       this.cpu.stopRequested = true;
     }
     if (this.waitRequested) this.cpu.stopRequested = true;
   }
 
   /** Queues a hardware interrupt. */
-  raiseIrq(n: number) { if (!this.pendingIrqs.includes(n)) this.pendingIrqs.push(n); }
+  raiseInterruptRequest(requestNumber: number) { if (!this.pendingInterruptRequests.includes(requestNumber)) this.pendingInterruptRequests.push(requestNumber); }
 
-  /** Delivers one queued IRQ when interrupts are on. */
-  deliverIrqs() {
-    if (this.pendingIrqs.length && this.flags & INTERRUPT_FLAG) {
-      const n = this.pendingIrqs.shift()!;
-      if (this.programOwns(n)) this.enterVector(n);
+  /** Delivers one queued interrupt request when interrupts are on. */
+  deliverInterruptRequests() {
+    if (this.pendingInterruptRequests.length && this.flags & INTERRUPT_FLAG) {
+      const requestNumber = this.pendingInterruptRequests.shift()!;
+      if (this.programOwns(requestNumber)) this.enterVector(requestNumber);
     }
   }
 
   /** Runs up to `count` instructions. Throws Exit when the program exits. */
   runSlice(count = 200_000): number {
     this.waitRequested = false;
-    this.deliverIrqs();
-    const n = this.cpu.run(count);
+    this.deliverInterruptRequests();
+    const instructionsRun = this.cpu.run(count);
     if (this.exitCode !== null) throw new Exit(this.exitCode);
-    return n;
+    return instructionsRun;
   }
 }
 
-/** Gives a number as hex with `w` digits. */
-export const hex = (v: number, w = 4) => v.toString(16).padStart(w, '0');
+/** Gives a number as hexadecimal with `digitCount` digits. */
+export const hexadecimal = (value: number, digitCount = 4) => value.toString(16).padStart(digitCount, '0');

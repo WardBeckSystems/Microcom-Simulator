@@ -1,5 +1,6 @@
 /**
- * The whole emulated PC: CPU + BIOS + DOS + COM1/COM2 + LPT1, and one step of the host loop (the body of the main
+ * The whole emulated PC (personal computer): CPU (Central Processing Unit) + BIOS (Basic Input/Output System) + DOS
+ * (Disk Operating System) + the serial ports COM1/COM2 + the printer port LPT1, and one step of the host loop (the body of the main
  * loop of mcomtui/__main__.py).
  *
  * Why a separate file: the assembly of the PC is one job. The page (`main.ts`) and the node tests use it.
@@ -14,12 +15,12 @@ import { CP437 } from '../mc3/core/cp437';
 /** The parts of a PC: the drive, MCOM.EXE, its arguments, the clock, the serial back-ends and the callbacks. */
 export interface PcOptions {
   drive: Drive;
-  exe: Uint8Array;
-  args?: string;
+  executable: Uint8Array;
+  commandArguments?: string;
   clock?: Clock;
   com1?: Backend;
   com2?: Backend;
-  log?: (msg: string) => void;
+  log?: (message: string) => void;
   serialLog?: (line: string) => void;
   printer?: (data: Uint8Array) => void;
   shell?: () => void;
@@ -27,7 +28,7 @@ export interface PcOptions {
 
 /** The emulated PC that runs MCOM.EXE. */
 export class Pc {
-  readonly m: Machine;
+  readonly machine: Machine;
   readonly bios: Bios;
   readonly dos: Dos;
   readonly uarts: Uart[];
@@ -35,24 +36,24 @@ export class Pc {
   exitCode: number | null = null;
 
   /** Assembles the PC and loads MCOM.EXE from C:\MICROCOM. */
-  constructor(o: PcOptions) {
-    const clock = o.clock ?? realClock;
-    const log = o.log ?? (() => {});
-    this.m = new Machine(log, clock);
-    const printer = { write: o.printer ?? (() => {}) };
-    o.drive.cwd = 'MICROCOM';
-    this.dos = new Dos(this.m, o.drive, log, printer, o.shell ?? (() => {}));
-    this.bios = new Bios(this.m, log, printer);
-    this.traffic = new TrafficLog(clock, o.serialLog ?? (() => {}));
+  constructor(options: PcOptions) {
+    const clock = options.clock ?? realClock;
+    const log = options.log ?? (() => {});
+    this.machine = new Machine(log, clock);
+    const printer = { write: options.printer ?? (() => {}) };
+    options.drive.currentDirectory = 'MICROCOM';
+    this.dos = new Dos(this.machine, options.drive, log, printer, options.shell ?? (() => {}));
+    this.bios = new Bios(this.machine, log, printer);
+    this.traffic = new TrafficLog(clock, options.serialLog ?? (() => {}));
     this.uarts = [
-      new Uart(this.m, 0x3F8, 0x0C, o.com1 ?? nullBackend(), this.traffic, 'COM1'),
-      new Uart(this.m, 0x2F8, 0x0B, o.com2 ?? nullBackend(), this.traffic, 'COM2'),
+      new Uart(this.machine, 0x3F8, 0x0C, options.com1 ?? nullBackend(), this.traffic, 'COM1'),
+      new Uart(this.machine, 0x2F8, 0x0B, options.com2 ?? nullBackend(), this.traffic, 'COM2'),
     ];
-    this.m.intHandlers.set(0x14, mm => {
-      if (mm.dx < this.uarts.length) this.uarts[mm.dx].bios(mm);
-      else mm.set({ ax: 0x8000 });
+    this.machine.interruptHandlers.set(0x14, caller => {
+      if (caller.dx < this.uarts.length) this.uarts[caller.dx].serialInterrupt(caller);
+      else caller.set({ ax: 0x8000 });
     });
-    this.m.loadMz(o.exe, 'C:\\MICROCOM\\MCOM.EXE', o.args ?? '',
+    this.machine.loadExecutable(options.executable, 'C:\\MICROCOM\\MCOM.EXE', options.commandArguments ?? '',
       { COMSPEC: 'C:\\COMMAND.COM', PATH: 'C:\\;C:\\MICROCOM', PROMPT: '$p$g' });
   }
 
@@ -61,34 +62,34 @@ export class Pc {
   step(count = 200_000): boolean {
     if (this.exitCode !== null) return false;
     try {
-      this.m.runSlice(count);
-    } catch (e) {
-      if (e instanceof Exit) { this.exitCode = e.code; this.traffic.flush(); return false; }
-      throw e;
+      this.machine.runSlice(count);
+    } catch (error) {
+      if (error instanceof Exit) { this.exitCode = error.code; this.traffic.flush(); return false; }
+      throw error;
     }
-    for (let i = 0; i < Math.min(this.bios.tick(), 1); i++) {
-      for (const n of [0x08, 0x1C]) {
-        if (this.m.programOwns(n)) { this.m.raiseIrq(n); break; }
+    for (let tickIndex = 0; tickIndex < Math.min(this.bios.tick(), 1); tickIndex++) {
+      for (const vectorNumber of [0x08, 0x1C]) {
+        if (this.machine.programOwns(vectorNumber)) { this.machine.raiseInterruptRequest(vectorNumber); break; }
       }
     }
-    for (const u of this.uarts) u.poll();
+    for (const uart of this.uarts) uart.poll();
     return true;
   }
 
   /** True when the program waits for a key (the host can sleep). */
-  get waiting() { return this.m.waitRequested; }
+  get waiting() { return this.machine.waitRequested; }
 
   /** Gives the 4000 bytes of the text screen (character, attribute). */
-  vram(): Uint8Array { return this.m.read(VRAM, 4000); }
+  vram(): Uint8Array { return this.machine.read(VRAM, 4000); }
 
   /** Gives the screen as 25 lines of text. Why: the tests read the screen. */
   screenText(): string {
-    const v = this.vram();
+    const screenBytes = this.vram();
     const rows: string[] = [];
-    for (let r = 0; r < 25; r++) {
-      let s = '';
-      for (let c = 0; c < 80; c++) s += CP437[v[(r * 80 + c) * 2]];
-      rows.push(s.trimEnd());
+    for (let row = 0; row < 25; row++) {
+      let line = '';
+      for (let column = 0; column < 80; column++) line += CP437[screenBytes[(row * 80 + column) * 2]];
+      rows.push(line.trimEnd());
     }
     return rows.join('\n');
   }

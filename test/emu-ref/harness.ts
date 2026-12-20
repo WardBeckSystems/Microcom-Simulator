@@ -93,15 +93,15 @@ export function runTs(spec: Spec): RunResult {
   const be: Backend = com1.startsWith('sim')
     ? new MatrixSim(clock, com1.slice(4), l => matrix.push(l)) : nullBackend();
   const exe = drive.readFile('MICROCOM\\MCOM.EXE')!;
-  const pc = new Pc({ drive, exe, clock, com1: be, args: spec.args, serialLog: l => serial.push(l) });
+  const pc = new Pc({ drive, executable: exe, clock, com1: be, commandArguments: spec.args, serialLog: l => serial.push(l) });
 
   const N = spec.trace ?? 0;
   const trace = new Uint16Array(N * 14);
   let n = 0;
   if (N) {
-    pc.m.cpu.onStep = () => {
-      if (n >= N) { pc.m.cpu.onStep = null; return; }
-      REGS.forEach((r, i) => { trace[n * 14 + i] = pc.m.get(r); });
+    pc.machine.cpu.onStep = () => {
+      if (n >= N) { pc.machine.cpu.onStep = null; return; }
+      REGS.forEach((r, i) => { trace[n * 14 + i] = pc.machine.get(r); });
       n++;
     };
   }
@@ -110,7 +110,7 @@ export function runTs(spec: Spec): RunResult {
   const runFor = spec.run_for ?? 1;
   let nextKeyAt = T0, deadline: number | null = null, slices = 0;
   const sliceRegs: number[] = [];
-  const m = pc.m, runSlice = m.runSlice.bind(m);
+  const m = pc.machine, runSlice = m.runSlice.bind(m);
   m.runSlice = count => {
     try { return runSlice(count); } finally { for (const r of REGS) sliceRegs.push(m.get(r)); }
   };
@@ -129,7 +129,7 @@ export function runTs(spec: Spec): RunResult {
   }
   pc.traffic.flush();
   return {
-    trace: trace.subarray(0, n * 14), sliceRegs: Uint16Array.from(sliceRegs), instructions: pc.m.cpu.instructionCount, vram: pc.vram(), screen: pc.screenText(), serial, matrix,
+    trace: trace.subarray(0, n * 14), sliceRegs: Uint16Array.from(sliceRegs), instructions: pc.machine.cpu.instructionCount, vram: pc.vram(), screen: pc.screenText(), serial, matrix,
     slices, exit: pc.exitCode, files: drive.list().map(([p]) => p).sort(),
   };
 }
