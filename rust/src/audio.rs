@@ -249,6 +249,55 @@ pub fn publish(want: &Want) {
     }
 }
 
+/// Gives the signal path of an intercom output flow (wbs_plugin::path) from the plan that the mix thread runs now.
+///
+/// Why (user, 2026-12-19): "contract that all modules and DSP use the SDP addition mechanism to show flow and
+/// construction of flow. A mix and a sub and a sub group should update the sdp and the signalling as things are added
+/// and taken from the busses." The AES67 transmitters re-read the path and re-announce the SDP when it changes, so a
+/// hop read from the live plan is the signalling. `hop_in` does the work on a plan; the tests give their own.
+pub fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
+    // Why the test first: the signal map asks each lookup for every flow of the Tap. Every output starts with
+    // wbs-microcom- (the mic flows wbs-microcom-rx- are not written here).
+    if !flow.starts_with("wbs-microcom-") || flow.starts_with("wbs-microcom-rx-") {
+        return None;
+    }
+    let plan = lock(plan_slot()).clone();
+    hop_in(&plan, flow)
+}
+
+/// Gives the hop of output flow `flow` from `plan`: each source flow that is summed into it now (an open flow) as an
+/// input, then one step that names the group and each talker with its gain; a routed talker with no flow yet is named
+/// as waiting. Idle when no talker's flow is open (the output carries silence by design). None when the plan does not
+/// write `flow` (no route feeds that port: the flow is closed).
+///
+/// Why: `hop` gives it the plan now. The tests give their own plan, so a talker joining and leaving shows in the hop.
+pub fn hop_in(plan: &Plan, flow: &str) -> Option<wbs_plugin::path::Hop> {
+    use wbs_plugin::path::Hop;
+    let out = plan.outs.iter().find(|o| o.flow.flow_id == flow)?;
+    let mut h = Hop::new();
+    let (mut talk, mut wait) = (Vec::new(), Vec::new());
+    for &(i, g) in &out.sources {
+        let s = &plan.srcs[i];
+        let db = if g > 0.0 { format!("{:+.1} dB", 20.0 * g.log10()) } else { "off".to_string() };
+        if s.rd.is_some() {
+            h = h.flow(s.flow_id.clone());
+            talk.push(format!("port {} ({} ch {}) at {db}", s.gid, s.flow_id, s.ch + 1));
+        } else {
+            wait.push(format!("port {} ({})", s.gid, if s.flow_id.is_empty() { "no sweep found" } else { &s.flow_id }));
+        }
+    }
+    let name = if out.flow.label.is_empty() { format!("port {}", out.gid) } else { out.flow.label.clone() };
+    let mut what = match talk.len() {
+        0 => format!("{name}: intercom mix of no talker (silence)"),
+        n => format!("{name}: intercom mix of {n} talker{}: {}", if n == 1 { "" } else { "s" }, talk.join(" + ")),
+    };
+    if !wait.is_empty() {
+        what.push_str(&format!("; routed, no audio yet: {}", wait.join(", ")));
+    }
+    let h = h.step(what);
+    Some(if talk.is_empty() { h.idle() } else { h })
+}
+
 /// Asks the Tap's Bit Spitter for the flow that plays SWEEP DN (GET /api/bitspitters, through the plugin registry:
 /// another rack's process answers it in racks mode). Why: the Bit Spitter is another plugin; no import.
 fn sweep_from_tap() -> Option<(String, usize)> {
@@ -360,6 +409,51 @@ mod tests {
         assert_eq!(made, vec![2]);
         let none = build(&Want { dests: vec![], swept: vec![33, 34] }, Some(&sweep), |_| None, |_, _| unreachable!());
         assert!(none.srcs.is_empty() && none.outs.is_empty(), "no route: no flow, no reader");
+    }
+
+    /// Gives a plan for `want` whose flows `open` lists are open (a reader on a temp flow), outputs not on disk.
+    /// Why: the hop tests build the plan as the ticker does, from a want.
+    fn plan_of(base: &str, want: &Want, open: &[i64]) -> Plan {
+        build(want, None, |id| open.iter().any(|g| rx_id(*g) == id).then(|| Reader::Own(flow(base, id))), |g, label| {
+            Arc::new(MxlFlow::new("/nonexistent-wbs-test", "dom", &out_id(g), label, RATE, 1, 480, 256, "test"))
+        })
+    }
+
+    #[test]
+    fn the_hop_follows_talkers_joining_and_leaving_the_group() {
+        let base = std::env::temp_dir().join(format!("wbs-microcom-hop-{}", std::process::id())).to_string_lossy().into_owned();
+        let _ = std::fs::remove_dir_all(&base);
+        let one = Want { dests: vec![(2, "MICROCOM PROD01 PNL02".into(), vec![(1, 1.0)])], swept: vec![] };
+        let h = hop_in(&plan_of(&base, &one, &[1, 3]), &out_id(2)).expect("the group is written");
+        assert_eq!(h.inputs, vec![wbs_plugin::path::Input::Flow(rx_id(1))]);
+        assert!(!h.idle);
+        // A second talker joins the group: its flow is an input, the step names both.
+        let two = Want { dests: vec![(2, "MICROCOM PROD01 PNL02".into(), vec![(1, 1.0), (3, 0.5)])], swept: vec![] };
+        let h = hop_in(&plan_of(&base, &two, &[1, 3]), &out_id(2)).unwrap();
+        assert_eq!(h.inputs, vec![wbs_plugin::path::Input::Flow(rx_id(1)), wbs_plugin::path::Input::Flow(rx_id(3))]);
+        assert_eq!(h.steps, vec!["MICROCOM PROD01 PNL02: intercom mix of 2 talkers: port 1 (wbs-microcom-rx-1 ch 1) at +0.0 dB + port 3 (wbs-microcom-rx-3 ch 1) at -6.0 dB".to_string()]);
+        // The first leaves: it is gone from the hop.
+        let left = Want { dests: vec![(2, "MICROCOM PROD01 PNL02".into(), vec![(3, 0.5)])], swept: vec![] };
+        let h = hop_in(&plan_of(&base, &left, &[1, 3]), &out_id(2)).unwrap();
+        assert_eq!(h.inputs, vec![wbs_plugin::path::Input::Flow(rx_id(3))]);
+        assert!(!h.steps[0].contains("port 1 "));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_group_with_no_talker_is_idle_and_an_unrouted_port_has_no_hop() {
+        let base = std::env::temp_dir().join(format!("wbs-microcom-hop-idle-{}", std::process::id())).to_string_lossy().into_owned();
+        let _ = std::fs::remove_dir_all(&base);
+        // Routed, but no mic flow yet: nothing summed, idle, the talker named as waiting.
+        let want = Want { dests: vec![(2, "MICROCOM PROD01 PNL02".into(), vec![(1, 1.0)])], swept: vec![] };
+        let h = hop_in(&plan_of(&base, &want, &[]), &out_id(2)).unwrap();
+        assert!(h.idle && h.inputs.is_empty());
+        assert_eq!(h.steps, vec!["MICROCOM PROD01 PNL02: intercom mix of no talker (silence); routed, no audio yet: port 1 (wbs-microcom-rx-1)".to_string()]);
+        // No member at all: the plan does not write the flow, so no hop (the flow is closed); other flows: None.
+        let none = plan_of(&base, &Want::default(), &[]);
+        assert!(hop_in(&none, &out_id(2)).is_none());
+        assert!(hop("wbs-faders-ins-1").is_none() && hop(&rx_id(1)).is_none());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

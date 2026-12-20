@@ -85,7 +85,9 @@ impl Plugin for Microcom {
     }
 }
 
-/// Plugs the MicroCOM matrix engine into the host. Why: the Tap host calls this at start to add /api/microcom.
+/// Plugs the MicroCOM matrix engine into the host, and its intercom output flows into the signal paths.
+/// Why: the Tap host calls this at start to add /api/microcom; the AES67 SDPs and the signal map read the hops.
 pub fn plug() {
     wbs_plugin::register(&Microcom);
+    wbs_plugin::path::provide(crate::audio::hop);
 }
