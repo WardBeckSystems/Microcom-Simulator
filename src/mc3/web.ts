@@ -15,32 +15,32 @@ const canvas = document.getElementById('screen') as HTMLCanvasElement;
 /** The hint line under the screen. Why: it tells the user to click the screen, or which keys replace F1 … F10. */
 const hint = document.getElementById('hint') as HTMLElement;
 
-/** The URL parameters (?prod=, ?ws=). Why: a link can open a production or an engine. */
+/** The URL (Uniform Resource Locator) parameters (`?prod=`, `?ws=`). Why: a link can open a production or an engine. */
 const params = new URLSearchParams(location.search);
 /** The production of the last visit (localStorage 'mc3.prod'). Why: the page opens where the user stopped. */
 const stored = (() => { try { return localStorage.getItem('mc3.prod'); } catch { return null; } })();
-/** The first production (0-based): ?prod=, else the last visit, else 1. Why: the App starts with it. */
-const prod = Number(params.get('prod') ?? stored ?? '1') - 1;
-/** The URL of the engine: ?ws=, else /ws on this host. Why: the App connects to it. */
-const wsUrl = params.get('ws') ?? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`;
+/** The first production (0-based): `?prod=`, else the last visit, else 1. Why: the App starts with it. */
+const production = Number(params.get('prod') ?? stored ?? '1') - 1;
+/** The URL of the engine: `?ws=`, else /ws on this host. Why: the App connects to it. */
+const webSocketAddress = params.get('ws') ?? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`;
 
 /** The audio context of the beep, made at the first beep. Why: browsers allow audio only after a user action. */
 let audio: AudioContext | null = null;
 /**
- * Plays the PC speaker beep: a square wave at 1193180/5000 Hz (approx. 239 Hz) for 110 ms. Why: the Host beep of the
+ * Plays the PC speaker beep: a square wave at 1193180/5000 hertz (about 239 hertz) for 110 milliseconds. Why: the Host beep of the
  * App.
  */
 function beep() {
   try {
     audio ??= new AudioContext();
-    const o = audio.createOscillator();
+    const oscillator = audio.createOscillator();
     const gain = audio.createGain();
-    o.type = 'square';
-    o.frequency.value = 1193180 / 5000;
+    oscillator.type = 'square';
+    oscillator.frequency.value = 1193180 / 5000;
     gain.gain.value = 0.05;
-    o.connect(gain).connect(audio.destination);
-    o.start();
-    o.stop(audio.currentTime + 0.11);
+    oscillator.connect(gain).connect(audio.destination);
+    oscillator.start();
+    oscillator.stop(audio.currentTime + 0.11);
   } catch { /* No audio. */ }
 }
 
@@ -49,14 +49,14 @@ function beep() {
  * App.
  */
 function download(name: string, text: string): string {
-  const bytes = Uint8Array.from(text, ch => ch.charCodeAt(0) & 0xff);
+  const bytes = Uint8Array.from(text, character => character.charCodeAt(0) & 0xff);
   const url = URL.createObjectURL(new Blob([bytes], { type: 'text/plain' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
   return `${name} (download)`;
 }
@@ -66,19 +66,19 @@ function download(name: string, text: string): string {
  * each page.
  */
 const app = new App({
-  url: wsUrl,
-  factory: u => openSocket(u) as never,
+  url: webSocketAddress,
+  factory: address => openSocket(address) as never,
   server: location.host || 'engine',
-  production: Number.isFinite(prod) ? prod : 0,
+  production: Number.isFinite(production) ? production : 0,
   host: {
     beep,
     print: download,
     quit: () => {
-      const s = app.runtime.screen;
-      s.fill(0, 0, 24, 79, 0x07);
-      s.put(0, 0, 0x07, 'MicroCOM III terminated.');
-      s.put(2, 0, 0x07, 'Press any key to restart.');
-      s.setCursor(3, 0, true);
+      const screen = app.runtime.screen;
+      screen.fill(0, 0, 24, 79, 0x07);
+      screen.put(0, 0, 0x07, 'MicroCOM III terminated.');
+      screen.put(2, 0, 0x07, 'Press any key to restart.');
+      screen.setCursor(3, 0, true);
       addEventListener('keydown', () => location.reload(), { once: true });
     },
   },
@@ -91,35 +91,35 @@ const renderer = new CanvasRenderer(canvas, app.runtime.screen);
 const fit = () => renderer.resize(window.innerWidth - 16, window.innerHeight - 40);
 addEventListener('resize', fit);
 fit();
-// A real VGA font can arrive after the first draw.
+// A real VGA (Video Graphics Array) font can arrive after the first draw.
 void document.fonts?.ready.then(() => fit());
 
 // Keep the active production for the next visit.
-let lastProd = app.workspace.current;
+let lastProduction = app.workspace.current;
 app.runtime.screen.onChange(() => {
-  if (app.workspace.current !== lastProd) {
-    lastProd = app.workspace.current;
-    try { localStorage.setItem('mc3.prod', String(lastProd + 1)); } catch { /* Private mode. */ }
+  if (app.workspace.current !== lastProduction) {
+    lastProduction = app.workspace.current;
+    try { localStorage.setItem('mc3.prod', String(lastProduction + 1)); } catch { /* Private mode. */ }
   }
 });
 
 // ---- The keyboard --------------------------------------------------------------------------------
-canvas.addEventListener('keydown', e => {
-  const k = keyOf(e);
-  if (k === null) return;
-  e.preventDefault();
-  e.stopPropagation();
-  app.runtime.push(k);
+canvas.addEventListener('keydown', error => {
+  const key = keyOf(error);
+  if (key === null) return;
+  error.preventDefault();
+  error.stopPropagation();
+  app.runtime.push(key);
 });
-canvas.addEventListener('paste', e => {
-  const t = e.clipboardData?.getData('text') ?? '';
-  e.preventDefault();
-  const seg = new Intl.Segmenter('en', { granularity: 'grapheme' });
-  for (const s of seg.segment(t.replace(/[\r\n]+/g, ''))) app.runtime.push(s.segment);
+canvas.addEventListener('paste', error => {
+  const text = error.clipboardData?.getData('text') ?? '';
+  error.preventDefault();
+  const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
+  for (const grapheme of segmenter.segment(text.replace(/[\r\n]+/g, ''))) app.runtime.push(grapheme.segment);
 });
 // While the screen has the focus, stop the browser actions of F1 (help), F5 (reload) and the other function keys.
-addEventListener('keydown', e => { if (document.activeElement === canvas && /^F\d+$/.test(e.key)) e.preventDefault(); });
-addEventListener('help', e => e.preventDefault());
+addEventListener('keydown', error => { if (document.activeElement === canvas && /^F\d+$/.test(error.key)) error.preventDefault(); });
+addEventListener('help', error => error.preventDefault());
 
 /** Shows the hint for the focus state. Why: the user must click the screen to type. */
 const focusHint = () => { hint.textContent = document.activeElement === canvas ? 'Alt+1..Alt+0 = F1..F10   Shift+F6/F7   Ctrl+Enter' : 'Click the screen to type'; };

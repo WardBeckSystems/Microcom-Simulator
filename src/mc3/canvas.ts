@@ -12,7 +12,7 @@ import { CGA } from './core/cp437';
 import { COLUMNS, ROWS, type Screen } from './core/screen';
 
 /**
- * The font stack of the cells: VGA fonts first, then system monospace fonts. Why: the screen looks like the DOS
+ * The font stack of the cells: VGA (Video Graphics Array) fonts first, then system monospace fonts. Why: the screen looks like the DOS
  * original when a VGA font is installed.
  */
 export const FONT_STACK = '"Perfect DOS VGA 437", "Px437 IBM VGA8", "Px437 IBM VGA 9x16", ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace';
@@ -24,60 +24,60 @@ export const FONT_STACK = '"Perfect DOS VGA 437", "Px437 IBM VGA8", "Px437 IBM V
  */
 export class CanvasRenderer {
   readonly canvas: HTMLCanvasElement;
-  private g: CanvasRenderingContext2D;
+  private drawing: CanvasRenderingContext2D;
   private screen: Screen;
-  private cw = 9;
-  private chh = 16;
-  private prev: string[] = [];
+  private cellWidth = 9;
+  private cellHeight = 16;
+  private previous: string[] = [];
   private blinkOn = true;
   private lastCursor: [number, number] | null = null;
-  private raf = 0;
+  private animationFrame = 0;
 
   /**
-   * Connects to the screen's changes and starts the cursor blink (266 ms). Why: the renderer draws on each change.
+   * Connects to the screen's changes and starts the cursor blink (266 milliseconds). Why: the renderer draws on each change.
    */
   constructor(canvas: HTMLCanvasElement, screen: Screen) {
     this.canvas = canvas;
     this.screen = screen;
-    this.g = canvas.getContext('2d', { alpha: false })!;
+    this.drawing = canvas.getContext('2d', { alpha: false })!;
     screen.onChange(() => this.schedule());
     setInterval(() => { this.blinkOn = !this.blinkOn; this.drawCursor(); }, 266);
   }
 
-  /** Fits the screen into (w, h) CSS pixels. Why: web.ts calls it when the window changes size. */
-  resize(w: number, h: number) {
-    const dpr = window.devicePixelRatio || 1;
-    const s = Math.max(0.5, Math.min(w / 720, h / 400));
-    this.cw = Math.max(5, Math.floor(9 * s * dpr));
-    this.chh = Math.max(9, Math.floor(16 * s * dpr));
-    this.canvas.width = this.cw * COLUMNS;
-    this.canvas.height = this.chh * ROWS;
-    this.canvas.style.width = `${(this.cw * COLUMNS) / dpr}px`;
-    this.canvas.style.height = `${(this.chh * ROWS) / dpr}px`;
-    this.prev = [];
+  /** Fits the screen into (width, height) CSS (Cascading Style Sheets) pixels. Why: web.ts calls it when the window changes size. */
+  resize(width: number, height: number) {
+    const devicePixelRatio = window.devicePixelRatio || 1;
+    const scale = Math.max(0.5, Math.min(width / 720, height / 400));
+    this.cellWidth = Math.max(5, Math.floor(9 * scale * devicePixelRatio));
+    this.cellHeight = Math.max(9, Math.floor(16 * scale * devicePixelRatio));
+    this.canvas.width = this.cellWidth * COLUMNS;
+    this.canvas.height = this.cellHeight * ROWS;
+    this.canvas.style.width = `${(this.cellWidth * COLUMNS) / devicePixelRatio}px`;
+    this.canvas.style.height = `${(this.cellHeight * ROWS) / devicePixelRatio}px`;
+    this.previous = [];
     this.draw();
   }
 
   /** Asks for one draw in the next animation frame. Why: many changes in one frame give one draw. */
   schedule() {
-    if (this.raf) return;
-    this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); });
+    if (this.animationFrame) return;
+    this.animationFrame = requestAnimationFrame(() => { this.animationFrame = 0; this.draw(); });
   }
 
   /** Draws each cell that changed, then the cursor. Why: `schedule` and `resize` call it. */
   draw() {
-    const s = this.screen;
-    const g = this.g;
-    g.textBaseline = 'middle';
-    g.textAlign = 'center';
-    g.font = `${Math.round(this.chh * 0.82)}px ${FONT_STACK}`;
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLUMNS; c++) {
-        const i = r * COLUMNS + c;
-        const sig = s.characters[i] + s.attributes[i];
-        if (this.prev[i] === sig) continue;
-        this.prev[i] = sig;
-        this.cell(r, c, s.characters[i], s.attributes[i]);
+    const screen = this.screen;
+    const drawing = this.drawing;
+    drawing.textBaseline = 'middle';
+    drawing.textAlign = 'center';
+    drawing.font = `${Math.round(this.cellHeight * 0.82)}px ${FONT_STACK}`;
+    for (let row = 0; row < ROWS; row++) {
+      for (let column = 0; column < COLUMNS; column++) {
+        const index = row * COLUMNS + column;
+        const signature = screen.characters[index] + screen.attributes[index];
+        if (this.previous[index] === signature) continue;
+        this.previous[index] = signature;
+        this.cell(row, column, screen.characters[index], screen.attributes[index]);
       }
     }
     this.drawCursor();
@@ -87,54 +87,54 @@ export class CanvasRenderer {
    * Draws one cell: the background, then a block, a box-drawing glyph or the text. Why: each kind of glyph has its
    * own drawing.
    */
-  private cell(r: number, c: number, ch: string, at: number) {
-    const g = this.g;
-    const x = c * this.cw;
-    const y = r * this.chh;
-    const fg = CGA[at & 0x0f];
-    const bg = CGA[(at >> 4) & 0x0f];
-    g.fillStyle = bg;
-    g.fillRect(x, y, this.cw, this.chh);
-    if (ch === ' ' || ch === ' ') return;
-    g.fillStyle = fg;
-    if (this.block(ch, x, y, fg, bg)) return;
-    const a = arms(ch);
-    if (a) { this.box(a, x, y, bg); return; }
-    g.save();
-    g.beginPath();
-    g.rect(x, y, this.cw, this.chh);
-    g.clip();
-    g.fillText(ch, x + this.cw / 2, y + this.chh / 2 + this.chh * 0.04);
-    g.restore();
+  private cell(row: number, column: number, character: string, at: number) {
+    const drawing = this.drawing;
+    const left = column * this.cellWidth;
+    const top = row * this.cellHeight;
+    const foreground = CGA[at & 0x0f];
+    const background = CGA[(at >> 4) & 0x0f];
+    drawing.fillStyle = background;
+    drawing.fillRect(left, top, this.cellWidth, this.cellHeight);
+    if (character === ' ' || character === ' ') return;
+    drawing.fillStyle = foreground;
+    if (this.block(character, left, top, foreground, background)) return;
+    const lineArms = arms(character);
+    if (lineArms) { this.box(lineArms, left, top, background); return; }
+    drawing.save();
+    drawing.beginPath();
+    drawing.rect(left, top, this.cellWidth, this.cellHeight);
+    drawing.clip();
+    drawing.fillText(character, left + this.cellWidth / 2, top + this.cellHeight / 2 + this.cellHeight * 0.04);
+    drawing.restore();
   }
 
   /**
    * Draws the block and shade characters as rectangles. Gives false for other characters. Why: font glyphs leave
    * gaps between cells.
    */
-  private block(ch: string, x: number, y: number, fg: string, bg: string): boolean {
-    const g = this.g;
-    const { cw, chh } = this;
-    const hh = Math.floor(chh / 2);
-    const hw = Math.floor(cw / 2);
-    switch (ch) {
-      case '█': g.fillRect(x, y, cw, chh); return true;
-      case '▀': g.fillRect(x, y, cw, hh); return true;
-      case '▄': g.fillRect(x, y + hh, cw, chh - hh); return true;
-      case '▌': g.fillRect(x, y, hw, chh); return true;
-      case '▐': g.fillRect(x + hw, y, cw - hw, chh); return true;
+  private block(character: string, left: number, top: number, foreground: string, background: string): boolean {
+    const drawing = this.drawing;
+    const { cellWidth, cellHeight } = this;
+    const halfHeight = Math.floor(cellHeight / 2);
+    const halfWidth = Math.floor(cellWidth / 2);
+    switch (character) {
+      case '█': drawing.fillRect(left, top, cellWidth, cellHeight); return true;
+      case '▀': drawing.fillRect(left, top, cellWidth, halfHeight); return true;
+      case '▄': drawing.fillRect(left, top + halfHeight, cellWidth, cellHeight - halfHeight); return true;
+      case '▌': drawing.fillRect(left, top, halfWidth, cellHeight); return true;
+      case '▐': drawing.fillRect(left + halfWidth, top, cellWidth - halfWidth, cellHeight); return true;
       case '░': case '▒': case '▓': {
         // An ordered dither, as in the shade glyphs of the VGA font.
-        const p = ch === '░' ? 0.25 : ch === '▒' ? 0.5 : 0.75;
-        g.fillStyle = bg;
-        g.fillRect(x, y, cw, chh);
-        g.fillStyle = fg;
-        const step = Math.max(1, Math.round(cw / 9));
-        for (let yy = 0; yy < chh; yy += step) {
-          for (let xx = 0; xx < cw; xx += step) {
-            const k = ((xx / step) & 1) + 2 * ((yy / step) & 1);
-            const on = p === 0.5 ? (k === 0 || k === 3) : p === 0.25 ? k === 0 : k !== 3;
-            if (on) g.fillRect(x + xx, y + yy, step, step);
+        const production = character === '░' ? 0.25 : character === '▒' ? 0.5 : 0.75;
+        drawing.fillStyle = background;
+        drawing.fillRect(left, top, cellWidth, cellHeight);
+        drawing.fillStyle = foreground;
+        const step = Math.max(1, Math.round(cellWidth / 9));
+        for (let lineTop = 0; lineTop < cellHeight; lineTop += step) {
+          for (let xx = 0; xx < cellWidth; xx += step) {
+            const key = ((xx / step) & 1) + 2 * ((lineTop / step) & 1);
+            const on = production === 0.5 ? (key === 0 || key === 3) : production === 0.25 ? key === 0 : key !== 3;
+            if (on) drawing.fillRect(left + xx, top + lineTop, step, step);
           }
         }
         return true;
@@ -147,54 +147,54 @@ export class CanvasRenderer {
    * Draws a box-drawing glyph from its arms [up, down, left, right] (1 single, 2 double). Why: lines must join
    * between cells in each font.
    */
-  private box(a: readonly number[], x: number, y: number, bg: string) {
-    const g = this.g;
-    const { cw, chh } = this;
-    const t = Math.max(1, Math.round(chh / 16));
-    const cx = x + Math.floor(cw / 2) - Math.floor(t / 2);
-    const cy = y + Math.floor(chh / 2) - Math.floor(t / 2);
-    const off = t + Math.max(1, Math.round(t * 0.75));      // The centre of each double stroke, from the axis.
-    const D = off + Math.ceil(t / 2);                        // The outer half-width of a double pair.
-    const gp = off - Math.floor(t / 2);                      // The half-width of the gap between the strokes.
-    const [u, d, l, r] = a;
-    const vDouble = u === 2 || d === 2;
-    const hDouble = l === 2 || r === 2;
-    const mid = (v: number) => v + t / 2;
-    const fgStyle = g.fillStyle;
+  private box(lineArms: readonly number[], left: number, top: number, background: string) {
+    const drawing = this.drawing;
+    const { cellWidth, cellHeight } = this;
+    const thickness = Math.max(1, Math.round(cellHeight / 16));
+    const cx = left + Math.floor(cellWidth / 2) - Math.floor(thickness / 2);
+    const centreTop = top + Math.floor(cellHeight / 2) - Math.floor(thickness / 2);
+    const off = thickness + Math.max(1, Math.round(thickness * 0.75));      // The centre of each double stroke, from the axis.
+    const doubleHalfWidth = off + Math.ceil(thickness / 2);                        // The outer half-width of a double pair.
+    const gp = off - Math.floor(thickness / 2);                      // The half-width of the gap between the strokes.
+    const [up, down, leftArm, rightArm] = lineArms;
+    const verticalDouble = up === 2 || down === 2;
+    const horizontalDouble = leftArm === 2 || rightArm === 2;
+    const mid = (position: number) => position + thickness / 2;
+    const foregroundStyle = drawing.fillStyle;
     // 1) Draw thick bands for the double arms.
-    const band = (half: number, extH: number, extV: number) => {
-      if (l === 2) g.fillRect(x, mid(cy) - half, mid(cx) + extH - x, 2 * half);
-      if (r === 2) g.fillRect(mid(cx) - extH, mid(cy) - half, x + cw - (mid(cx) - extH), 2 * half);
-      if (u === 2) g.fillRect(mid(cx) - half, y, 2 * half, mid(cy) + extV - y);
-      if (d === 2) g.fillRect(mid(cx) - half, mid(cy) - extV, 2 * half, y + chh - (mid(cy) - extV));
+    const band = (half: number, horizontalExtent: number, verticalExtent: number) => {
+      if (leftArm === 2) drawing.fillRect(left, mid(centreTop) - half, mid(cx) + horizontalExtent - left, 2 * half);
+      if (rightArm === 2) drawing.fillRect(mid(cx) - horizontalExtent, mid(centreTop) - half, left + cellWidth - (mid(cx) - horizontalExtent), 2 * half);
+      if (up === 2) drawing.fillRect(mid(cx) - half, top, 2 * half, mid(centreTop) + verticalExtent - top);
+      if (down === 2) drawing.fillRect(mid(cx) - half, mid(centreTop) - verticalExtent, 2 * half, top + cellHeight - (mid(centreTop) - verticalExtent));
     };
-    const extH = vDouble ? D : t / 2;
-    const extV = hDouble ? D : t / 2;
-    band(D, extH, extV);
+    const horizontalExtent = verticalDouble ? doubleHalfWidth : thickness / 2;
+    const verticalExtent = horizontalDouble ? doubleHalfWidth : thickness / 2;
+    band(doubleHalfWidth, horizontalExtent, verticalExtent);
     // 2) Remove the centre of the bands.
-    g.fillStyle = bg;
-    band(gp, vDouble ? gp : t / 2, hDouble ? gp : t / 2);
-    g.fillStyle = fgStyle;
+    drawing.fillStyle = background;
+    band(gp, verticalDouble ? gp : thickness / 2, horizontalDouble ? gp : thickness / 2);
+    drawing.fillStyle = foregroundStyle;
     // 3) Draw the single arms.
-    const hThrough = l === 2 && r === 2;
-    const vThrough = u === 2 && d === 2;
+    const horizontalThrough = leftArm === 2 && rightArm === 2;
+    const verticalThrough = up === 2 && down === 2;
     // A single arm that meets a double line stops at the near stroke when the double line goes through (╢ ╤).
     // Else it goes to the far stroke (╖ ╕). With no double line, it overlaps the centre (┌ ┼).
-    if (l === 1 && r === 1) g.fillRect(x, cy, cw, t);
-    else if (l === 1) {
-      const end = vDouble ? (vThrough ? mid(cx) - gp : mid(cx) + D) : cx + t;
-      g.fillRect(x, cy, end - x, t);
-    } else if (r === 1) {
-      const start = vDouble ? (vThrough ? mid(cx) + gp : mid(cx) - D) : cx;
-      g.fillRect(start, cy, x + cw - start, t);
+    if (leftArm === 1 && rightArm === 1) drawing.fillRect(left, centreTop, cellWidth, thickness);
+    else if (leftArm === 1) {
+      const end = verticalDouble ? (verticalThrough ? mid(cx) - gp : mid(cx) + doubleHalfWidth) : cx + thickness;
+      drawing.fillRect(left, centreTop, end - left, thickness);
+    } else if (rightArm === 1) {
+      const start = verticalDouble ? (verticalThrough ? mid(cx) + gp : mid(cx) - doubleHalfWidth) : cx;
+      drawing.fillRect(start, centreTop, left + cellWidth - start, thickness);
     }
-    if (u === 1 && d === 1) g.fillRect(cx, y, t, chh);
-    else if (u === 1) {
-      const end = hDouble ? (hThrough ? mid(cy) - gp : mid(cy) + D) : cy + t;
-      g.fillRect(cx, y, t, end - y);
-    } else if (d === 1) {
-      const start = hDouble ? (hThrough ? mid(cy) + gp : mid(cy) - D) : cy;
-      g.fillRect(cx, start, t, y + chh - start);
+    if (up === 1 && down === 1) drawing.fillRect(cx, top, thickness, cellHeight);
+    else if (up === 1) {
+      const end = horizontalDouble ? (horizontalThrough ? mid(centreTop) - gp : mid(centreTop) + doubleHalfWidth) : centreTop + thickness;
+      drawing.fillRect(cx, top, thickness, end - top);
+    } else if (down === 1) {
+      const start = horizontalDouble ? (horizontalThrough ? mid(centreTop) + gp : mid(centreTop) - doubleHalfWidth) : centreTop;
+      drawing.fillRect(cx, start, thickness, top + cellHeight - start);
     }
   }
 
@@ -203,20 +203,20 @@ export class CanvasRenderer {
    * blinks and moves.
    */
   private drawCursor() {
-    const s = this.screen;
-    const cur = s.cursor;
+    const screen = this.screen;
+    const current = screen.cursor;
     // Draw again the cell where the cursor was.
     if (this.lastCursor) {
-      const [r, c] = this.lastCursor;
-      const i = r * COLUMNS + c;
-      if (i >= 0 && i < COLUMNS * ROWS) { this.prev[i] = ''; this.cell(r, c, s.characters[i], s.attributes[i]); this.prev[i] = s.characters[i] + s.attributes[i]; }
+      const [row, column] = this.lastCursor;
+      const index = row * COLUMNS + column;
+      if (index >= 0 && index < COLUMNS * ROWS) { this.previous[index] = ''; this.cell(row, column, screen.characters[index], screen.attributes[index]); this.previous[index] = screen.characters[index] + screen.attributes[index]; }
       this.lastCursor = null;
     }
-    if (!cur.visible || !this.blinkOn || cur.row < 0 || cur.row >= ROWS || cur.column < 0 || cur.column >= COLUMNS) return;
-    const at = s.attributes[cur.row * COLUMNS + cur.column];
-    this.g.fillStyle = CGA[at & 0x0f];
-    const h = cur.insert ? Math.floor(this.chh / 2) : Math.max(2, Math.round(this.chh / 8));
-    this.g.fillRect(cur.column * this.cw, (cur.row + 1) * this.chh - h - Math.round(this.chh / 16), this.cw, h);
-    this.lastCursor = [cur.row, cur.column];
+    if (!current.visible || !this.blinkOn || current.row < 0 || current.row >= ROWS || current.column < 0 || current.column >= COLUMNS) return;
+    const at = screen.attributes[current.row * COLUMNS + current.column];
+    this.drawing.fillStyle = CGA[at & 0x0f];
+    const height = current.insert ? Math.floor(this.cellHeight / 2) : Math.max(2, Math.round(this.cellHeight / 8));
+    this.drawing.fillRect(current.column * this.cellWidth, (current.row + 1) * this.cellHeight - height - Math.round(this.cellHeight / 16), this.cellWidth, height);
+    this.lastCursor = [current.row, current.column];
   }
 }

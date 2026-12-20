@@ -56,19 +56,19 @@ const MAPS = ['mnemonic', 'attr', 'term', 'desc', 'overlay', 'keys', 'groups'];
  * the operator sets up similar productions fast.
  */
 export async function copyProduction(context: ScreenContext) {
-  const { runtime, engine: eng, workspace } = context;
+  const { runtime, engine, workspace } = context;
   const source = await loadProduction(context);
   if (!source) return;
-  const target = await pickProduction(context, (source.facility + 1) % eng.facilities, `Copy ${eng.facilityName(source.facility)} to`);
+  const target = await pickProduction(context, (source.facility + 1) % engine.facilities, `Copy ${engine.facilityName(source.facility)} to`);
   if (target < 0) return;
   if (target === source.facility) { await messageWait(runtime, 18, 'Cannot copy a Production onto itself!'); return; }
-  if (!await confirm(runtime, 8, `Copy ${eng.facilityName(source.facility)} onto ${eng.facilityName(target)}, replacing its programming?  Press < ENTER > to confirm!`)) return;
+  if (!await confirm(runtime, 8, `Copy ${engine.facilityName(source.facility)} onto ${engine.facilityName(target)}, replacing its programming?  Press < ENTER > to confirm!`)) return;
   const window = await openTransferWindow(context, false);
   if (!window) return;
-  window.prints(0, 14, 0x28, `Copy to ${eng.facilityName(target)}`);
-  message(runtime, 10, `Copying ${eng.facilityName(source.facility)} working copy to ${eng.facilityName(target)} in MicroCOM III Matrix!`);
+  window.prints(0, 14, 0x28, `Copy to ${engine.facilityName(target)}`);
+  message(runtime, 10, `Copying ${engine.facilityName(source.facility)} working copy to ${engine.facilityName(target)} in MicroCOM III Matrix!`);
   try {
-    const destination: FacilityConfiguration = await eng.getConfiguration(target);
+    const destination: FacilityConfiguration = await engine.getConfiguration(target);
     await progress(context, window, 0, 10);
     const changes: Record<string, unknown> = {};
     const sourceFields = source.configuration as unknown as Record<string, unknown>;
@@ -82,23 +82,23 @@ export async function copyProduction(context: ScreenContext) {
     }
     const messages: object[] = [{ t: 'setcfg', facility: target, changes }];
     const remapPort = (globalPort: number) => {
-      const [portFacility, portBus] = eng.local(globalPort);
-      return portFacility === source.facility ? eng.globalPortId(target, portBus) : globalPort;
+      const [portFacility, portBus] = engine.local(globalPort);
+      return portFacility === source.facility ? engine.globalPortId(target, portBus) : globalPort;
     };
     for (let sourceBus = 1; sourceBus <= source.busCount; sourceBus++) {
       const sourcePort = String(source.globalPortId(sourceBus));
-      const targetPort = eng.globalPortId(target, sourceBus);
+      const targetPort = engine.globalPortId(target, sourceBus);
       const extendedKeys = source.extendedKeys[sourcePort] ?? [];
-      if (extendedKeys.length || eng.extendedKeys[String(targetPort)]?.length) {
+      if (extendedKeys.length || engine.extendedKeys[String(targetPort)]?.length) {
         messages.push({ t: 'extkeys', gid: targetPort, keys: extendedKeys.map(key => ({ ...key, targets: key.targets.map(remapPort) })) });
       }
       const model = source.models[sourcePort] ?? null;
-      if (model !== (eng.panelModels[String(targetPort)] ?? null)) messages.push({ t: 'panelmodel', gid: targetPort, model });
+      if (model !== (engine.panelModels[String(targetPort)] ?? null)) messages.push({ t: 'panelmodel', gid: targetPort, model });
     }
-    await eng.transact(target, messages);
+    await engine.transact(target, messages);
     await progress(context, window, 10, 36);
     const targetWorkingCopy = workspace.get(target);
-    if (targetWorkingCopy) targetWorkingCopy.reset(await eng.getConfiguration(target));
+    if (targetWorkingCopy) targetWorkingCopy.reset(await engine.getConfiguration(target));
     await finishTransfer(context, window, true, 'Production copied!        ');
   } catch (error) {
     await finishTransfer(context, window, false, '', `Matrix Engine error: ${(error as Error).message}`);

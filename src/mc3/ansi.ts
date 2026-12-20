@@ -1,6 +1,6 @@
 /**
- * The ANSI terminal adapter of MicroCOM III: a truecolor renderer for the cell buffer and a parser that changes
- * terminal input into keys. It uses no Node API.
+ * The ANSI (American National Standards Institute) terminal adapter of MicroCOM III: a truecolor renderer for the cell buffer and a parser that changes
+ * terminal input into keys. It uses no Node API (Application Programming Interface).
  *
  * The key table has the same idea as mcom-tui/mcomtui/terminal.py.
  *
@@ -23,64 +23,64 @@ const WIDE = /\p{Extended_Pictographic}|[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-
  * Why: a terminal over SSH is slow. Each frame sends only the changed rows and the cursor.
  */
 export class AnsiRenderer {
-  private prev: string[] = [];
-  private prevCursor = '';
+  private previous: string[] = [];
+  private previousCursor = '';
 
   /** Forgets what is on the terminal. Why: after a resize or a resume, the next frame must draw all rows. */
-  invalidate() { this.prev = []; this.prevCursor = ''; }
+  invalidate() { this.previous = []; this.previousCursor = ''; }
 
   /**
    * Gives the escape sequences that make the terminal the same as the screen ('' when nothing changed). Why: the
    * front end writes them to stdout.
    */
-  frame(s: Screen): string {
+  frame(screen: Screen): string {
     const out: string[] = [];
     let last = -1;
-    for (let r = 0; r < ROWS; r++) {
-      let sig = '';
-      for (let c = 0; c < COLUMNS; c++) sig += s.characters[r * COLUMNS + c] + String.fromCharCode(s.attributes[r * COLUMNS + c] + 0x100);
-      if (this.prev[r] === sig) continue;
-      this.prev[r] = sig;
-      out.push(`\x1b[${r + 1};1H`);
-      for (let c = 0; c < COLUMNS; c++) {
-        const i = r * COLUMNS + c;
-        const a = s.attributes[i];
-        if (a !== last) {
-          const fg = CGA_RED_GREEN_BLUE[a & 0x0f];
-          const bg = CGA_RED_GREEN_BLUE[(a >> 4) & 0x0f];
-          out.push(`\x1b[0;38;2;${fg[0]};${fg[1]};${fg[2]};48;2;${bg[0]};${bg[1]};${bg[2]}m`);
-          last = a;
+    for (let row = 0; row < ROWS; row++) {
+      let signature = '';
+      for (let column = 0; column < COLUMNS; column++) signature += screen.characters[row * COLUMNS + column] + String.fromCharCode(screen.attributes[row * COLUMNS + column] + 0x100);
+      if (this.previous[row] === signature) continue;
+      this.previous[row] = signature;
+      out.push(`\x1b[${row + 1};1H`);
+      for (let column = 0; column < COLUMNS; column++) {
+        const index = row * COLUMNS + column;
+        const attribute = screen.attributes[index];
+        if (attribute !== last) {
+          const foreground = CGA_RED_GREEN_BLUE[attribute & 0x0f];
+          const background = CGA_RED_GREEN_BLUE[(attribute >> 4) & 0x0f];
+          out.push(`\x1b[0;38;2;${foreground[0]};${foreground[1]};${foreground[2]};48;2;${background[0]};${background[1]};${background[2]}m`);
+          last = attribute;
         }
-        let ch = s.characters[i];
-        if (ch === ' ') ch = ' ';
-        if (ch.length > 1 || WIDE.test(ch)) {
-          out.push(ch);
-          if (c + 1 < COLUMNS && s.characters[i + 1] === ' ' && s.attributes[i + 1] === a) c++;   // The glyph covers the blank cell.
-          out.push(`\x1b[${r + 1};${c + 2}H`);
+        let character = screen.characters[index];
+        if (character === ' ') character = ' ';
+        if (character.length > 1 || WIDE.test(character)) {
+          out.push(character);
+          if (column + 1 < COLUMNS && screen.characters[index + 1] === ' ' && screen.attributes[index + 1] === attribute) column++;   // The glyph covers the blank cell.
+          out.push(`\x1b[${row + 1};${column + 2}H`);
           continue;
         }
-        out.push(ch);
+        out.push(character);
       }
     }
-    const cur = s.cursor;
-    const cs = `${cur.visible}:${cur.row}:${cur.column}:${cur.insert}`;
-    if (out.length || cs !== this.prevCursor) {
-      this.prevCursor = cs;
-      if (cur.visible) out.push(`\x1b[${cur.insert ? 1 : 3} q\x1b[${cur.row + 1};${cur.column + 1}H\x1b[?25h`);
+    const current = screen.cursor;
+    const cs = `${current.visible}:${current.row}:${current.column}:${current.insert}`;
+    if (out.length || cs !== this.previousCursor) {
+      this.previousCursor = cs;
+      if (current.visible) out.push(`\x1b[${current.insert ? 1 : 3} q\x1b[${current.row + 1};${current.column + 1}H\x1b[?25h`);
       else out.push('\x1b[?25l');
     }
     return out.length ? out.join('') : '';
   }
 }
 
-/** The key that `parseInput` gives for Ctrl+] . Why: the terminal front end stops on it. */
+/** The key that `parseInput` gives for Control+] . Why: the terminal front end stops on it. */
 export const QUIT = '{QUIT}';
 
 /**
  * Gives the key of each escape sequence (xterm, VT and Linux console forms). Why: terminals send different sequences
  * for the same key.
  */
-const SEQ: Record<string, Key> = {
+const SEQUENCES: Record<string, Key> = {
   OP: '{F1}', OQ: '{F2}', OR: '{F3}', OS: '{F4}',
   '[11~': '{F1}', '[12~': '{F2}', '[13~': '{F3}', '[14~': '{F4}', '[15~': '{F5}', '[17~': '{F6}',
   '[18~': '{F7}', '[19~': '{F8}', '[20~': '{F9}', '[21~': '{F10}',
@@ -96,53 +96,53 @@ const SEQ: Record<string, Key> = {
   '[13;5u': '{CENTER}', '[27;5;13~': '{CENTER}',
 };
 
-/** Gives F1 … F10 for Alt+1 … Alt+0. Why: some terminals keep the function keys for themselves. */
-const ALT_DIGIT: Record<string, Key> = Object.fromEntries(
-  Array.from({ length: 10 }, (_, i) => [String((i + 1) % 10), `{F${i + 1}}`]));
+/** Gives F1 … F10 for Alternate+1 … Alternate+0. Why: some terminals keep the function keys for themselves. */
+const ALTERNATE_DIGIT: Record<string, Key> = Object.fromEntries(
+  Array.from({ length: 10 }, (_, index) => [String((index + 1) % 10), `{F${index + 1}}`]));
 
 /**
  * Changes a block of terminal input into keys: escape sequences, control keys and printable graphemes.
  *
- * Why: the core takes keys in its own names ({F1}, {UP} …). Enter gives {ENTER}, and Ctrl+Enter (a line feed) gives
+ * Why: the core takes keys in its own names ({F1}, {UP} …). Enter gives {ENTER}, and Control+Enter (a line feed) gives
  * {CENTER}.
  */
-export function parseInput(s: string): Key[] {
+export function parseInput(input: string): Key[] {
   const out: Key[] = [];
-  let i = 0;
-  while (i < s.length) {
-    const c = s[i];
-    if (c === '\x1b') {
-      if (i + 1 >= s.length) { out.push('{ESC}'); i++; continue; }
-      const n = s[i + 1];
-      if (n === '[' || n === 'O') {
-        let j = i + 2;
-        if (n === '[' && s[j] === '[') j++;                  // The Linux console sends "[[A".
-        while (j < s.length && !/[A-Za-z~]/.test(s[j])) j++;
-        const seq = s.slice(i + 1, j + 1);
-        const k = SEQ[seq];
-        if (k) out.push(k);
-        i = j + 1;
+  let index = 0;
+  while (index < input.length) {
+    const character = input[index];
+    if (character === '\x1b') {
+      if (index + 1 >= input.length) { out.push('{ESC}'); index++; continue; }
+      const next = input[index + 1];
+      if (next === '[' || next === 'O') {
+        let end = index + 2;
+        if (next === '[' && input[end] === '[') end++;                  // The Linux console sends "[[A".
+        while (end < input.length && !/[A-Za-z~]/.test(input[end])) end++;
+        const sequence = input.slice(index + 1, end + 1);
+        const key = SEQUENCES[sequence];
+        if (key) out.push(key);
+        index = end + 1;
         continue;
       }
-      if (n === '\x1b') { out.push('{ESC}'); i++; continue; }
-      if (/[a-zA-Z]/.test(n)) { out.push(`{ALT-${n.toUpperCase()}}`); i += 2; continue; }
-      if (ALT_DIGIT[n]) { out.push(ALT_DIGIT[n]); i += 2; continue; }
+      if (next === '\x1b') { out.push('{ESC}'); index++; continue; }
+      if (/[a-zA-Z]/.test(next)) { out.push(`{ALT-${next.toUpperCase()}}`); index += 2; continue; }
+      if (ALTERNATE_DIGIT[next]) { out.push(ALTERNATE_DIGIT[next]); index += 2; continue; }
       out.push('{ESC}');
-      i++;
+      index++;
       continue;
     }
-    const o = c.charCodeAt(0);
-    if (c === '\x1d') { out.push(QUIT); i++; continue; }
-    if (c === '\r') { out.push('{ENTER}'); i++; continue; }
-    if (c === '\n') { out.push('{CENTER}'); i++; continue; }
-    if (c === '\t') { out.push('{TAB}'); i++; continue; }
-    if (o === 0x7f || o === 0x08) { out.push('{BKSP}'); i++; continue; }
-    if (o < 0x20) { out.push(`{CTRL-${String.fromCharCode(o + 0x40)}}`); i++; continue; }
+    const code = character.charCodeAt(0);
+    if (character === '\x1d') { out.push(QUIT); index++; continue; }
+    if (character === '\r') { out.push('{ENTER}'); index++; continue; }
+    if (character === '\n') { out.push('{CENTER}'); index++; continue; }
+    if (character === '\t') { out.push('{TAB}'); index++; continue; }
+    if (code === 0x7f || code === 0x08) { out.push('{BKSP}'); index++; continue; }
+    if (code < 0x20) { out.push(`{CTRL-${String.fromCharCode(code + 0x40)}}`); index++; continue; }
     // A run of printable characters: split it into graphemes.
-    let j = i;
-    while (j < s.length && s.charCodeAt(j) >= 0x20 && s[j] !== '\x1b' && s.charCodeAt(j) !== 0x7f) j++;
-    out.push(...cells(s.slice(i, j)));
-    i = j;
+    let end = index;
+    while (end < input.length && input.charCodeAt(end) >= 0x20 && input[end] !== '\x1b' && input.charCodeAt(end) !== 0x7f) end++;
+    out.push(...cells(input.slice(index, end)));
+    index = end;
   }
   return out;
 }
@@ -150,6 +150,6 @@ export function parseInput(s: string): Key[] {
 /**
  * Tells if the input stops in an escape sequence. Why: the front end then waits a short time for the remaining bytes.
  */
-export function incomplete(s: string): boolean {
-  return /\x1b(\[[\d;[]*|O)?$/.test(s);
+export function incomplete(input: string): boolean {
+  return /\x1b(\[[\d;[]*|O)?$/.test(input);
 }

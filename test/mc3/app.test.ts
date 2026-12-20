@@ -9,7 +9,7 @@ import { copyIncrement } from '../../src/mc3/core/screens/indexTable';
 import { screen, settle, startApp, type } from './harness';
 
 /** Gives one row of a screen text. Why: the tests check rows. */
-const row = (t: string, r: number) => t.split('\n')[r] ?? '';
+const row = (text: string, rowIndex: number) => text.split('\n')[rowIndex] ?? '';
 
 describe('MicroCOM III shell', () => {
   it('draws the title screen and status panel (snapshot)', async () => {
@@ -23,15 +23,15 @@ describe('MicroCOM III shell', () => {
   it('navigates the menu bar and pulldowns like TCXL', async () => {
     const { app } = await startApp();
     await type(app, '{DOWN}');
-    let t = screen(app);
-    expect(row(t, 2)).toContain('│ Select Definition   │');
+    let text = screen(app);
+    expect(row(text, 2)).toContain('│ Select Definition   │');
     expect(app.runtime.screen.attributeAt(3, 37)).toBe(0x71);           // initial item: Assignment Edit
     await type(app, '{RIGHT}');
-    t = screen(app);
-    expect(row(t, 2)).toContain('Select Production');
+    text = screen(app);
+    expect(row(text, 2)).toContain('Select Production');
     await type(app, '{ESC}{LEFT}{LEFT}{LEFT}{ENTER}');
-    t = screen(app);
-    expect(row(t, 2)).toContain('Matrix Index Table');
+    text = screen(app);
+    expect(row(text, 2)).toContain('Matrix Index Table');
     expect(app.runtime.screen.attributeAt(4, 4)).toBe(0x71);            // Overlay Definition preselected (row 4)
     await type(app, '{ESC}{ESC}');
   });
@@ -91,20 +91,20 @@ describe('Matrix Index Table', () => {
   it('edits a mnemonic, saves with F10 and applies via Data Transfer', async () => {
     const { app, eng } = await startApp(29);
     await type(app, 'dm');
-    let t = screen(app);
-    expect(row(t, 7)).toContain('│001│DIR │    │x│x│ │ │ │PROD30 port 1');
-    expect(row(t, 7)).toContain('M7880D/F');
+    let text = screen(app);
+    expect(row(text, 7)).toContain('│001│DIR │    │x│x│ │ │ │PROD30 port 1');
+    expect(row(text, 7)).toContain('M7880D/F');
     await type(app, 'tst1{F10}');
     expect(row(screen(app), 23)).toContain('Pending: YES');
-    expect(eng.cfg[29].mnemonic['1']).toBe('DIR ');
+    expect(eng.configurations[29].mnemonic['1']).toBe('DIR ');
     await type(app, '{RIGHT}i');                                // Data Transfer ▸ Index & Keypad
     expect(screen(app)).toContain('Press <ENTER> to continue!');
     await type(app, '{ENTER}');
     await settle(app);
-    const set = eng.received.find(m => m.t === 'setcfg') as { facility: number; changes: Record<string, unknown> };
+    const set = eng.received.find(received => received.t === 'setcfg') as { facility: number; changes: Record<string, unknown> };
     expect(set.facility).toBe(29);
     expect(set.changes).toEqual({ mnemonic: { 1: 'TST1' } });
-    expect(eng.cfg[29].mnemonic['1']).toBe('TST1');
+    expect(eng.configurations[29].mnemonic['1']).toBe('TST1');
     expect(row(screen(app), 23)).toContain('Pending: NONE');
   });
 
@@ -127,9 +127,9 @@ describe('Matrix Index Table', () => {
   it('shows IFB/Mic ports as talent positions', async () => {
     const { app } = await startApp(29);
     await type(app, 'dm{PGDN}{PGDN}');
-    const t = screen(app);
-    expect(t).toContain('│025│IF01│');
-    expect(t).toMatch(/│025│IF01│.*Talent/);
+    const text = screen(app);
+    expect(text).toContain('│025│IF01│');
+    expect(text).toMatch(/│025│IF01│.*Talent/);
   });
 
   it('F4 copies the previous line with increment (spec 02 §4.1)', () => {
@@ -149,10 +149,10 @@ describe('Assignment Edit', () => {
     await type(app, '{DOWN}{ENTER}');
     expect(screen(app)).toContain('Bus#│ Code │Overlay│Terminal');
     await type(app, '{ENTER}');
-    const t = screen(app);
-    expect(t).toContain('█ CODE ║CAM1│GRP1│TD  │');
-    expect(t).toContain('Station: DIR');
-    expect(t).toContain('🎬 Ava Adams');
+    const text = screen(app);
+    expect(text).toContain('█ CODE ║CAM1│GRP1│TD  │');
+    expect(text).toContain('Station: DIR');
+    expect(text).toContain('🎬 Ava Adams');
     await type(app, '{PGDN}{PGDN}');
     expect(screen(app)).toContain('█ MTRX ║ X1   X2');
     expect(screen(app)).toMatch(/█ CODE ║P02 │/);
@@ -162,7 +162,7 @@ describe('Assignment Edit', () => {
 
   it('assigns a cross-production matrix key with F5 and applies with F9', async () => {
     const { app, eng } = await startApp(0);
-    await type(app, '{DOWN}{ENTER}{ENTER}{PGDN}{PGDN}{TAB}');   // X2 of PROD01 DIR
+    await type(app, '{DOWN}{ENTER}{ENTER}{PGDN}{PGDN}{TAB}');   // X2 of the PROD01 `DIR` bus
     await type(app, '{F5}');
     expect(screen(app)).toContain('Target Production of Key');
     await type(app, '{HOME}{RIGHT}{RIGHT}{ENTER}');               // PROD03
@@ -175,9 +175,9 @@ describe('Assignment Edit', () => {
     expect(screen(app)).toContain('Press <ENTER> to continue!');
     await type(app, '{ENTER}');
     await settle(app);
-    const ek = eng.received.find(m => m.t === 'extkeys') as { gid: number; keys: unknown[] };
-    expect(ek.gid).toBe(1);
-    expect(ek.keys).toEqual([
+    const extendedKeys = eng.received.find(received => received.t === 'extkeys') as { gid: number; keys: unknown[] };
+    expect(extendedKeys.gid).toBe(1);
+    expect(extendedKeys.keys).toEqual([
       { label: 'P02', targets: [65], talk: true, listen: true },
       { label: 'CAM2', targets: [2 * 64 + 6], talk: false, listen: true },
     ]);
@@ -192,25 +192,25 @@ describe('Assignment Edit', () => {
     await type(app, '{CTRL-U}ev02{ENTER}{F10}');
     await type(app, '{ESC}');
     expect(app.workspace.get(29)!.configuration.keys['1'][0]).toEqual([2, 0xc6]);
-    expect(eng.received.some(m => m.t === 'setcfg')).toBe(false);
+    expect(eng.received.some(received => received.t === 'setcfg')).toBe(false);
   });
 
   it('shows a 32-key matrix panel (M7832)', async () => {
     const { app } = await startApp(0);
     await type(app, '{DOWN}{ENTER}{DOWN}{ENTER}');
-    const t = screen(app);
-    expect(t).toContain('Type:    M7832');
-    expect(t).toContain('Page 1 of 2');
-    expect(t).toContain('█ KEYS ║ 1    2    3');
+    const text = screen(app);
+    expect(text).toContain('Type:    M7832');
+    expect(text).toContain('Page 1 of 2');
+    expect(text).toContain('█ KEYS ║ 1    2    3');
     await type(app, '{ESC}{ESC}');
   });
 
   it('talent positions have no keys', async () => {
     const { app } = await startApp(29);
     await type(app, '{DOWN}{ENTER}{END}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{UP}{ENTER}');
-    const t = screen(app);
-    expect(t).toContain('Talent Position IF08');
-    expect(t).toContain('listen-only');
+    const text = screen(app);
+    expect(text).toContain('Talent Position IF08');
+    expect(text).toContain('listen-only');
     await type(app, 'x{ESC}');
   });
 });
@@ -219,19 +219,19 @@ describe('People & Places', () => {
   it('edits a person and saves straight to the matrix', async () => {
     const { app, eng } = await startApp(0);
     await type(app, '{RIGHT}{DOWN}l');
-    let t = screen(app);
-    expect(t).toContain(' People & Places - PROD01 Hockey Night ');
-    expect(t).toMatch(/│001│DIR │🎬 │Ava Adams/);
+    let text = screen(app);
+    expect(text).toContain(' People & Places - PROD01 Hockey Night ');
+    expect(text).toMatch(/│001│DIR │🎬 │Ava Adams/);
     await type(app, '{ENTER}');
     expect(screen(app)).toContain('Editing Person & Place!');
     await type(app, 'Bob Brown{TAB}{TAB}{TAB}Halifax{F10}');
     await settle(app);
-    const m = eng.received.find(x => x.t === 'meta') as { gid: number; meta: Record<string, unknown> };
-    expect(m.gid).toBe(1);
-    expect(m.meta).toMatchObject({ name: 'Bob Brown', role: 'Director', emoji: '🎬' });
-    expect(m.meta.location).toMatchObject({ site: 'Halifax', room: 'Control Room 1', row: 1, seat: 1 });
-    t = screen(app);
-    expect(t).toMatch(/│001│DIR │🎬 │Bob Brown/);
+    const metadataMessage = eng.received.find(received => received.t === 'meta') as { gid: number; meta: Record<string, unknown> };
+    expect(metadataMessage.gid).toBe(1);
+    expect(metadataMessage.meta).toMatchObject({ name: 'Bob Brown', role: 'Director', emoji: '🎬' });
+    expect(metadataMessage.meta.location).toMatchObject({ site: 'Halifax', room: 'Control Room 1', row: 1, seat: 1 });
+    text = screen(app);
+    expect(text).toMatch(/│001│DIR │🎬 │Bob Brown/);
     await type(app, '{ESC}');
   });
 });
@@ -254,16 +254,16 @@ describe('Terminal Group Edit / Transfer', () => {
   it('edits a group member and applies it with Transfer Group', async () => {
     const { app, eng } = await startApp(29);
     await type(app, '{DOWN}{DOWN}{ENTER}{ENTER}');                // Terminal Group Edit, bus 1
-    let t = screen(app);
-    expect(t).toContain('█ GRP1│ CODES   ║CAM1│CAM2│CAM3│....│');
+    let text = screen(app);
+    expect(text).toContain('█ GRP1│ CODES   ║CAM1│CAM2│CAM3│....│');
     await type(app, '{TAB}{TAB}{TAB}td{ENTER}{F10}{ESC}');
     expect(app.workspace.get(29)!.configuration.groups['1'].slice(0, 6)).toEqual([5, 6, 7, 3, 0, 0]);
     await type(app, '{DOWN}{DOWN}{ENTER}{ENTER}');                 // Transfer Group, bus 1
-    t = screen(app);
-    expect(t).toContain('Press <ENTER> to continue!');
+    text = screen(app);
+    expect(text).toContain('Press <ENTER> to continue!');
     await type(app, '{ENTER}');
     await settle(app);
-    const set = eng.received.find(m => m.t === 'setcfg') as { changes: Record<string, unknown> };
+    const set = eng.received.find(received => received.t === 'setcfg') as { changes: Record<string, unknown> };
     expect(set.changes).toEqual({ groups: { 1: [5, 6, 7, 3, 0, 0, ...new Array(18).fill(0)] } });
   });
 });

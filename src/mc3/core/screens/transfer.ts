@@ -32,7 +32,7 @@ const BAR = 37;
  * engine is off-line). Why: each transfer starts with it.
  */
 export async function openTransferWindow(context: ScreenContext, prompt = true): Promise<TextWindow | null> {
-  const { runtime, engine: eng } = context;
+  const { runtime, engine } = context;
   clearMessage(runtime);
   runtime.screen.hideCursor();
   const window = openWindow(runtime, 11, 20, 19, 62, 0, 0x2f, 0x2f);
@@ -44,7 +44,7 @@ export async function openTransferWindow(context: ScreenContext, prompt = true):
   window.prints(4, 1, 0x2f, ' 0%      25%      50%      75%     100%');
   window.prints(5, 1, 0x2f, 'Status:');
   window.prints(6, 1, 0x2f, 'Errors:');
-  if (!eng.connected) {
+  if (!engine.connected) {
     runtime.screen.put(21, 70, 0x1f, 'OFF-LINE');
     message(runtime, 10, 'Matrix Engine not ON-LINE!  ...press any key to continue.');
     runtime.beep();
@@ -133,22 +133,22 @@ export async function transfer(context: ScreenContext, group: string) {
  * Why: the operator tests the link.
  */
 export async function dataLinkTest(context: ScreenContext) {
-  const { runtime, engine: eng } = context;
+  const { runtime, engine } = context;
   const window = openWindow(runtime, 12, 36, 19, 76, 0, 0x2f, 0x2f);
   window.prints(0, 3, 0x24, 'Matrix Engine Status & Data Link Test');
   const draw = () => {
     window.prints(1, 1, 0x2f, 'Server:');
     window.prints(1, 9, 0x28, context.server.padEnd(29).slice(0, 29));
     window.prints(2, 1, 0x2f, 'Status:');
-    window.prints(2, 9, 0x24, (eng.connected ? (eng.admin ? 'ON-LINE (operator)' : 'ON-LINE (panel only!)') : 'OFF-LINE').padEnd(29));
+    window.prints(2, 9, 0x24, (engine.connected ? (engine.admin ? 'ON-LINE (operator)' : 'ON-LINE (panel only!)') : 'OFF-LINE').padEnd(29));
     window.prints(3, 1, 0x2f, 'Matrix:');
-    const prof = eng.profile;
+    const prof = engine.profile;
     window.prints(3, 9, 0x28, (prof ? `${prof.ports} ports, ${prof.facilities} x ${prof.slice}` : '-').padEnd(29));
     window.prints(4, 1, 0x2f, 'Configured:');
-    const configuredCount = eng.configured.filter(Boolean).length;
-    window.prints(4, 13, 0x28, `${padThree(configuredCount)} of ${padThree(eng.facilities)} Productions`.padEnd(27));
+    const configuredCount = engine.configured.filter(Boolean).length;
+    window.prints(4, 13, 0x28, `${padThree(configuredCount)} of ${padThree(engine.facilities)} Productions`.padEnd(27));
     window.prints(5, 1, 0x2f, 'Last error:');
-    window.prints(5, 13, 0x28, (eng.lastError || 'none').padEnd(27).slice(0, 27));
+    window.prints(5, 13, 0x28, (engine.lastError || 'none').padEnd(27).slice(0, 27));
   };
   message(runtime, 4, 'Testing Link to MicroCOM III Matrix Engine!  ...press any key to terminate.');
   runtime.screen.hideCursor();
@@ -157,7 +157,7 @@ export async function dataLinkTest(context: ScreenContext) {
     const startTime = Date.now();
     let rtt = '';
     try {
-      await eng.getConfiguration(context.workspace.current, 3000);
+      await engine.getConfiguration(context.workspace.current, 3000);
       rtt = `${Date.now() - startTime} ms`;
     } catch (error) {
       rtt = (error as Error).message;

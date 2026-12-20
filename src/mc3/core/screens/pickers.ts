@@ -23,9 +23,9 @@ export function mnemonicOf(production: Production, targetFacility: number, bus: 
  * the user picks a code without typing it.
  */
 export async function codePicker(context: ScreenContext, production: Production, startProduction: number | null): Promise<[number, number] | null> {
-  const { runtime, engine: eng } = context;
+  const { runtime, engine } = context;
   let targetFacility = startProduction ?? production.facility;
-  const busCount = eng.slice;
+  const busCount = engine.slice;
   const window = openWindow(runtime, 4, 3, 14, 20, 0, 0x1f, 0x1f);
   window.prints(0, 0, 0x47, 'Bus│Code│Overlay ');
   window.verticalLine(1, 3, 8, 0, 0x17);
@@ -33,13 +33,13 @@ export async function codePicker(context: ScreenContext, production: Production,
   let top = 1;
   let row = 1;
   const line = (lineBus: number, lineRow: number, attribute: number) => {
-    const overlay = targetFacility === production.facility ? production.overlay(lineBus) : (eng.port(eng.globalPortId(targetFacility, lineBus))?.[4] ?? '').padEnd(4).slice(0, 4);
+    const overlay = targetFacility === production.facility ? production.overlay(lineBus) : (engine.port(engine.globalPortId(targetFacility, lineBus))?.[4] ?? '').padEnd(4).slice(0, 4);
     window.prints(lineRow, 0, attribute, padThree(lineBus));
     window.prints(lineRow, 4, attribute, mnemonicOf(production, targetFacility, lineBus));
     window.prints(lineRow, 10, attribute, overlay + '   ');
   };
   const draw = () => {
-    window.title(`${startProduction === null ? '' : '◄'}${eng.facilityName(targetFacility)}${startProduction === null ? '' : '►'}`, 2, 0x1f);
+    window.title(`${startProduction === null ? '' : '◄'}${engine.facilityName(targetFacility)}${startProduction === null ? '' : '►'}`, 2, 0x1f);
     for (let index = 0; index < 8; index++) line(top + index, index + 1, index + 1 === row ? 0x70 : 0x17);
   };
   message(runtime, 12, `Press <ENTER> to select Code under cursor, <ESC> to abort!${startProduction === null ? '' : ' </> Prod'}`);
@@ -56,7 +56,7 @@ export async function codePicker(context: ScreenContext, production: Production,
     else if (key === KEY.PAGE_UP) { top = Math.max(1, top - 8); row = 1; }
     else if (key === KEY.PAGE_DOWN) { top = Math.min(busCount - 7, top + 8); row = 1; }
     else if ((key === KEY.LEFT || key === KEY.RIGHT) && startProduction !== null) {
-      targetFacility = (targetFacility + (key === KEY.RIGHT ? 1 : eng.facilities - 1)) % eng.facilities;
+      targetFacility = (targetFacility + (key === KEY.RIGHT ? 1 : engine.facilities - 1)) % engine.facilities;
     } else if (isCharacter(key)) {
       // Go to the next code that starts with the letter.
       const upper = key.toUpperCase();
@@ -74,10 +74,10 @@ export async function codePicker(context: ScreenContext, production: Production,
  * key editor use it.
  */
 export async function pickProduction(context: ScreenContext, current: number, title: string): Promise<number> {
-  const { engine: eng, workspace } = context;
+  const { engine, workspace } = context;
   const dirty = new Set(workspace.dirtyProductions());
-  const items = Array.from({ length: eng.facilities }, (_, facilityIndex) =>
-    `${eng.facilityName(facilityIndex)}${dirty.has(facilityIndex) ? '*' : ' '}${eng.productionName(facilityIndex).padEnd(14).slice(0, 14)}`);
+  const items = Array.from({ length: engine.facilities }, (_, facilityIndex) =>
+    `${engine.facilityName(facilityIndex)}${dirty.has(facilityIndex) ? '*' : ' '}${engine.productionName(facilityIndex).padEnd(14).slice(0, 14)}`);
   message(context.runtime, 18, 'Select a Production, <ENTER> to confirm!');
   const result = await pickList(context.runtime, 3, 14, 20, 66, 0, 0x1f, 0x17, 0x2f, items, current, { title: ` ${title} ` });
   clearMessage(context.runtime);

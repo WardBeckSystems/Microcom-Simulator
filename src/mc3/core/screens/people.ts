@@ -41,7 +41,7 @@ const text = (value: unknown) => (value === undefined || value === null ? '' : S
  * the ports.
  */
 export async function peoplePlaces(context: ScreenContext) {
-  const { runtime, engine: eng } = context;
+  const { runtime, engine } = context;
   const production = await loadProduction(context);
   if (!production) return;
   const busCount = production.busCount;
@@ -49,8 +49,8 @@ export async function peoplePlaces(context: ScreenContext) {
   window.prints(0, 0, 0x30, 'Bus│Code│  │ Name                   │ Role              │ Location');
   window.horizontalLine(1, 0, 76, 0, 0x30);
   for (const column of [3, 8, 11, 36, 56]) window.verticalLine(0, column, 14, 0, 0x30);
-  window.title(` People & Places - ${eng.facilityName(production.facility)} ${eng.productionName(production.facility)} `.slice(0, 70), 2, 0x30);
-  const meta = (metadataBus: number): Meta => eng.meta[String(production.globalPortId(metadataBus))] ?? {};
+  window.title(` People & Places - ${engine.facilityName(production.facility)} ${engine.productionName(production.facility)} `.slice(0, 70), 2, 0x30);
+  const meta = (metadataBus: number): Meta => engine.meta[String(production.globalPortId(metadataBus))] ?? {};
   const line = (attribute: number, row: number, lineBus: number) => {
     if (lineBus < 1 || lineBus > busCount) return;
     const metadata = meta(lineBus);
@@ -83,7 +83,7 @@ export async function peoplePlaces(context: ScreenContext) {
     else if (key === KEY.PAGE_UP) { top = Math.max(1, top - 12); row = 2; paint(); }
     else if (key === KEY.PAGE_DOWN) { top = Math.min(Math.max(1, busCount - 11), top + 12); row = 2; paint(); }
     else if (key === KEY.ENTER) { await editPerson(context, production, rowBus); paint(); }
-    else if (key === KEY.F9) { await productionSetup(context); window.title(` People & Places - ${eng.facilityName(production.facility)} ${eng.productionName(production.facility)} `.slice(0, 70), 2, 0x30); }
+    else if (key === KEY.F9) { await productionSetup(context); window.title(` People & Places - ${engine.facilityName(production.facility)} ${engine.productionName(production.facility)} `.slice(0, 70), 2, 0x30); }
   }
 }
 
@@ -92,13 +92,13 @@ export async function peoplePlaces(context: ScreenContext) {
  * under the cursor.
  */
 async function editPerson(context: ScreenContext, production: Production, bus: number) {
-  const { runtime, engine: eng } = context;
+  const { runtime, engine } = context;
   const globalPortId = production.globalPortId(bus);
-  const metadata: Meta = eng.meta[String(globalPortId)] ?? {};
+  const metadata: Meta = engine.meta[String(globalPortId)] ?? {};
   const location: Location = metadata.location ?? {};
   const window = openWindow(runtime, 5, 9, 19, 70, 0, 0x2f, 0x2f);
   const kind = production.kind(bus);
-  window.title(` ${eng.facilityName(production.facility)} Bus ${padThree(bus)} ${production.mnemonic(bus).trim()} (${kind === 'ifb' ? 'talent' : kind}) `, 2, 0x2f);
+  window.title(` ${engine.facilityName(production.facility)} Bus ${padThree(bus)} ${production.mnemonic(bus).trim()} (${kind === 'ifb' ? 'talent' : kind}) `, 2, 0x2f);
   const labels: [number, number, string][] = [
     [0, 1, 'Name:'], [1, 1, 'Role:'], [2, 1, 'Emoji:'], [4, 1, 'Site:'], [5, 1, 'Building:'],
     [6, 1, 'Floor:'], [6, 26, 'Room:'], [7, 1, 'Row:'], [7, 26, 'Seat:'], [8, 1, 'X (m):'], [8, 26, 'Y (m):'],
@@ -140,14 +140,14 @@ async function editPerson(context: ScreenContext, production: Production, bus: n
   };
   message(runtime, 18, 'Saving Person & Place, please wait!', 0x47);
   try {
-    await eng.transact(production.facility, [{ t: 'meta', gid: globalPortId, meta }]);
+    await engine.transact(production.facility, [{ t: 'meta', gid: globalPortId, meta }]);
     const location: Location = {};
     for (const [key, value] of Object.entries(meta.location)) if (value !== null) (location as Record<string, unknown>)[key] = value;
     const newMetadata: Meta = { location: { ...(metadata.location ?? {}), ...location } };
     if (meta.name) newMetadata.name = meta.name;
     if (meta.role) newMetadata.role = meta.role;
     if (meta.emoji) newMetadata.emoji = meta.emoji;
-    eng.meta[String(globalPortId)] = newMetadata;
+    engine.meta[String(globalPortId)] = newMetadata;
     clearMessage(runtime);
   } catch (error) {
     await messageWait(runtime, 4, `Matrix Engine error: ${(error as Error).message}`.slice(0, 72));
@@ -160,19 +160,19 @@ async function editPerson(context: ScreenContext, production: Production, bus: n
  * (facmeta). Why: the status panel and MicroCOM 2026 show them.
  */
 export async function productionSetup(context: ScreenContext) {
-  const { runtime, engine: eng, workspace } = context;
+  const { runtime, engine, workspace } = context;
   const facility = workspace.current;
-  const fm: FacilityMetadata = eng.facilityMetadata[String(facility)] ?? {};
+  const fm: FacilityMetadata = engine.facilityMetadata[String(facility)] ?? {};
   const window = openWindow(runtime, 8, 14, 18, 66, 0, 0x2f, 0x2f);
-  window.centers(0, 0x2f, `Production Setup  ${eng.facilityName(facility)}`);
+  window.centers(0, 0x2f, `Production Setup  ${engine.facilityName(facility)}`);
   const rows: [string, string, number][] = [
     ['Name:', fm.name ?? '', 28], ['Site:', fm.site ?? '', 28], ['Building:', fm.building ?? '', 28],
     ['Latitude:', text(fm.lat), 11], ['Longitude:', text(fm.lon), 11],
   ];
   rows.forEach(([label], index) => window.prints(2 + index, 1, 0x2f, label));
-  const prof = eng.profile;
+  const prof = engine.profile;
   const sections = prof?.sections.map(section => `${section.count} ${section.label}`).join(', ') ?? '';
-  window.prints(8, 1, 0x2e, `Ports: ${padThree(eng.slice)}  ${sections}`.slice(0, window.width - 1));
+  window.prints(8, 1, 0x2e, `Ports: ${padThree(engine.slice)}  ${sections}`.slice(0, window.width - 1));
   const fields: Field[] = rows.map(([, value, width], index) => ({ row: window.top + 2 + index, column: window.left + 13, width, value,
     charOk: index >= 3 ? NUMERIC : undefined }));
   message(runtime, 10, 'Please Enter Production Name and Site!  <F10> saves, <ESC> aborts.');
@@ -185,8 +185,8 @@ export async function productionSetup(context: ScreenContext) {
     if (lat !== null) meta.lat = lat as number;
     if (lon !== null) meta.lon = lon as number;
     try {
-      await eng.transact(facility, [{ t: 'facmeta', facility, meta }]);
-      eng.facilityMetadata[String(facility)] = { ...fm, ...meta };
+      await engine.transact(facility, [{ t: 'facmeta', facility, meta }]);
+      engine.facilityMetadata[String(facility)] = { ...fm, ...meta };
       message(runtime, 16, '       *** Saving Production Setup! ***         ');
       await runtime.waitKey(600);
     } catch (error) {
