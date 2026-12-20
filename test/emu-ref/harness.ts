@@ -129,7 +129,7 @@ export function runTs(spec: Spec): RunResult {
   }
   pc.traffic.flush();
   return {
-    trace: trace.subarray(0, n * 14), sliceRegs: Uint16Array.from(sliceRegs), instructions: pc.m.cpu.icount, vram: pc.vram(), screen: pc.screenText(), serial, matrix,
+    trace: trace.subarray(0, n * 14), sliceRegs: Uint16Array.from(sliceRegs), instructions: pc.m.cpu.instructionCount, vram: pc.vram(), screen: pc.screenText(), serial, matrix,
     slices, exit: pc.exitCode, files: drive.list().map(([p]) => p).sort(),
   };
 }

@@ -5,7 +5,10 @@
  * Why a separate file: the machine is one job, apart from the instruction set (`cpu.ts`) and the services
  * (`bios.ts`, `dos.ts`, `uart.ts`), which register their handlers on it. `pc.ts` makes it.
  */
-import { AX, BP, BX, CS, CX, Cpu, DI, DS, DX, ES, IF, SI, SP, SS } from './cpu';
+import {
+  ACCUMULATOR, BASE_POINTER, BASE_REGISTER, CODE_SEGMENT, COUNTER, Cpu, DATA_REGISTER, DATA_SEGMENT, DESTINATION_INDEX,
+  EXTRA_SEGMENT, INTERRUPT_FLAG, SOURCE_INDEX, STACK_POINTER, STACK_SEGMENT,
+} from './cpu';
 
 /** The segment of the default vectors: they point at F000:n*4 (an IRET each). */
 export const BIOS_SEG = 0xF000;
@@ -37,9 +40,12 @@ export class Exit extends Error {
 /** A handler of a software interrupt. */
 type Handler = (m: Machine) => void;
 /** The 16-bit registers by name. */
-const REG16 = { ax: AX, bx: BX, cx: CX, dx: DX, si: SI, di: DI, bp: BP, sp: SP } as const;
+const REG16 = {
+  ax: ACCUMULATOR, bx: BASE_REGISTER, cx: COUNTER, dx: DATA_REGISTER,
+  si: SOURCE_INDEX, di: DESTINATION_INDEX, bp: BASE_POINTER, sp: STACK_POINTER,
+} as const;
 /** The segment registers by name. */
-const SEG = { cs: CS, ds: DS, es: ES, ss: SS } as const;
+const SEG = { cs: CODE_SEGMENT, ds: DATA_SEGMENT, es: EXTRA_SEGMENT, ss: STACK_SEGMENT } as const;
 /** The name of a 16-bit register. */
 export type Reg = keyof typeof REG16 | keyof typeof SEG | 'ip' | 'flags';
 /** The name of an 8-bit register. */
@@ -61,11 +67,11 @@ export class Machine {
   constructor(readonly log: (msg: string) => void, readonly clock: Clock = realClock) {
     const c = this.cpu;
     for (let n = 0; n < 256; n++) {
-      c.mem[BIOS_SEG * 16 + n * 4] = 0xCF;         // IRET
+      c.memory[BIOS_SEG * 16 + n * 4] = 0xCF;         // IRET
       this.w16(n * 4, n * 4);
       this.w16(n * 4 + 2, BIOS_SEG);
     }
-    c.onInt = n => this.onIntr(n);
+    c.onInterrupt = n => this.onIntr(n);
     c.portIn = (port, size) => {
       const fn = this.portIn.get(port);
       const v = fn ? fn() : 0xFF;
@@ -85,28 +91,28 @@ export class Machine {
   /** Gives a register by name. */
   get(reg: Reg): number {
     const c = this.cpu;
-    if (reg === 'ip') return c.ip;
+    if (reg === 'ip') return c.instructionPointer;
     if (reg === 'flags') return c.flags;
-    if (reg in REG16) return c.r[REG16[reg as keyof typeof REG16]];
-    return c.s[SEG[reg as keyof typeof SEG]];
+    if (reg in REG16) return c.registers[REG16[reg as keyof typeof REG16]];
+    return c.segments[SEG[reg as keyof typeof SEG]];
   }
-  get ax() { return this.cpu.r[AX]; } get bx() { return this.cpu.r[BX]; }
-  get cx() { return this.cpu.r[CX]; } get dx() { return this.cpu.r[DX]; }
-  get si() { return this.cpu.r[SI]; } get di() { return this.cpu.r[DI]; }
-  get sp() { return this.cpu.r[SP]; } get bp() { return this.cpu.r[BP]; }
-  get cs() { return this.cpu.s[CS]; } get ds() { return this.cpu.s[DS]; }
-  get es() { return this.cpu.s[ES]; } get ss() { return this.cpu.s[SS]; }
-  get ip() { return this.cpu.ip; } get flags() { return this.cpu.flags; }
+  get ax() { return this.cpu.registers[ACCUMULATOR]; } get bx() { return this.cpu.registers[BASE_REGISTER]; }
+  get cx() { return this.cpu.registers[COUNTER]; } get dx() { return this.cpu.registers[DATA_REGISTER]; }
+  get si() { return this.cpu.registers[SOURCE_INDEX]; } get di() { return this.cpu.registers[DESTINATION_INDEX]; }
+  get sp() { return this.cpu.registers[STACK_POINTER]; } get bp() { return this.cpu.registers[BASE_POINTER]; }
+  get cs() { return this.cpu.segments[CODE_SEGMENT]; } get ds() { return this.cpu.segments[DATA_SEGMENT]; }
+  get es() { return this.cpu.segments[EXTRA_SEGMENT]; } get ss() { return this.cpu.segments[STACK_SEGMENT]; }
+  get ip() { return this.cpu.instructionPointer; } get flags() { return this.cpu.flags; }
 
   /** Sets registers by name (16 bits). */
   set(regs: Partial<Record<Reg, number>>) {
     const c = this.cpu;
     for (const [k, v0] of Object.entries(regs) as [Reg, number][]) {
       const v = v0 & 0xFFFF;
-      if (k === 'ip') c.ip = v;
+      if (k === 'ip') c.instructionPointer = v;
       else if (k === 'flags') c.flags = v;
-      else if (k in REG16) c.r[REG16[k as keyof typeof REG16]] = v;
-      else c.s[SEG[k as keyof typeof SEG]] = v;
+      else if (k in REG16) c.registers[REG16[k as keyof typeof REG16]] = v;
+      else c.segments[SEG[k as keyof typeof SEG]] = v;
     }
   }
   /** Gives an 8-bit register. */
@@ -117,12 +123,12 @@ export class Machine {
   setFlag(mask: number, on: boolean) { this.cpu.setFlag(mask, on); }
 
   /** Reads or writes memory by linear address (r8, r16, w8, w16, read, write). */
-  r8(a: number) { return this.cpu.r8(a); }
-  r16(a: number) { return this.cpu.r16(a); }
-  w8(a: number, v: number) { this.cpu.w8(a, v); }
-  w16(a: number, v: number) { this.cpu.w16(a, v); }
-  read(a: number, n: number): Uint8Array { return this.cpu.mem.slice(a, a + n); }
-  write(a: number, data: ArrayLike<number>) { this.cpu.mem.set(data, a); }
+  r8(a: number) { return this.cpu.readByte(a); }
+  r16(a: number) { return this.cpu.readWord(a); }
+  w8(a: number, v: number) { this.cpu.writeByte(a, v); }
+  w16(a: number, v: number) { this.cpu.writeWord(a, v); }
+  read(a: number, n: number): Uint8Array { return this.cpu.memory.slice(a, a + n); }
+  write(a: number, data: ArrayLike<number>) { this.cpu.memory.set(data, a); }
   /** Gives a zero-terminated string at seg:off (max. `limit` bytes). */
   asciiz(seg: number, off: number, limit = 256): Uint8Array {
     const d = this.read(seg * 16 + off, limit);
@@ -209,7 +215,7 @@ export class Machine {
 
   /** Delivers one queued IRQ when interrupts are on. */
   deliverIrqs() {
-    if (this.pendingIrqs.length && this.flags & IF) {
+    if (this.pendingIrqs.length && this.flags & INTERRUPT_FLAG) {
       const n = this.pendingIrqs.shift()!;
       if (this.programOwns(n)) this.enterVector(n);
     }

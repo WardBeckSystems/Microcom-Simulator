@@ -349,7 +349,7 @@ function frame(t: number) {
   if (pc) {
     const m = pc.m;
     screen.draw({
-      vram: m.cpu.mem.subarray(VRAM, VRAM + 4000),
+      vram: m.cpu.memory.subarray(VRAM, VRAM + 4000),
       cursor: pc.bios.cursor, cursorVisible: !pc.bios.cursorHidden, blink: pc.bios.blink,
     }, Math.floor(t / 267) % 2);
   }

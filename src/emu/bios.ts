@@ -5,7 +5,7 @@
  * Why a separate file: the BIOS is one job, apart from DOS (`dos.ts`) and the serial ports (`uart.ts`). `pc.ts`
  * makes it; `main.ts` reads the screen state from it.
  */
-import { CF, ZF } from './cpu';
+import { CARRY_FLAG, ZERO_FLAG } from './cpu';
 import type { Machine } from './machine';
 
 /** The address of the colour text VRAM. */
@@ -164,14 +164,14 @@ export class Bios {
     } else if (ah === 0x01 || ah === 0x11) {
       const k = this.peekKey();
       if (!k) {
-        m.setFlag(ZF, true);
+        m.setFlag(ZERO_FLAG, true);
         this.idlePolls++;
         if (this.idlePolls > 50) {               // The program polls "key pressed?" in a loop: let the host sleep.
           this.idlePolls = 0;
           m.waitRequested = true;
         }
       } else {
-        m.setFlag(ZF, false);
+        m.setFlag(ZERO_FLAG, false);
         m.set({ ax: k[1] });
       }
     } else if (ah === 0x02 || ah === 0x12) {
@@ -296,10 +296,10 @@ export class Bios {
   int15(m: Machine) {
     if (m.get8('ah') === 0x86) {                 // Wait CX:DX microseconds.
       m.clock.sleep?.(Math.min((m.cx * 0x10000 + m.dx) / 1e6, 1.0));
-      m.setFlag(CF, false);
+      m.setFlag(CARRY_FLAG, false);
     } else {
       m.set8('ah', 0x86);
-      m.setFlag(CF, true);
+      m.setFlag(CARRY_FLAG, true);
     }
   }
 
@@ -319,12 +319,12 @@ export class Bios {
     } else if (ah === 0x02) {
       const t = m.clock.wall();
       m.set({ cx: (bcd(t.getHours()) << 8) | bcd(t.getMinutes()), dx: bcd(t.getSeconds()) << 8 });
-      m.setFlag(CF, false);
+      m.setFlag(CARRY_FLAG, false);
     } else if (ah === 0x04) {
       const t = m.clock.wall(), y = t.getFullYear();
       m.set({ cx: (bcd(Math.floor(y / 100)) << 8) | bcd(y % 100), dx: (bcd(t.getMonth() + 1) << 8) | bcd(t.getDate()) });
-      m.setFlag(CF, false);
-    } else m.setFlag(CF, false);
+      m.setFlag(CARRY_FLAG, false);
+    } else m.setFlag(CARRY_FLAG, false);
   }
 
   /** Handles INT 33h: no mouse driver. */

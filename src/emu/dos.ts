@@ -3,7 +3,7 @@
  *
  * Why a separate file: DOS is one job, apart from the BIOS (`bios.ts`) and the drive (`drive.ts`). `pc.ts` makes it.
  */
-import { CF, ZF } from './cpu';
+import { CARRY_FLAG, ZERO_FLAG } from './cpu';
 import type { Printer } from './bios';
 import { Drive, type FileNode, newDir, newFile } from './drive';
 import { Exit, type Machine, PSP_SEG, TOP_SEG } from './machine';
@@ -65,13 +65,13 @@ export class Dos {
   /** Ends a call with success (CF clear), and sets AX when given. */
   private ok(ax?: number) {
     if (ax !== undefined) this.m.set({ ax });
-    this.m.setFlag(CF, false);
+    this.m.setFlag(CARRY_FLAG, false);
   }
   /** Ends a call with an error (CF set, AX = code). */
   private err(code: number) {
     this.lastError = code;
     this.m.set({ ax: code });
-    this.m.setFlag(CF, true);
+    this.m.setFlag(CARRY_FLAG, true);
   }
   /** Gives the path at DS:DX. */
   private pathArg(seg = this.m.ds, off = this.m.dx): string { return latin1(this.m.asciiz(seg, off)); }
@@ -140,7 +140,7 @@ export class Dos {
   /** AH=02h: Display a character (ignored). */
   f02() {}
   /** AH=06h: Direct console I/O: no key. */
-  f06() { this.m.setFlag(ZF, true); this.m.set8('al', 0); }
+  f06() { this.m.setFlag(ZERO_FLAG, true); this.m.set8('al', 0); }
   /** AH=09h: Print a $-terminated string to the log. */
   f09() {
     const s = this.m.read(this.m.ds * 16 + this.m.dx, 512);
@@ -307,7 +307,7 @@ export class Dos {
       f.pos = pos;
     }
     m.set({ dx: Math.floor(pos / 0x10000), ax: pos & 0xFFFF });
-    m.setFlag(CF, false);
+    m.setFlag(CARRY_FLAG, false);
   }
   /** AH=43h: Get or set the file attributes. */
   f43() {
