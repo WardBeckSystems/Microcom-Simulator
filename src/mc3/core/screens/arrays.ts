@@ -1,5 +1,5 @@
 /**
- * The array editors of Define System (spec 03): IFB/PGM Sound, Camera Array, Call Array, Relay Control and
+ * The array editors of Define System (specification 03): IFB (Interruptible Foldback)/PGM Sound, Camera Array, Call Array, Relay Control and
  * Electronic Pegboard.
  *
  * Why a separate file: app.ts imports the five editors from one place. Each editor is in its own file.

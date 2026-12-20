@@ -133,11 +133,11 @@ describe('Matrix Index Table', () => {
   });
 
   it('F4 copies the previous line with increment (spec 02 §4.1)', () => {
-    const rows = [{ mn: '', ovl: '', attr: 0, term: '0', desc: '' },
-      { mn: '$019', ovl: 'X   ', attr: 0xc8, term: '1', desc: 'Cam 9'.padEnd(22) },
-      { mn: '', ovl: '', attr: 0, term: '0', desc: '' }];
+    const rows = [{ mn: '', overlay: '', attribute: 0, term: '0', description: '' },
+      { mn: '$019', overlay: 'X   ', attribute: 0xc8, term: '1', description: 'Cam 9'.padEnd(22) },
+      { mn: '', overlay: '', attribute: 0, term: '0', description: '' }];
     expect(copyIncrement(rows, 2)).toBe(true);
-    expect(rows[2]).toMatchObject({ mn: '$020', ovl: '    ', attr: 0xc8, term: '1', desc: 'Cam 10'.padEnd(22) });
+    expect(rows[2]).toMatchObject({ mn: '$020', overlay: '    ', attribute: 0xc8, term: '1', description: 'Cam 10'.padEnd(22) });
     rows[1].mn = '$099';
     expect(copyIncrement(rows, 2)).toBe(false);
   });

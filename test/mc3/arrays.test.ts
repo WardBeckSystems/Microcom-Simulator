@@ -4,7 +4,7 @@
  * Why a separate file: the array editors have their own test file, apart from the other screens.
  */
 import { describe, expect, it } from 'vitest';
-import { applyType, normType, typeText } from '../../src/mc3/core/screens/epc';
+import { applyType, normaliseType, typeText } from '../../src/mc3/core/screens/epc';
 import { ifbBuses, lowOf } from '../../src/mc3/core/screens/ifb';
 import { screen, startApp, type } from './harness';
 
@@ -110,10 +110,10 @@ describe('Electronic Pegboard', () => {
   });
 
   it('type validator and text round trip', () => {
-    expect(normType('')).toBe('PERM');
-    expect(normType('i')).toBe('INHB');
-    expect(normType('XT5')).toBe('XT05');
-    expect(normType('EV25')).toBeNull();
+    expect(normaliseType('')).toBe('PERM');
+    expect(normaliseType('i')).toBe('INHB');
+    expect(normaliseType('XT5')).toBe('XT05');
+    expect(normaliseType('EV25')).toBeNull();
     const it = { in: 1, out: 2, type: 0xff, ext: 0xff, comment: '' };
     applyType(it, 'XT05');
     expect(it).toMatchObject({ type: 0x42, ext: 5 });

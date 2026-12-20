@@ -1,11 +1,11 @@
 /**
  * Utilities ▸ People & Places (the person and the location of each port, engine `meta`) and Production Setup (the
- * name and the site of each production, engine `facmeta`). These are new in MicroCOM III, drawn in the MCOM style.
+ * name and the site of each production, engine `facmeta`). These are new in MicroCOM III, drawn in the MCOM (MicroCOM) style.
  *
  * Why a separate file: both screens edit the MicroCOM 2026 data, which the classic screens do not have. app.ts opens
  * them.
  */
-import { padThree, production, refreshStatus, type ScreenContext } from '../ctx';
+import { padThree, loadProduction, refreshStatus, type ScreenContext } from '../ctx';
 import type { FacilityMetadata, Location, Meta } from '../engine';
 import { KEY } from '../keys';
 import type { Production } from '../model';
@@ -13,13 +13,13 @@ import { cells, fit } from '../screen';
 import { clearMessage, form, message, messageWait, NUMERIC, openWindow, type Field } from '../tcxl';
 
 /** Gives a short text of a location (room, row, seat, or the site). Why: the list has one column for the place. */
-const where = (l: Location | undefined): string => {
-  if (!l) return '';
+const where = (location: Location | undefined): string => {
+  if (!location) return '';
   const parts: string[] = [];
-  if (l.room) parts.push(String(l.room));
-  if (l.row !== undefined && l.row !== null && l.row !== '') parts.push(`R${l.row}`);
-  if (l.seat !== undefined && l.seat !== null && l.seat !== '') parts.push(`S${l.seat}`);
-  if (!parts.length && l.site) parts.push(String(l.site));
+  if (location.room) parts.push(String(location.room));
+  if (location.row !== undefined && location.row !== null && location.row !== '') parts.push(`R${location.row}`);
+  if (location.seat !== undefined && location.seat !== null && location.seat !== '') parts.push(`S${location.seat}`);
+  if (!parts.length && location.site) parts.push(String(location.site));
   return parts.join(' ');
 };
 
@@ -27,63 +27,63 @@ const where = (l: Location | undefined): string => {
  * Gives a number for a typed number, the text for other text, or null for empty. Why: the location fields accept
  * both.
  */
-const num = (v: string): number | string | null => {
-  const t = v.trim();
-  if (!t) return null;
-  const n = Number(t);
-  return Number.isFinite(n) ? n : t;
+const number = (typed: string): number | string | null => {
+  const trimmed = typed.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : trimmed;
 };
 /** Gives a value as text ('' for undefined or null). Why: the fields start with the stored values. */
-const str = (v: unknown) => (v === undefined || v === null ? '' : String(v));
+const text = (value: unknown) => (value === undefined || value === null ? '' : String(value));
 
 /**
  * Shows the list of the ports with their person and place. Enter edits one. Why: the operator names the people at
  * the ports.
  */
-export async function peoplePlaces(ctx: ScreenContext) {
-  const { runtime: rt, engine: eng } = ctx;
-  const p = await production(ctx);
-  if (!p) return;
-  const N = p.busCount;
-  const w = openWindow(rt, 3, 1, 18, 78, 0, 0x30, 0x30);
-  w.prints(0, 0, 0x30, 'Bus│Code│  │ Name                   │ Role              │ Location');
-  w.horizontalLine(1, 0, 76, 0, 0x30);
-  for (const c of [3, 8, 11, 36, 56]) w.verticalLine(0, c, 14, 0, 0x30);
-  w.title(` People & Places - ${eng.facilityName(p.facility)} ${eng.productionName(p.facility)} `.slice(0, 70), 2, 0x30);
-  const meta = (b: number): Meta => eng.meta[String(p.globalPortId(b))] ?? {};
-  const line = (attr: number, row: number, b: number) => {
-    if (b < 1 || b > N) return;
-    const m = meta(b);
-    w.prints(row, 0, attr, padThree(b));
-    w.prints(row, 4, attr, p.mnemonic(b));
-    const e = cells(m.emoji ?? '')[0] ?? ' ';
-    w.prints(row, 9, attr, e + ' ');   // An emoji is two columns wide in a terminal. Keep a blank after it.
-    w.prints(row, 12, attr, fit(m.name ?? '', 24));
-    const kind = p.kind(b);
-    w.prints(row, 37, attr, fit(m.role ?? (kind === 'ifb' ? 'Talent' : ''), 19));
-    w.prints(row, 57, attr, fit(where(m.location), 19));
+export async function peoplePlaces(context: ScreenContext) {
+  const { runtime, engine: eng } = context;
+  const production = await loadProduction(context);
+  if (!production) return;
+  const busCount = production.busCount;
+  const window = openWindow(runtime, 3, 1, 18, 78, 0, 0x30, 0x30);
+  window.prints(0, 0, 0x30, 'Bus│Code│  │ Name                   │ Role              │ Location');
+  window.horizontalLine(1, 0, 76, 0, 0x30);
+  for (const column of [3, 8, 11, 36, 56]) window.verticalLine(0, column, 14, 0, 0x30);
+  window.title(` People & Places - ${eng.facilityName(production.facility)} ${eng.productionName(production.facility)} `.slice(0, 70), 2, 0x30);
+  const meta = (metadataBus: number): Meta => eng.meta[String(production.globalPortId(metadataBus))] ?? {};
+  const line = (attribute: number, row: number, lineBus: number) => {
+    if (lineBus < 1 || lineBus > busCount) return;
+    const metadata = meta(lineBus);
+    window.prints(row, 0, attribute, padThree(lineBus));
+    window.prints(row, 4, attribute, production.mnemonic(lineBus));
+    const error = cells(metadata.emoji ?? '')[0] ?? ' ';
+    window.prints(row, 9, attribute, error + ' ');   // An emoji is two columns wide in a terminal. Keep a blank after it.
+    window.prints(row, 12, attribute, fit(metadata.name ?? '', 24));
+    const kind = production.kind(lineBus);
+    window.prints(row, 37, attribute, fit(metadata.role ?? (kind === 'ifb' ? 'Talent' : ''), 19));
+    window.prints(row, 57, attribute, fit(where(metadata.location), 19));
   };
   let top = 1;
   let row = 2;
-  const paint = () => { for (let i = 0; i < 12; i++) line(0x31, 2 + i, top + i); };
+  const paint = () => { for (let index = 0; index < 12; index++) line(0x31, 2 + index, top + index); };
   paint();
-  rt.helpCategory = 5;
+  runtime.helpCategory = 5;
   for (;;) {
-    const b = top + row - 2;
-    message(rt, 6, 'ENTER..Edit Person & Place   F9..Production Setup   ESC/F10..Exit');
-    line(0x1f, row, b);
-    rt.screen.hideCursor();
-    const k = await rt.getKey();
-    line(0x31, row, b);
-    if (k === KEY.ESCAPE || k === KEY.F10) { w.close(); return; }
-    if (k === KEY.DOWN) { if (b < N) { if (row < 13) row++; else { top++; paint(); } } }
-    else if (k === KEY.UP) { if (b > 1) { if (row > 2) row--; else { top--; paint(); } } }
-    else if (k === KEY.HOME) { top = 1; row = 2; paint(); }
-    else if (k === KEY.END) { top = Math.max(1, N - 11); row = 2 + N - top; paint(); }
-    else if (k === KEY.PAGE_UP) { top = Math.max(1, top - 12); row = 2; paint(); }
-    else if (k === KEY.PAGE_DOWN) { top = Math.min(Math.max(1, N - 11), top + 12); row = 2; paint(); }
-    else if (k === KEY.ENTER) { await editPerson(ctx, p, b); paint(); }
-    else if (k === KEY.F9) { await productionSetup(ctx); w.title(` People & Places - ${eng.facilityName(p.facility)} ${eng.productionName(p.facility)} `.slice(0, 70), 2, 0x30); }
+    const rowBus = top + row - 2;
+    message(runtime, 6, 'ENTER..Edit Person & Place   F9..Production Setup   ESC/F10..Exit');
+    line(0x1f, row, rowBus);
+    runtime.screen.hideCursor();
+    const key = await runtime.getKey();
+    line(0x31, row, rowBus);
+    if (key === KEY.ESCAPE || key === KEY.F10) { window.close(); return; }
+    if (key === KEY.DOWN) { if (rowBus < busCount) { if (row < 13) row++; else { top++; paint(); } } }
+    else if (key === KEY.UP) { if (rowBus > 1) { if (row > 2) row--; else { top--; paint(); } } }
+    else if (key === KEY.HOME) { top = 1; row = 2; paint(); }
+    else if (key === KEY.END) { top = Math.max(1, busCount - 11); row = 2 + busCount - top; paint(); }
+    else if (key === KEY.PAGE_UP) { top = Math.max(1, top - 12); row = 2; paint(); }
+    else if (key === KEY.PAGE_DOWN) { top = Math.min(Math.max(1, busCount - 11), top + 12); row = 2; paint(); }
+    else if (key === KEY.ENTER) { await editPerson(context, production, rowBus); paint(); }
+    else if (key === KEY.F9) { await productionSetup(context); window.title(` People & Places - ${eng.facilityName(production.facility)} ${eng.productionName(production.facility)} `.slice(0, 70), 2, 0x30); }
   }
 }
 
@@ -91,110 +91,110 @@ export async function peoplePlaces(ctx: ScreenContext) {
  * Edits the person and the location of one port and sends them with F10. Why: People & Places calls it for the port
  * under the cursor.
  */
-async function editPerson(ctx: ScreenContext, p: Production, bus: number) {
-  const { runtime: rt, engine: eng } = ctx;
-  const gid = p.globalPortId(bus);
-  const m: Meta = eng.meta[String(gid)] ?? {};
-  const l: Location = m.location ?? {};
-  const w = openWindow(rt, 5, 9, 19, 70, 0, 0x2f, 0x2f);
-  const kind = p.kind(bus);
-  w.title(` ${eng.facilityName(p.facility)} Bus ${padThree(bus)} ${p.mnemonic(bus).trim()} (${kind === 'ifb' ? 'talent' : kind}) `, 2, 0x2f);
+async function editPerson(context: ScreenContext, production: Production, bus: number) {
+  const { runtime, engine: eng } = context;
+  const globalPortId = production.globalPortId(bus);
+  const metadata: Meta = eng.meta[String(globalPortId)] ?? {};
+  const location: Location = metadata.location ?? {};
+  const window = openWindow(runtime, 5, 9, 19, 70, 0, 0x2f, 0x2f);
+  const kind = production.kind(bus);
+  window.title(` ${eng.facilityName(production.facility)} Bus ${padThree(bus)} ${production.mnemonic(bus).trim()} (${kind === 'ifb' ? 'talent' : kind}) `, 2, 0x2f);
   const labels: [number, number, string][] = [
     [0, 1, 'Name:'], [1, 1, 'Role:'], [2, 1, 'Emoji:'], [4, 1, 'Site:'], [5, 1, 'Building:'],
     [6, 1, 'Floor:'], [6, 26, 'Room:'], [7, 1, 'Row:'], [7, 26, 'Seat:'], [8, 1, 'X (m):'], [8, 26, 'Y (m):'],
     [9, 1, 'Latitude:'], [9, 26, 'Longitude:'],
   ];
-  for (const [r, c, t] of labels) w.prints(r, c, 0x2f, t);
-  w.prints(3, 1, 0x2e, 'Location');
-  if (kind === 'ifb') w.prints(11, 1, 0x2e, 'Talent position: IFB earpiece, listen-only mic.');
-  const at = (r: number, c: number) => ({ row: w.top + r, column: w.left + c });
+  for (const [labelRow, labelColumn, labelText] of labels) window.prints(labelRow, labelColumn, 0x2f, labelText);
+  window.prints(3, 1, 0x2e, 'Location');
+  if (kind === 'ifb') window.prints(11, 1, 0x2e, 'Talent position: IFB earpiece, listen-only mic.');
+  const at = (fieldRow: number, fieldColumn: number) => ({ row: window.top + fieldRow, column: window.left + fieldColumn });
   const fields: Field[] = [
-    { ...at(0, 12), width: 40, value: m.name ?? '' },
-    { ...at(1, 12), width: 40, value: m.role ?? '' },
-    { ...at(2, 12), width: 2, value: m.emoji ?? '' },
-    { ...at(4, 12), width: 30, value: str(l.site) },
-    { ...at(5, 12), width: 30, value: str(l.building) },
-    { ...at(6, 12), width: 8, value: str(l.floor) },
-    { ...at(6, 37), width: 20, value: str(l.room) },
-    { ...at(7, 12), width: 8, value: str(l.row) },
-    { ...at(7, 37), width: 8, value: str(l.seat) },
-    { ...at(8, 12), width: 10, value: str(l.x), charOk: NUMERIC },
-    { ...at(8, 37), width: 10, value: str(l.y), charOk: NUMERIC },
-    { ...at(9, 12), width: 11, value: str(l.lat), charOk: NUMERIC },
-    { ...at(9, 37), width: 11, value: str(l.lon), charOk: NUMERIC },
+    { ...at(0, 12), width: 40, value: metadata.name ?? '' },
+    { ...at(1, 12), width: 40, value: metadata.role ?? '' },
+    { ...at(2, 12), width: 2, value: metadata.emoji ?? '' },
+    { ...at(4, 12), width: 30, value: text(location.site) },
+    { ...at(5, 12), width: 30, value: text(location.building) },
+    { ...at(6, 12), width: 8, value: text(location.floor) },
+    { ...at(6, 37), width: 20, value: text(location.room) },
+    { ...at(7, 12), width: 8, value: text(location.row) },
+    { ...at(7, 37), width: 8, value: text(location.seat) },
+    { ...at(8, 12), width: 10, value: text(location.x), charOk: NUMERIC },
+    { ...at(8, 37), width: 10, value: text(location.y), charOk: NUMERIC },
+    { ...at(9, 12), width: 11, value: text(location.lat), charOk: NUMERIC },
+    { ...at(9, 37), width: 11, value: text(location.lon), charOk: NUMERIC },
   ];
   // The emoji is one grapheme, shown in one cell.
   fields[2].value = cells(fields[2].value)[0] ?? '';
-  message(rt, 6, 'Editing Person & Place!  <F10> saves to Matrix, <ESC> aborts.');
-  const res = await form(rt, fields, 0x20, 0x2f);
-  clearMessage(rt);
-  if (res.key === KEY.ESCAPE) { w.close(); return; }
-  const v = res.values;
-  const emoji = cells(v[2].trim())[0] ?? '';
+  message(runtime, 6, 'Editing Person & Place!  <F10> saves to Matrix, <ESC> aborts.');
+  const result = await form(runtime, fields, 0x20, 0x2f);
+  clearMessage(runtime);
+  if (result.key === KEY.ESCAPE) { window.close(); return; }
+  const values = result.values;
+  const emoji = cells(values[2].trim())[0] ?? '';
   const meta = {
-    name: v[0].trim(), role: v[1].trim(), emoji,
+    name: values[0].trim(), role: values[1].trim(), emoji,
     location: {
-      site: v[3].trim() || null, building: v[4].trim() || null, floor: num(v[5]), room: v[6].trim() || null,
-      row: num(v[7]), seat: num(v[8]), x: num(v[9]), y: num(v[10]), lat: num(v[11]), lon: num(v[12]),
+      site: values[3].trim() || null, building: values[4].trim() || null, floor: number(values[5]), room: values[6].trim() || null,
+      row: number(values[7]), seat: number(values[8]), x: number(values[9]), y: number(values[10]), lat: number(values[11]), lon: number(values[12]),
     },
   };
-  message(rt, 18, 'Saving Person & Place, please wait!', 0x47);
+  message(runtime, 18, 'Saving Person & Place, please wait!', 0x47);
   try {
-    await eng.transact(p.facility, [{ t: 'meta', gid, meta }]);
-    const loc: Location = {};
-    for (const [k, val] of Object.entries(meta.location)) if (val !== null) (loc as Record<string, unknown>)[k] = val;
-    const nm: Meta = { location: { ...(m.location ?? {}), ...loc } };
-    if (meta.name) nm.name = meta.name;
-    if (meta.role) nm.role = meta.role;
-    if (meta.emoji) nm.emoji = meta.emoji;
-    eng.meta[String(gid)] = nm;
-    clearMessage(rt);
-  } catch (e) {
-    await messageWait(rt, 4, `Matrix Engine error: ${(e as Error).message}`.slice(0, 72));
+    await eng.transact(production.facility, [{ t: 'meta', gid: globalPortId, meta }]);
+    const location: Location = {};
+    for (const [key, value] of Object.entries(meta.location)) if (value !== null) (location as Record<string, unknown>)[key] = value;
+    const newMetadata: Meta = { location: { ...(metadata.location ?? {}), ...location } };
+    if (meta.name) newMetadata.name = meta.name;
+    if (meta.role) newMetadata.role = meta.role;
+    if (meta.emoji) newMetadata.emoji = meta.emoji;
+    eng.meta[String(globalPortId)] = newMetadata;
+    clearMessage(runtime);
+  } catch (error) {
+    await messageWait(runtime, 4, `Matrix Engine error: ${(error as Error).message}`.slice(0, 72));
   }
-  w.close();
+  window.close();
 }
 
 /**
  * Runs Utilities ▸ Production Setup: the name, the site, the building and the coordinates of the production
  * (facmeta). Why: the status panel and MicroCOM 2026 show them.
  */
-export async function productionSetup(ctx: ScreenContext) {
-  const { runtime: rt, engine: eng, workspace: ws } = ctx;
-  const f = ws.current;
-  const fm: FacilityMetadata = eng.facilityMetadata[String(f)] ?? {};
-  const w = openWindow(rt, 8, 14, 18, 66, 0, 0x2f, 0x2f);
-  w.centers(0, 0x2f, `Production Setup  ${eng.facilityName(f)}`);
+export async function productionSetup(context: ScreenContext) {
+  const { runtime, engine: eng, workspace } = context;
+  const facility = workspace.current;
+  const fm: FacilityMetadata = eng.facilityMetadata[String(facility)] ?? {};
+  const window = openWindow(runtime, 8, 14, 18, 66, 0, 0x2f, 0x2f);
+  window.centers(0, 0x2f, `Production Setup  ${eng.facilityName(facility)}`);
   const rows: [string, string, number][] = [
     ['Name:', fm.name ?? '', 28], ['Site:', fm.site ?? '', 28], ['Building:', fm.building ?? '', 28],
-    ['Latitude:', str(fm.lat), 11], ['Longitude:', str(fm.lon), 11],
+    ['Latitude:', text(fm.lat), 11], ['Longitude:', text(fm.lon), 11],
   ];
-  rows.forEach(([l], i) => w.prints(2 + i, 1, 0x2f, l));
+  rows.forEach(([label], index) => window.prints(2 + index, 1, 0x2f, label));
   const prof = eng.profile;
-  const secs = prof?.sections.map(s => `${s.count} ${s.label}`).join(', ') ?? '';
-  w.prints(8, 1, 0x2e, `Ports: ${padThree(eng.slice)}  ${secs}`.slice(0, w.width - 1));
-  const fields: Field[] = rows.map(([, v, width], i) => ({ row: w.top + 2 + i, column: w.left + 13, width, value: v,
-    charOk: i >= 3 ? NUMERIC : undefined }));
-  message(rt, 10, 'Please Enter Production Name and Site!  <F10> saves, <ESC> aborts.');
-  const res = await form(rt, fields, 0x20, 0x2f);
-  clearMessage(rt);
-  if (res.key !== KEY.ESCAPE) {
-    const v = res.values.map(s => s.trim());
-    const meta: FacilityMetadata = { name: v[0], site: v[1], building: v[2] };
-    const lat = num(v[3]); const lon = num(v[4]);
+  const sections = prof?.sections.map(section => `${section.count} ${section.label}`).join(', ') ?? '';
+  window.prints(8, 1, 0x2e, `Ports: ${padThree(eng.slice)}  ${sections}`.slice(0, window.width - 1));
+  const fields: Field[] = rows.map(([, value, width], index) => ({ row: window.top + 2 + index, column: window.left + 13, width, value,
+    charOk: index >= 3 ? NUMERIC : undefined }));
+  message(runtime, 10, 'Please Enter Production Name and Site!  <F10> saves, <ESC> aborts.');
+  const result = await form(runtime, fields, 0x20, 0x2f);
+  clearMessage(runtime);
+  if (result.key !== KEY.ESCAPE) {
+    const values = result.values.map(value => value.trim());
+    const meta: FacilityMetadata = { name: values[0], site: values[1], building: values[2] };
+    const lat = number(values[3]); const lon = number(values[4]);
     if (lat !== null) meta.lat = lat as number;
     if (lon !== null) meta.lon = lon as number;
     try {
-      await eng.transact(f, [{ t: 'facmeta', facility: f, meta }]);
-      eng.facilityMetadata[String(f)] = { ...fm, ...meta };
-      message(rt, 16, '       *** Saving Production Setup! ***         ');
-      await rt.waitKey(600);
-    } catch (e) {
-      await messageWait(rt, 4, `Matrix Engine error: ${(e as Error).message}`.slice(0, 72));
+      await eng.transact(facility, [{ t: 'facmeta', facility, meta }]);
+      eng.facilityMetadata[String(facility)] = { ...fm, ...meta };
+      message(runtime, 16, '       *** Saving Production Setup! ***         ');
+      await runtime.waitKey(600);
+    } catch (error) {
+      await messageWait(runtime, 4, `Matrix Engine error: ${(error as Error).message}`.slice(0, 72));
     }
-    clearMessage(rt);
+    clearMessage(runtime);
   }
-  w.close();
-  refreshStatus(ctx);
+  window.close();
+  refreshStatus(context);
 }
 

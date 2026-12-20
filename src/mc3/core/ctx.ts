@@ -99,7 +99,7 @@ export function clock(context: ScreenContext) {
  * Gives the working copy of the active production, or null with a message when the engine does not answer. Why: each
  * editor screen starts with it.
  */
-export async function production(context: ScreenContext): Promise<Production | null> {
+export async function loadProduction(context: ScreenContext): Promise<Production | null> {
   try {
     return await context.workspace.load();
   } catch (error) {
