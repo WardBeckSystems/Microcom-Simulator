@@ -85,9 +85,25 @@ impl Plugin for Microcom {
     }
 }
 
+/// The application, as it declares itself (wbs_plugin::shape): its name, model, domain and the MXL flows it makes.
+///
+/// Why: the SDP and the NMOS senders tag each flow with its app, its domain and the domain's shape.
+pub static APP: wbs_plugin::shape::App = wbs_plugin::shape::App { name: "MICROCOM", model: "M7003", domain: wbs_plugin::shape::Domain::Intercom, flows: &["wbs-microcom-0", "wbs-microcom-1", "wbs-microcom-2", "wbs-microcom-3", "wbs-microcom-4", "wbs-microcom-5", "wbs-microcom-6", "wbs-microcom-7", "wbs-microcom-8", "wbs-microcom-9"] };
+
 /// Plugs the MicroCOM matrix engine into the host, and its intercom output flows into the signal paths.
 /// Why: the Tap host calls this at start to add /api/microcom; the AES67 SDPs and the signal map read the hops.
 pub fn plug() {
+    wbs_plugin::shape::declare(&APP);
     wbs_plugin::register(&Microcom);
     wbs_plugin::path::provide(crate::audio::hop);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn declares_itself() {
+        wbs_plugin::shape::declare(&super::APP);
+        let a = wbs_plugin::shape::app_of("wbs-microcom-12").expect("wbs-microcom-12 has its app");
+        assert_eq!((a.name, a.domain), ("MICROCOM", wbs_plugin::shape::Domain::Intercom));
+    }
 }
