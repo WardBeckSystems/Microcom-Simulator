@@ -26,7 +26,7 @@ import { Access, ADMIN } from '../src/local/access';
 import { FacilityConfig, type Pending } from '../src/local/config';
 import { Host, stationView, viewScope } from '../src/local/host';
 import { CLASSIC_PROFILE, Profile } from '../src/local/profile';
-import type { Msg } from '../src/local/engine';
+import type { EngineMessage } from '../src/local/engine';
 
 /** The mcom-tui folder. Why: the live Python engine runs from there. */
 const TUI = resolve(import.meta.dirname, '../../mcom-tui');
@@ -151,7 +151,7 @@ async function runTs(blocks: ReturnType<typeof blockSet>) {
   const engine = host.engine;
   engine.events = [];
   engine.links.clear();
-  const published: Msg[] = [];
+  const published: EngineMessage[] = [];
   engine.publish = m => { published.push(m); };
   const snap = () => { const s = norm(engine.snapshot()) as Record<string, unknown>; s.events = strip(s.events as never); return s; };
   const out: Record<string, unknown> = { initial: snap(), steps: [] };
@@ -166,7 +166,7 @@ async function runTs(blocks: ReturnType<typeof blockSet>) {
     } else if (step.flush) {
       engine.flush();
     } else {
-      const role = step.role == null ? ADMIN : { admin: false, gid: step.role };
+      const role = step.role == null ? ADMIN : { admin: false, globalPortId: step.role };
       try {
         const r = host.handle(role, step.msg!) as Record<string, unknown> | null;
         if (r && r.t === 'panellink') r.url = '<url>';

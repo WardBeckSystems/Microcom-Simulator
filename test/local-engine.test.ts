@@ -14,7 +14,7 @@ import { panelRoutePath } from '../src/local/mode';
 import { CLASSIC_PROFILE, Profile } from '../src/local/profile';
 import { PROTOCOL } from '../src/matrix/types';
 import { resolvePanel } from '../src/panel/route';
-import type { Msg } from '../src/local/engine';
+import type { EngineMessage } from '../src/local/engine';
 
 /** Makes a host with the classic profile. Why: each test starts with a new engine. */
 async function newHost() {
@@ -78,7 +78,7 @@ describe('frame link (link.py protocol)', () => {
     const p = pc(host, 0, [bad]);
     await vi.advanceTimersByTimeAsync(1000);
     expect(p.rx).toContain(CR);
-    host.handle({ admin: true, gid: null }, { t: 'fault', facility: 0, faults: { offline: true } });
+    host.handle({ admin: true, globalPortId: null }, { t: 'fault', facility: 0, faults: { offline: true } });
     const before = p.rx.length;
     await vi.advanceTimersByTimeAsync(2000);
     expect(p.rx.length).toBeLessThanOrEqual(before + 1);       // offline: no more ENQ
@@ -103,7 +103,7 @@ describe('frame link (link.py protocol)', () => {
 describe('connections and audio', () => {
   it('a panel-link token sees only its station; the operator sees everything', async () => {
     const host = await newHost();
-    const got: Msg[] = [], op: Msg[] = [];
+    const got: EngineMessage[] = [], op: EngineMessage[] = [];
     const panel = host.connect(host.access.panelToken(5), 'https://x.github.io/sim/panel.html', { json: m => got.push(m), binary: () => {} });
     host.connect(null, 'https://x.github.io/sim/matrix.html', { json: m => op.push(m), binary: () => {} });
     expect(got[0]).toEqual({ t: 'hello', admin: false, gid: 5, proto: PROTOCOL });
@@ -124,7 +124,7 @@ describe('connections and audio', () => {
     const host = await newHost();
     const e = host.engine;
     e.key(5, 0, 'toggle');                            // Key 1 of CAM1 talks to DIR (bus 1).
-    const toDir: ArrayBuffer[] = [], said: Msg[] = [];
+    const toDir: ArrayBuffer[] = [], said: EngineMessage[] = [];
     e.subscribers.add(m => { if (m.t === 'said') said.push(m); });
     const dir = host.connect(null, 'http://h/', { json: () => {}, binary: b => toDir.push(b) });
     dir.message(JSON.stringify({ t: 'audio', on: true, gid: 1 }));

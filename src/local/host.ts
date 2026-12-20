@@ -13,7 +13,7 @@ import { LAYOUT, keyed, listed, venueKeys } from './stable';
 import { Access, mayOperate, type Role } from './access';
 import { AudioHub, type Send } from './audio';
 import * as demo from './demo';
-import { Engine, type Msg, type StateStore } from './engine';
+import { Engine, type EngineMessage, type StateStore } from './engine';
 import { History } from './history';
 import { ByteReader, FacilityLink } from './link';
 import { Profile, type ProfileRaw } from './profile';
@@ -37,7 +37,7 @@ type R = Record<string, unknown>;
 
 /** Gives the part of a message that a panel-link client can see, or null (server.py station_view).
  * Why: a panel must not get the data of other panels. */
-export function stationView(msg: Msg, gid: number, scope: Set<number>): Msg | null {
+export function stationView(msg: EngineMessage, gid: number, scope: Set<number>): EngineMessage | null {
   const t = msg.t;
   const routeOk = (r: number[]) => scope.has(r[0]) || scope.has(r[1]);
   const inScope = (d: R = {}) => Object.fromEntries(Object.entries(d).filter(([k]) => scope.has(Number(k))));
@@ -70,7 +70,7 @@ export function stationView(msg: Msg, gid: number, scope: Set<number>): Msg | nu
 }
 
 /** The output of one connection: JSON messages and binary audio frames. */
-export interface Out { json(m: Msg): void; binary(b: ArrayBuffer): void }
+export interface Out { json(m: EngineMessage): void; binary(b: ArrayBuffer): void }
 /** One client connection: messages in, and close. */
 export interface Conn { message(data: string | ArrayBuffer): void; close(): void }
 
@@ -104,8 +104,8 @@ export class Host {
       // The store keeps {base, patch} (diff.ts). An older whole state is left behind.
       const saver: StateStore | null = store ? { save: s => store.save(this.saved(s as Record<string, unknown>)) } : null;
       this.engine = new Engine(profile, saver, null);
-      [this.engine.facilities, this.engine.extKeys, this.engine.panelModels] = demo.build(profile);
-      [this.engine.meta, this.engine.facMeta] = demo.buildMeta(profile, this.engine.facilities);
+      [this.engine.facilities, this.engine.extendedKeys, this.engine.panelModels] = demo.build(profile);
+      [this.engine.meta, this.engine.facilityMetadata] = demo.buildMeta(profile, this.engine.facilities);
       const built = this.engine.state();
       this.base = keyed(built, this.venueKeys, profile.slice);
       const s = state as { base?: string; layout?: string; patch?: unknown } | null;
@@ -126,8 +126,8 @@ export class Host {
     } else {
       this.engine = new Engine(profile, store, state);
       if (!state) {
-        [this.engine.facilities, this.engine.extKeys, this.engine.panelModels] = demo.build(profile);
-        [this.engine.meta, this.engine.facMeta] = demo.buildMeta(profile, this.engine.facilities);
+        [this.engine.facilities, this.engine.extendedKeys, this.engine.panelModels] = demo.build(profile);
+        [this.engine.meta, this.engine.facilityMetadata] = demo.buildMeta(profile, this.engine.facilities);
         this.engine.log('config', 'demo programming loaded for all facilities');
         this.engine.recompute(false);
         this.engine.save();
@@ -182,11 +182,11 @@ export class Host {
   connect(token: string | null, pageUrl: string, out: Out): Conn {
     const engine = this.engine;
     const role = this.access.role(token);
-    const view = role.admin ? (m: Msg) => m : (m: Msg) => stationView(m, role.gid!, viewScope(engine, role.gid!));
+    const view = role.admin ? (m: EngineMessage) => m : (m: EngineMessage) => stationView(m, role.globalPortId!, viewScope(engine, role.globalPortId!));
     let audioGid: number | null = null;
     const sendAudio: Send = b => out.binary(b);
-    const sub = (m: Msg) => { const v = view(m); if (v) out.json(v); };
-    out.json({ t: 'hello', admin: role.admin, gid: role.gid, proto: PROTOCOL });
+    const sub = (m: EngineMessage) => { const v = view(m); if (v) out.json(v); };
+    out.json({ t: 'hello', admin: role.admin, gid: role.globalPortId, proto: PROTOCOL });
     const first = view({ t: 'snapshot', state: engine.snapshot() });
     if (first) out.json(first);
     engine.subscribers.add(sub);
@@ -195,14 +195,14 @@ export class Host {
       message: data => {
         if (closed) return;
         if (data instanceof ArrayBuffer) {
-          if (audioGid) this.audio.micFrame(audioGid, data);
+          if (audioGid) this.audio.microphoneFrame(audioGid, data);
           return;
         }
-        let reply: Msg | null;
+        let reply: EngineMessage | null;
         try {
           const msg = JSON.parse(data) as R;
           if (msg.t === 'audio') {
-            const gid = num(msg.gid || role.gid || 0);
+            const gid = num(msg.gid || role.globalPortId || 0);
             if (!mayOperate(role, gid)) throw new Error('not your panel');
             if (audioGid) { this.audio.removeListener(audioGid, sendAudio); audioGid = null; }
             if (msg.on && gid) { this.audio.addListener(gid, sendAudio); audioGid = gid; }
@@ -233,11 +233,11 @@ export class Host {
   }
 
   /** Handles one request and gives the direct reply, if there is one (server.py handle()). */
-  handle(role: Role, msg: R, pageUrl = 'http://localhost/'): Msg | null {
+  handle(role: Role, msg: R, pageUrl = 'http://localhost/'): EngineMessage | null {
     const engine = this.engine;
     const t = msg.t as string;
     if (!role.admin) {
-      if (!STATION_OPS.has(t) || num(msg.gid ?? 0) !== role.gid) throw new Error('this link only operates its own panel');
+      if (!STATION_OPS.has(t) || num(msg.gid ?? 0) !== role.globalPortId) throw new Error('this link only operates its own panel');
       if (t === 'meta' && Object.keys((msg.meta as R) ?? {}).some(k => k !== 'name' && k !== 'emoji')) {
         throw new Error('a panel may only set its own name and emoji');
       }
@@ -247,8 +247,8 @@ export class Host {
       case 'key': engine.key(num(need('gid')), num(need('slot')), (msg.action as string) ?? 'toggle'); break;
       case 'station': return { t: 'station', station: engine.station(num(need('gid'))) };
       case 'meta': engine.setMeta(num(need('gid')), need('meta') as R); break;
-      case 'facmeta': engine.setFacMeta(num(need('facility')), need('meta') as R); break;
-      case 'getcfg': { const f = num(need('facility')); return { t: 'cfg', facility: f, cfg: engine.getConfig(f) }; }
+      case 'facmeta': engine.setFacilityMetadata(num(need('facility')), need('meta') as R); break;
+      case 'getcfg': { const f = num(need('facility')); return { t: 'cfg', facility: f, cfg: engine.getConfiguration(f) }; }
       case 'getmeta': {
         // The people of one production (the Tap's operator snapshot leaves them out, Microcom-Simulator#1).
         const f = num(need('facility'));
@@ -257,11 +257,11 @@ export class Host {
         return { t: 'metas', facility: f,
           meta: Object.fromEntries(Object.entries(engine.meta).filter(([g]) => Number(g) >= lo && Number(g) < hi)) };
       }
-      case 'setcfg': engine.setConfig(num(need('facility')), need('changes') as R); break;
+      case 'setcfg': engine.setConfiguration(num(need('facility')), need('changes') as R); break;
       case 'heard': this.proximity.heard(num(need('gid')), num(need('blip')), num(need('emitter')), Number(need('snr'))); break;
       case 'near': {
         const pairs = this.proximity.near();
-        return { t: 'near', near: role.admin ? pairs : pairs.filter(p => p.slice(0, 2).includes(role.gid!)) };
+        return { t: 'near', near: role.admin ? pairs : pairs.filter(p => p.slice(0, 2).includes(role.globalPortId!)) };
       }
       case 'history': {
         const gid = num(need('gid'));
@@ -269,10 +269,10 @@ export class Host {
       }
       case 'talent': engine.setTalent(num(need('gid')), msg.mic as boolean | undefined, msg.cough as boolean | undefined); break;
       case 'panellink': { const gid = num(need('gid')); return { t: 'panellink', gid, url: this.panelLink(gid, pageUrl) }; }
-      case 'xt': engine.setXt(num(need('facility')), num(need('n')), !!need('on')); break;
+      case 'xt': engine.setExternalTrigger(num(need('facility')), num(need('n')), !!need('on')); break;
       case 'clear': engine.clear(); break;
-      case 'extkeys': engine.setExtKeys(num(need('gid')), need('keys') as never); break;
-      case 'mcrvenue': engine.setMcrVenue(num(need('facility'))); break;
+      case 'extkeys': engine.setExtendedKeys(num(need('gid')), need('keys') as never); break;
+      case 'mcrvenue': engine.setMasterControlVenue(num(need('facility'))); break;
       case 'panelmodel': engine.setPanelModel(num(need('gid')), (msg.model as string) || null); break;
       case 'fault': {
         const link = this.links.get(num(need('facility')));
@@ -301,7 +301,7 @@ export class Host {
     const role = this.access.role(token);
     const seg = this.history.get(id);
     if (!seg) return null;
-    const scope = role.admin ? new Set<number>() : viewScope(this.engine, role.gid!);
+    const scope = role.admin ? new Set<number>() : viewScope(this.engine, role.globalPortId!);
     if (!(role.admin || scope.has(seg.src) || [...seg.dsts].some(d => scope.has(d)))) return null;
     return History.wav(seg);
   }

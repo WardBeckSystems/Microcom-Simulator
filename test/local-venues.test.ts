@@ -27,9 +27,9 @@ describe('the venues matrix', () => {
     expect(e.profile.ports).toBe(9600);
     expect(e.facilities.length).toBe(150);
     expect(VENUES.length).toBeGreaterThan(100);
-    expect(e.facMeta[0].name).toBe(VENUES[0].name);
+    expect(e.facilityMetadata[0].name).toBe(VENUES[0].name);
     expect(e.facilities[0].mnemonic[1].trim()).toBe(VENUES[0].ports[0][0]);
-    expect(e.facMeta[149].name).toBe('SPARE 150');
+    expect(e.facilityMetadata[149].name).toBe('SPARE 150');
     for (let f = 0; f < VENUES.length; f++) {
       expect(e.facilities[f].mnemonic[33].trim()).toBe('SUBM');
       expect(e.facilities[f].mnemonic[34].trim()).toBe('AUX');
@@ -44,20 +44,20 @@ describe('the venues matrix', () => {
     const h = await make(null, saves);
     const mc = masterControl()!;
     const mcr = mc * 64 + 1;
-    expect(h.engine.extKeys[mcr][0].targets).toEqual([1]);
-    expect(h.handle({ admin: true, gid: null }, { t: 'mcrvenue', facility: 3 })).toBeNull();
-    expect(h.engine.extKeys[mcr][0].targets).toEqual([3 * 64 + 1]);
-    expect(h.engine.facMeta[mc].controls).toBe(3);
+    expect(h.engine.extendedKeys[mcr][0].targets).toEqual([1]);
+    expect(h.handle({ admin: true, globalPortId: null }, { t: 'mcrvenue', facility: 3 })).toBeNull();
+    expect(h.engine.extendedKeys[mcr][0].targets).toEqual([3 * 64 + 1]);
+    expect(h.engine.facilityMetadata[mc].controls).toBe(3);
     const saved = h.saved();
     expect(JSON.stringify(saved).length).toBeLessThan(4000);
     const again = await make(saved);
-    expect(again.engine.extKeys[mcr][0].targets).toEqual([3 * 64 + 1]);
-    expect(again.engine.facMeta[mc].controls).toBe(3);
+    expect(again.engine.extendedKeys[mcr][0].targets).toEqual([3 * 64 + 1]);
+    expect(again.engine.facilityMetadata[mc].controls).toBe(3);
   });
 
   it('saves keyed by venue, and saves an older patch keyed by number again keyed by venue', async () => {
     const h = await make();
-    h.handle({ admin: true, gid: null }, { t: 'meta', gid: 7, meta: { name: 'Pat Q' } });
+    h.handle({ admin: true, globalPortId: null }, { t: 'meta', gid: 7, meta: { name: 'Pat Q' } });
     const k = `${VENUES[0].rack}.${VENUES[0].key}/7`;
     expect((h.saved().patch as { meta: Record<string, { name: string }> }).meta[k].name).toBe('Pat Q');
     const saves: unknown[] = [];
