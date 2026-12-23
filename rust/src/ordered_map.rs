@@ -13,72 +13,72 @@ use std::hash::Hash;
 
 /// The ordered map. Why: a HashMap has no order, and the replies must have the browser engine's order.
 #[derive(Clone, Debug)]
-pub struct OMap<K, V> {
-    slots: Vec<Option<(K, V)>>,
-    index: HashMap<K, usize>,
+pub struct OrderedMap<Key, Item> {
+    slots: Vec<Option<(Key, Item)>>,
+    index: HashMap<Key, usize>,
 }
 
-impl<K: Hash + Eq + Clone, V> Default for OMap<K, V> {
+impl<Key: Hash + Eq + Clone, Item> Default for OrderedMap<Key, Item> {
     fn default() -> Self {
         Self { slots: Vec::new(), index: HashMap::new() }
     }
 }
 
-impl<K: Hash + Eq + Clone, V> OMap<K, V> {
+impl<Key: Hash + Eq + Clone, Item> OrderedMap<Key, Item> {
     /// Makes an empty map. Why: the engine makes its maps with `new`.
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Gives the number of keys. Why: the status reply counts the items.
-    pub fn len(&self) -> usize {
+    pub fn entry_count(&self) -> usize {
         self.index.len()
     }
 
-    /// Gives true when the map has no keys. Why: clippy asks for it beside `len`.
+    /// Gives true when the map has no keys. Why: clippy asks for it beside `entry_count`.
     pub fn is_empty(&self) -> bool {
         self.index.is_empty()
     }
 
     /// Gives true when the map has the key. Why: the engine checks a key before it adds one.
-    pub fn contains_key(&self, k: &K) -> bool {
-        self.index.contains_key(k)
+    pub fn contains_key(&self, key: &Key) -> bool {
+        self.index.contains_key(key)
     }
 
     /// Gives the value of a key. Why: the engine reads entries by key.
-    pub fn get(&self, k: &K) -> Option<&V> {
-        self.index.get(k).and_then(|&i| self.slots[i].as_ref()).map(|(_, v)| v)
+    pub fn get(&self, key: &Key) -> Option<&Item> {
+        self.index.get(key).and_then(|&slot| self.slots[slot].as_ref()).map(|(_, value)| value)
     }
 
     /// Gives the value of a key to change it. Why: the engine changes entries in place.
-    pub fn get_mut(&mut self, k: &K) -> Option<&mut V> {
-        match self.index.get(k) {
-            Some(&i) => self.slots[i].as_mut().map(|(_, v)| v),
+    pub fn find_mutable(&mut self, key: &Key) -> Option<&mut Item> {
+        match self.index.get(key) {
+            Some(&slot) => self.slots[slot].as_mut().map(|(_, value)| value),
             None => None,
         }
     }
 
     /// Sets the value of a key. A new key goes last; a key that is there keeps its position.
     /// Why: this is the rule of `Map.set` in JavaScript.
-    pub fn set(&mut self, k: K, v: V) {
-        if let Some(&i) = self.index.get(&k) {
-            self.slots[i] = Some((k, v));
+    pub fn set(&mut self, key: Key, value: Item) {
+        if let Some(&slot) = self.index.get(&key) {
+            self.slots[slot] = Some((key, value));
         } else {
-            self.index.insert(k.clone(), self.slots.len());
-            self.slots.push(Some((k, v)));
+            self.index.insert(key.clone(), self.slots.len());
+            self.slots.push(Some((key, value)));
         }
     }
 
     /// Removes a key and gives its value. Why: the engine removes routes and sessions.
     ///
     /// When more than half of the slots are empty (and there are more than 64), the map compacts its slots.
-    pub fn remove(&mut self, k: &K) -> Option<V> {
-        let i = self.index.remove(k)?;
-        let out = self.slots[i].take().map(|(_, v)| v);
+    pub fn remove(&mut self, key: &Key) -> Option<Item> {
+        let slot = self.index.remove(key)?;
+        let removed = self.slots[slot].take().map(|(_, value)| value);
         if self.slots.len() > 64 && self.index.len() * 2 < self.slots.len() {
             self.compact();
         }
-        out
+        removed
     }
 
     /// Removes all the keys. Why: a reset of the engine clears its maps.
@@ -91,30 +91,30 @@ impl<K: Hash + Eq + Clone, V> OMap<K, V> {
     fn compact(&mut self) {
         let slots = std::mem::take(&mut self.slots);
         self.index.clear();
-        for (k, v) in slots.into_iter().flatten() {
-            self.index.insert(k.clone(), self.slots.len());
-            self.slots.push(Some((k, v)));
+        for (key, value) in slots.into_iter().flatten() {
+            self.index.insert(key.clone(), self.slots.len());
+            self.slots.push(Some((key, value)));
         }
     }
 
     /// Gives the entries in order. Why: replies list the entries in insertion order.
-    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.slots.iter().filter_map(|s| s.as_ref().map(|(k, v)| (k, v)))
+    pub fn entries(&self) -> impl Iterator<Item = (&Key, &Item)> {
+        self.slots.iter().filter_map(|slot| slot.as_ref().map(|(key, value)| (key, value)))
     }
 
-    /// Gives the values in order. Why: as `iter`, for the values only.
-    pub fn values(&self) -> impl Iterator<Item = &V> {
-        self.iter().map(|(_, v)| v)
+    /// Gives the values in order. Why: as `entries`, for the values only.
+    pub fn values(&self) -> impl Iterator<Item = &Item> {
+        self.entries().map(|(_, value)| value)
     }
 
     /// Gives the values in order, to change them. Why: the engine changes all the entries in one pass.
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
-        self.slots.iter_mut().filter_map(|s| s.as_mut().map(|(_, v)| v))
+    pub fn values_mutable(&mut self) -> impl Iterator<Item = &mut Item> {
+        self.slots.iter_mut().filter_map(|slot| slot.as_mut().map(|(_, value)| value))
     }
 
-    /// Gives the keys in order. Why: as `iter`, for the keys only.
-    pub fn keys(&self) -> impl Iterator<Item = &K> {
-        self.iter().map(|(k, _)| k)
+    /// Gives the keys in order. Why: as `entries`, for the keys only.
+    pub fn keys(&self) -> impl Iterator<Item = &Key> {
+        self.entries().map(|(key, _)| key)
     }
 }
 
@@ -124,22 +124,22 @@ mod tests {
 
     #[test]
     fn keeps_javascript_map_order() {
-        let mut m = OMap::new();
-        m.set(3, 'a');
-        m.set(1, 'b');
-        m.set(2, 'c');
-        m.set(3, 'd');
-        assert_eq!(m.iter().map(|(k, v)| (*k, *v)).collect::<Vec<_>>(), vec![(3, 'd'), (1, 'b'), (2, 'c')]);
-        m.remove(&1);
-        m.set(1, 'e');
-        assert_eq!(m.keys().copied().collect::<Vec<_>>(), vec![3, 2, 1]);
-        for i in 10..200 {
-            m.set(i, 'x');
+        let mut map = OrderedMap::new();
+        map.set(3, 'a');
+        map.set(1, 'b');
+        map.set(2, 'c');
+        map.set(3, 'd');
+        assert_eq!(map.entries().map(|(key, value)| (*key, *value)).collect::<Vec<_>>(), vec![(3, 'd'), (1, 'b'), (2, 'c')]);
+        map.remove(&1);
+        map.set(1, 'e');
+        assert_eq!(map.keys().copied().collect::<Vec<_>>(), vec![3, 2, 1]);
+        for key in 10..200 {
+            map.set(key, 'x');
         }
-        for i in 10..190 {
-            m.remove(&i);
+        for key in 10..190 {
+            map.remove(&key);
         }
-        assert_eq!(m.len(), 13);
-        assert_eq!(m.keys().take(4).copied().collect::<Vec<_>>(), vec![3, 2, 1, 190]);
+        assert_eq!(map.entry_count(), 13);
+        assert_eq!(map.keys().take(4).copied().collect::<Vec<_>>(), vec![3, 2, 1, 190]);
     }
 }

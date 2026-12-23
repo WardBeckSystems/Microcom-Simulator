@@ -11,12 +11,12 @@
 //! The MicroCOM 2026 people and places are in `people.rs` (re-exported here as `build_meta` and `Meta`).
 //!
 //! Why a separate file: the programming of the productions is one job. `host.rs` calls `build` and `build_meta`;
-//! `engine.rs` calls `mcr_keys`.
+//! `engine.rs` calls `master_control_keys`.
 
-use crate::config::{key_labels, Epc, FacilityConfig};
+use crate::configuration::{key_labels, Epc, FacilityConfiguration};
 use crate::profile::{pad2, pad3, Profile};
-use crate::routing::ExtKey;
-use crate::venues::{self, AUX, SUB_MIC};
+use crate::routing::ExtendedKey;
+use crate::venues::{self, AUXILIARY, SUB_MICROPHONE};
 use std::collections::BTreeMap;
 
 pub use crate::people::{build_meta, Meta};
@@ -27,19 +27,19 @@ const ROLES: [&str; 24] = [
     "VTR", "LD", "EVS", "SHD", "TX", "ENG", "RF", "CAP", "STG",
 ];
 /// The attribute byte of a talk/listen key. Why: the demo keys are talk/listen keys.
-const TL: i64 = 0xc0;
+const TALK_LISTEN: i64 = 0xc0;
 
 /// Gives the text padded or cut to 4 characters. Why: MicroCOM mnemonics have 4 characters.
-fn ljust4(s: &str) -> String {
-    format!("{s:<4}").chars().take(4).collect()
+fn justified_to_four(text: &str) -> String {
+    format!("{text:<4}").chars().take(4).collect()
 }
 
 /// The demo: (configurations, extended keys by port, panel models by port). Why: `host.rs` loads all three.
-pub type Demo = (Vec<FacilityConfig>, BTreeMap<i64, Vec<ExtKey>>, BTreeMap<i64, String>);
+pub type Demo = (Vec<FacilityConfiguration>, BTreeMap<i64, Vec<ExtendedKey>>, BTreeMap<i64, String>);
 
 /// Makes an extended key that talks (and listens when `listen`). Why: all the demo extended keys talk.
-fn ext(label: String, targets: Vec<i64>, listen: bool) -> ExtKey {
-    ExtKey { label, targets, talk: Some(true), listen: Some(listen) }
+fn extended_key(label: String, targets: Vec<i64>, listen: bool) -> ExtendedKey {
+    ExtendedKey { label, targets, talk: Some(true), listen: Some(listen) }
 }
 
 /// Gives the demo programming for the profile. The venues' profile goes to `build_venues`.
@@ -49,43 +49,43 @@ pub fn build(profile: &Profile) -> Demo {
     if profile.venues {
         return build_venues(profile);
     }
-    let mut facs = Vec::new();
+    let mut configurations = Vec::new();
     let slice = profile.slice as usize;
-    for f in 0..profile.facilities {
-        let mut c = FacilityConfig { size: profile.mcom_size.min(96), ..Default::default() };
-        for p in &profile.port_list[f * slice..(f + 1) * slice] {
-            let b = p.local;
-            let mn = match p.kind {
-                "panel" if b as usize <= ROLES.len() => ROLES[b as usize - 1].to_string(),
-                "panel" => format!("P{}", pad3(b)),
-                "ifb" => format!("IF{}", pad2(b - 24)),
-                "remote" => format!("R{}", pad2(b - 32)),
-                "util" => format!("U{}", pad2(b - 48)),
-                _ => format!("${}", pad3(b)),
+    for production in 0..profile.facilities {
+        let mut configuration = FacilityConfiguration { size: profile.mcom_size.min(96), ..Default::default() };
+        for port in &profile.port_list[production * slice..(production + 1) * slice] {
+            let bus = port.local;
+            let mnemonic = match port.kind {
+                "panel" if bus as usize <= ROLES.len() => ROLES[bus as usize - 1].to_string(),
+                "panel" => format!("P{}", pad3(bus)),
+                "ifb" => format!("IF{}", pad2(bus - 24)),
+                "remote" => format!("R{}", pad2(bus - 32)),
+                "util" => format!("U{}", pad2(bus - 48)),
+                _ => format!("${}", pad3(bus)),
             };
-            c.mnemonic.insert(b, ljust4(&mn));
-            c.attr.insert(b, TL | if p.kind == "ifb" { 0x02 } else { 0 });
-            c.desc.insert(b, format!("{} {}", p.label, p.kind));
-            c.term.insert(b, "0".into());
+            configuration.mnemonic.insert(bus, justified_to_four(&mnemonic));
+            configuration.attribute.insert(bus, TALK_LISTEN | if port.kind == "ifb" { 0x02 } else { 0 });
+            configuration.description.insert(bus, format!("{} {}", port.label, port.kind));
+            configuration.term.insert(bus, "0".into());
         }
         // Panels: one of each 7800-series station across the production.
         let types: [(i64, &str); 8] =
             [(1, "6"), (2, "4"), (3, "2"), (4, "8"), (13, "3"), (14, "9"), (15, "7"), (16, "5")];
-        for b in 1..=24i64 {
-            let t = types.iter().find(|(n, _)| *n == b).map(|(_, t)| *t).unwrap_or("1");
-            c.term.insert(b, t.into());
+        for bus in 1..=24i64 {
+            let type_code = types.iter().find(|(panel, _)| *panel == bus).map(|(_, type_code)| *type_code).unwrap_or("1");
+            configuration.term.insert(bus, type_code.into());
             let mut keys = vec![[0i64, 0i64]; 40];
-            let tl = |v: std::ops::Range<i64>| v.map(|t| (t, TL)).collect::<Vec<_>>();
-            let plan: Vec<(i64, i64)> = match b {
+            let talk_listen = |targets: std::ops::Range<i64>| targets.map(|target| (target, TALK_LISTEN)).collect::<Vec<_>>();
+            let plan: Vec<(i64, i64)> = match bus {
                 1 => vec![
-                    (5, TL),
-                    (6, TL),
-                    (7, TL),
-                    (8, TL),
-                    (3, TL),
-                    (4, TL),
-                    (2, TL),
-                    (25, TL),
+                    (5, TALK_LISTEN),
+                    (6, TALK_LISTEN),
+                    (7, TALK_LISTEN),
+                    (8, TALK_LISTEN),
+                    (3, TALK_LISTEN),
+                    (4, TALK_LISTEN),
+                    (2, TALK_LISTEN),
+                    (25, TALK_LISTEN),
                     (1, 0xc1),
                     (2, 0xc1),
                     (1, 0xc4),
@@ -93,184 +93,184 @@ pub fn build(profile: &Profile) -> Demo {
                     (1, 0xc5),
                     (1, 0xc6),
                     (1, 0xcb),
-                    (33, TL),
+                    (33, TALK_LISTEN),
                 ],
-                2 => [vec![(1, TL), (4, TL)], tl(25..33), vec![(1, 0xc1), (1, 0xc5), (34, TL)]].concat(),
-                3 => vec![(1, TL), (4, TL), (26, TL), (1, 0xc1), (1, 0xc5), (34, TL)],
-                5..=12 => vec![(1, TL), (3, TL), (1, 0xc5)],
-                _ => vec![(1, TL), (2, TL), (if b + 24 <= 48 { b + 24 } else { 33 }, TL)],
+                2 => [vec![(1, TALK_LISTEN), (4, TALK_LISTEN)], talk_listen(25..33), vec![(1, 0xc1), (1, 0xc5), (34, TALK_LISTEN)]].concat(),
+                3 => vec![(1, TALK_LISTEN), (4, TALK_LISTEN), (26, TALK_LISTEN), (1, 0xc1), (1, 0xc5), (34, TALK_LISTEN)],
+                5..=12 => vec![(1, TALK_LISTEN), (3, TALK_LISTEN), (1, 0xc5)],
+                _ => vec![(1, TALK_LISTEN), (2, TALK_LISTEN), (if bus + 24 <= 48 { bus + 24 } else { 33 }, TALK_LISTEN)],
             };
-            let labels = key_labels(t).unwrap_or_default();
-            let slots: Vec<usize> = labels.iter().enumerate().filter(|(_, l)| !l.is_empty()).map(|(i, _)| i).collect();
-            let extra: Vec<(i64, i64)> = (13..25).filter(|&t| t != b).map(|t| (t, TL)).chain(tl(26..33)).collect();
+            let labels = key_labels(type_code).unwrap_or_default();
+            let slots: Vec<usize> = labels.iter().enumerate().filter(|(_, label)| !label.is_empty()).map(|(index, _)| index).collect();
+            let extra: Vec<(i64, i64)> = (13..25).filter(|&target| target != bus).map(|target| (target, TALK_LISTEN)).chain(talk_listen(26..33)).collect();
             let all = [plan, extra].concat();
-            for i in 0..slots.len().min(all.len()) {
-                keys[slots[i]] = [all[i].0, all[i].1];
+            for index in 0..slots.len().min(all.len()) {
+                keys[slots[index]] = [all[index].0, all[index].1];
             }
-            c.keys.insert(b, keys);
-            let mut g = vec![5, 6, 7, 8, 9, 10, 2, 3, 4];
-            g.resize(24, 0);
-            c.groups.insert(b, g);
+            configuration.keys.insert(bus, keys);
+            let mut padded_groups = vec![5, 6, 7, 8, 9, 10, 2, 3, 4];
+            padded_groups.resize(24, 0);
+            configuration.groups.insert(bus, padded_groups);
         }
-        c.call[0] = [vec![5, 6, 7, 8, 9, 10, 11, 12], vec![0; 16]].concat();
-        c.call[1] = [vec![33, 34, 35, 36], vec![0; 20]].concat();
-        c.cam[..8].copy_from_slice(&[5, 6, 7, 8, 9, 10, 11, 12]);
-        c.cam_flags = vec![0x81, 0, 0, 0, 0, 0, 0, 0];
-        c.iso[..8].copy_from_slice(&[5, 6, 7, 8, 9, 10, 11, 12]);
-        for i in 0..8 {
-            // IFB n -> bus 25+n, program from remote 41+n.
-            c.ifb_bus[i] = 25 + i as i64;
-            c.ifb_pgm[i] = 41 + i as i64;
+        configuration.call[0] = [vec![5, 6, 7, 8, 9, 10, 11, 12], vec![0; 16]].concat();
+        configuration.call[1] = [vec![33, 34, 35, 36], vec![0; 20]].concat();
+        configuration.camera_array[..8].copy_from_slice(&[5, 6, 7, 8, 9, 10, 11, 12]);
+        configuration.camera_flags = vec![0x81, 0, 0, 0, 0, 0, 0, 0];
+        configuration.iso[..8].copy_from_slice(&[5, 6, 7, 8, 9, 10, 11, 12]);
+        for index in 0..8 {
+            // Each IFB (Interruptible Foldback) goes to bus 25 plus its index, with its program from remote 41 plus its index.
+            configuration.ifb_bus[index] = 25 + index as i64;
+            configuration.ifb_program[index] = 41 + index as i64;
         }
-        c.ifb_mode = 1;
-        c.pgm_limit = 48;
-        c.relay_out[0] = 49; // Relay 1 follows a talk into UTL01 (for example, a cue light).
-        c.relay_mask[0] = "ff".repeat(30);
-        let e = |inp, out, typ, ext, comment: &str| Epc { inp, out, typ, ext, comment: comment.into() };
-        c.epc = vec![
-            e(33, 4, 0x40, 0xff, "R01 to AUD perm"),
-            e(1, 49, 0xc4, 1, "EV01 DIR<>UTL01"),
-            e(34, 1, 0x42, 1, "XT01 R02 to DIR"),
+        configuration.ifb_mode = 1;
+        configuration.program_limit = 48;
+        configuration.relay_out[0] = 49; // Relay 1 follows a talk into UTL01 (for example, a cue light).
+        configuration.relay_mask[0] = "ff".repeat(30);
+        let epc_row = |input, out, type_code, external_trigger, comment: &str| Epc { input, out, type_code, external_trigger, comment: comment.into() };
+        configuration.epc = vec![
+            epc_row(33, 4, 0x40, 0xff, "R01 to AUD perm"),
+            epc_row(1, 49, 0xc4, 1, "EV01 DIR<>UTL01"),
+            epc_row(34, 1, 0x42, 1, "XT01 R02 to DIR"),
         ];
-        c.keypad = ["$0..", "$1..", "$2.."].iter().map(|s| s.to_string()).collect();
-        c.keypad.extend(std::iter::repeat_n("    ".to_string(), 12));
-        c.keypad.extend(["IF..", "    ", "    "].iter().map(|s| s.to_string()));
-        for (i, s) in ["CAMS", "PROD", "    ", "    "].iter().enumerate() {
-            c.phantom[i] = s.to_string();
+        configuration.keypad = ["$0..", "$1..", "$2.."].iter().map(|text| text.to_string()).collect();
+        configuration.keypad.extend(std::iter::repeat_n("    ".to_string(), 12));
+        configuration.keypad.extend(["IF..", "    ", "    "].iter().map(|text| text.to_string()));
+        for (index, text) in ["CAMS", "PROD", "    ", "    "].iter().enumerate() {
+            configuration.phantom[index] = text.to_string();
         }
-        facs.push(c);
+        configurations.push(configuration);
     }
     // Cross-production extended keys: each director can talk to the director of the next production and to a
     // shared master control (last production, panel 1).
-    let mut ext_keys: BTreeMap<i64, Vec<ExtKey>> = BTreeMap::new();
-    let nf = profile.facilities as i64;
-    let last = nf - 1;
-    let g1 = |f: i64| profile.gid(f, 1).expect("panel 1");
-    for f in 0..nf {
-        let nxt = g1((f + 1) % nf);
-        ext_keys.insert(
-            g1(f),
-            vec![ext(format!("P{}", pad2((f + 1) % nf + 1)), vec![nxt], true), ext("MCR".into(), vec![g1(last)], true)],
+    let mut extended_keys: BTreeMap<i64, Vec<ExtendedKey>> = BTreeMap::new();
+    let production_count = profile.facilities as i64;
+    let last = production_count - 1;
+    let first_panel = |production: i64| profile.global_port_id(production, 1).expect("panel 1");
+    for production in 0..production_count {
+        let next_panel = first_panel((production + 1) % production_count);
+        extended_keys.insert(
+            first_panel(production),
+            vec![extended_key(format!("P{}", pad2((production + 1) % production_count + 1)), vec![next_panel], true), extended_key("MCR".into(), vec![first_panel(last)], true)],
         );
     }
     // Matrix panel models: each producer gets a 32-key M7832. The master control gets a 64-key M7864.
     let mut models: BTreeMap<i64, String> = BTreeMap::new();
-    for f in 0..nf {
-        let prd = profile.gid(f, 2).expect("panel 2");
-        models.insert(prd, "M7832".into());
-        ext_keys.insert(
-            prd,
-            (1..17).map(|i| ext(format!("D{}", pad2((f + i) % nf + 1)), vec![g1((f + i) % nf)], true)).collect(),
+    for production in 0..production_count {
+        let producer = profile.global_port_id(production, 2).expect("panel 2");
+        models.insert(producer, "M7832".into());
+        extended_keys.insert(
+            producer,
+            (1..17).map(|index| extended_key(format!("D{}", pad2((production + index) % production_count + 1)), vec![first_panel((production + index) % production_count)], true)).collect(),
         );
     }
-    models.insert(profile.gid(0, 2).expect("panel 2"), "M2026P".into()); // PROD01 producer: the MicroCOM 2026 producer panel.
-    models.insert(profile.gid(0, 4).expect("panel 4"), "M2026".into()); // PROD01 audio: the MicroCOM 2026 station.
-    let mcr = g1(last);
-    models.insert(mcr, "M7864".into());
-    let mut m: Vec<ExtKey> = (0..nf - 1).map(|f| ext(format!("D{}", pad2(f + 1)), vec![g1(f)], true)).collect();
-    m.push(ext("ALL".into(), (0..nf - 1).map(g1).collect(), false));
-    ext_keys.insert(mcr, m);
-    (facs, ext_keys, models)
+    models.insert(profile.global_port_id(0, 2).expect("panel 2"), "M2026P".into()); // PROD01 producer: the MicroCOM 2026 producer panel.
+    models.insert(profile.global_port_id(0, 4).expect("panel 4"), "M2026".into()); // PROD01 audio: the MicroCOM 2026 station.
+    let master_control_port = first_panel(last);
+    models.insert(master_control_port, "M7864".into());
+    let mut master_keys: Vec<ExtendedKey> = (0..production_count - 1).map(|production| extended_key(format!("D{}", pad2(production + 1)), vec![first_panel(production)], true)).collect();
+    master_keys.push(extended_key("ALL".into(), (0..production_count - 1).map(first_panel).collect(), false));
+    extended_keys.insert(master_control_port, master_keys);
+    (configurations, extended_keys, models)
 }
 
 // ---- The venues' matrix (profile.venues) ---------------------------------------------------------------
-/// Gives the programming of the venues' matrix. Production n is venue n (venues.rs):
+/// Gives the programming of the venues' matrix. Each production is the venue with the same number (venues.rs):
 ///
 /// - Ports 1-24 are its panels and 25-32 its talent (IFB/Mic). The venue's intercom show names and keys them.
-/// - 33 SUB MIC and 34 AUX are its two default inputs (routed nowhere).
+/// - 33 `SUB MIC` and 34 `AUX` are its two default inputs (routed nowhere).
 /// - 35-48 are remotes and 49-64 utility.
 /// - The productions after the last venue are spares: they have names but no keys.
-/// - Nothing carries audio by itself: no EPC permanent routes, no IFB program, no relays.
+/// - Nothing carries audio by itself: no EPC (Electronic Pegboard) permanent routes, no IFB program, no relays.
 /// - Panel 1 of MASTER CONTROL is a 64-key M7864. Its extended keys reach the venue that it controls.
 ///
 /// Why (user, 2026-12-12): "no audio should be routed to any venue at this time". `build` calls it for the venues' profile.
 pub fn build_venues(profile: &Profile) -> Demo {
-    let vs = venues::all();
+    let venue_list = venues::all();
     let slice = profile.slice as usize;
     let types: [(i64, &str); 8] = [(1, "6"), (2, "4"), (3, "2"), (4, "8"), (13, "3"), (14, "9"), (15, "7"), (16, "5")];
-    let mut facs = Vec::new();
-    for f in 0..profile.facilities {
-        let v = vs.get(f);
-        let mut c = FacilityConfig { size: profile.mcom_size.min(96), ..Default::default() };
+    let mut configurations = Vec::new();
+    for production in 0..profile.facilities {
+        let venue = venue_list.get(production);
+        let mut configuration = FacilityConfiguration { size: profile.mcom_size.min(96), ..Default::default() };
         let mut bus_of: BTreeMap<String, i64> = BTreeMap::new();
-        for p in &profile.port_list[f * slice..(f + 1) * slice] {
-            let b = p.local;
-            let (mn, desc) = match (v, b) {
-                (Some(v), 1..=32) => {
-                    let (mn, role) = &v.ports[(b - 1) as usize];
-                    (mn.clone(), format!("{} {}", v.name, if role.is_empty() { mn } else { role }))
+        for port in &profile.port_list[production * slice..(production + 1) * slice] {
+            let bus = port.local;
+            let (mnemonic, description) = match (venue, bus) {
+                (Some(venue), 1..=32) => {
+                    let (mnemonic, role) = &venue.ports[(bus - 1) as usize];
+                    (mnemonic.clone(), format!("{} {}", venue.name, if role.is_empty() { mnemonic } else { role }))
                 }
-                (Some(v), SUB_MIC) => ("SUBM".into(), format!("{} SUB MIC", v.name)),
-                (Some(v), AUX) => ("AUX".into(), format!("{} AUX", v.name)),
+                (Some(venue), SUB_MICROPHONE) => ("SUBM".into(), format!("{} SUB MIC", venue.name)),
+                (Some(venue), AUXILIARY) => ("AUX".into(), format!("{} AUX", venue.name)),
                 _ => {
-                    let mn = match p.kind {
-                        "panel" => format!("P{}", pad3(b)),
-                        "ifb" => format!("IF{}", pad2(b - 24)),
-                        "remote" => format!("R{}", pad2(b - 32)),
-                        "util" => format!("U{}", pad2(b - 48)),
-                        _ => format!("${}", pad3(b)),
+                    let mnemonic = match port.kind {
+                        "panel" => format!("P{}", pad3(bus)),
+                        "ifb" => format!("IF{}", pad2(bus - 24)),
+                        "remote" => format!("R{}", pad2(bus - 32)),
+                        "util" => format!("U{}", pad2(bus - 48)),
+                        _ => format!("${}", pad3(bus)),
                     };
-                    let name = v.map(|v| v.name.clone()).unwrap_or_else(|| format!("SPARE {}", f + 1));
-                    let what = format!("{} {}", name, p.kind);
-                    (mn, what)
+                    let name = venue.map(|venue| venue.name.clone()).unwrap_or_else(|| format!("SPARE {}", production + 1));
+                    let what = format!("{} {}", name, port.kind);
+                    (mnemonic, what)
                 }
             };
-            bus_of.entry(mn.trim().to_string()).or_insert(b);
-            c.mnemonic.insert(b, ljust4(&mn));
-            c.attr.insert(b, TL | if p.kind == "ifb" { 0x02 } else { 0 });
-            c.desc.insert(b, desc);
-            c.term.insert(b, "0".into());
+            bus_of.entry(mnemonic.trim().to_string()).or_insert(bus);
+            configuration.mnemonic.insert(bus, justified_to_four(&mnemonic));
+            configuration.attribute.insert(bus, TALK_LISTEN | if port.kind == "ifb" { 0x02 } else { 0 });
+            configuration.description.insert(bus, description);
+            configuration.term.insert(bus, "0".into());
         }
-        let Some(v) = v else {
-            facs.push(c);
+        let Some(venue) = venue else {
+            configurations.push(configuration);
             continue;
         };
-        for b in 1..=24i64 {
-            let t = types.iter().find(|(n, _)| *n == b).map(|(_, t)| *t).unwrap_or("1");
-            c.term.insert(b, t.into());
-            let mn = &v.ports[(b - 1) as usize].0;
-            let targets: Vec<i64> = v.keys.get(mn).map(|ts| ts.iter().filter_map(|t| bus_of.get(t).copied()).collect()).unwrap_or_default();
-            let labels = key_labels(t).unwrap_or_default();
-            let slots: Vec<usize> = labels.iter().enumerate().filter(|(_, l)| !l.is_empty()).map(|(i, _)| i).collect();
+        for bus in 1..=24i64 {
+            let type_code = types.iter().find(|(number, _)| *number == bus).map(|(_, type_code)| *type_code).unwrap_or("1");
+            configuration.term.insert(bus, type_code.into());
+            let mnemonic = &venue.ports[(bus - 1) as usize].0;
+            let targets: Vec<i64> = venue.keys.get(mnemonic).map(|names| names.iter().filter_map(|target| bus_of.get(target).copied()).collect()).unwrap_or_default();
+            let labels = key_labels(type_code).unwrap_or_default();
+            let slots: Vec<usize> = labels.iter().enumerate().filter(|(_, label)| !label.is_empty()).map(|(index, _)| index).collect();
             let mut keys = vec![[0i64, 0i64]; 40];
             for (slot, bus) in slots.iter().zip(targets.iter()) {
-                keys[*slot] = [*bus, TL];
+                keys[*slot] = [*bus, TALK_LISTEN];
             }
-            c.keys.insert(b, keys);
+            configuration.keys.insert(bus, keys);
         }
-        let cams: Vec<i64> = (1..=24i64).filter(|b| v.ports[(*b - 1) as usize].0.starts_with("CAM")).take(8).collect();
-        for (i, b) in cams.iter().enumerate() {
-            c.cam[i] = *b;
-            c.iso[i] = *b;
+        let cameras: Vec<i64> = (1..=24i64).filter(|bus| venue.ports[(*bus - 1) as usize].0.starts_with("CAM")).take(8).collect();
+        for (index, bus) in cameras.iter().enumerate() {
+            configuration.camera_array[index] = *bus;
+            configuration.iso[index] = *bus;
         }
-        for i in 0..8 {
-            c.ifb_bus[i] = 25 + i as i64; // IFB n -> the bus of its talent. No program feed (no audio routed).
+        for index in 0..8 {
+            configuration.ifb_bus[index] = 25 + index as i64; // Each IFB goes to the bus of its talent. No program feed (no audio routed).
         }
-        c.ifb_mode = 1;
-        c.pgm_limit = 48;
-        c.keypad = ["$0..", "$1..", "$2.."].iter().map(|s| s.to_string()).collect();
-        c.keypad.extend(std::iter::repeat_n("    ".to_string(), 12));
-        c.keypad.extend(["IF..", "    ", "    "].iter().map(|s| s.to_string()));
-        facs.push(c);
+        configuration.ifb_mode = 1;
+        configuration.program_limit = 48;
+        configuration.keypad = ["$0..", "$1..", "$2.."].iter().map(|text| text.to_string()).collect();
+        configuration.keypad.extend(std::iter::repeat_n("    ".to_string(), 12));
+        configuration.keypad.extend(["IF..", "    ", "    "].iter().map(|text| text.to_string()));
+        configurations.push(configuration);
     }
-    let mut ext_keys: BTreeMap<i64, Vec<ExtKey>> = BTreeMap::new();
+    let mut extended_keys: BTreeMap<i64, Vec<ExtendedKey>> = BTreeMap::new();
     let mut models: BTreeMap<i64, String> = BTreeMap::new();
-    if let Some(mc) = venues::master_control().filter(|&m| m < profile.facilities) {
-        let mcr = profile.gid(mc as i64, 1).expect("panel 1");
-        models.insert(mcr, "M7864".into());
-        ext_keys.insert(mcr, mcr_keys(profile, &facs, 0));
+    if let Some(master) = venues::master_control().filter(|&production| production < profile.facilities) {
+        let master_control_port = profile.global_port_id(master as i64, 1).expect("panel 1");
+        models.insert(master_control_port, "M7864".into());
+        extended_keys.insert(master_control_port, master_control_keys(profile, &configurations, 0));
     }
-    (facs, ext_keys, models)
+    (configurations, extended_keys, models)
 }
 
-/// Gives the extended keys of MASTER CONTROL onto production `f`: one key for each port 1-32 (its panels and talent),
-/// named by mnemonic. Why: MASTER CONTROL picks a venue, and `Engine::set_mcr_venue` gives it these keys.
-pub fn mcr_keys(profile: &Profile, facs: &[FacilityConfig], f: usize) -> Vec<ExtKey> {
+/// Gives the extended keys of MASTER CONTROL onto `production`: one key for each port 1-32 (its panels and talent),
+/// named by mnemonic. Why: MASTER CONTROL picks a venue, and `Engine::set_master_control_venue` gives it these keys.
+pub fn master_control_keys(profile: &Profile, configurations: &[FacilityConfiguration], production: usize) -> Vec<ExtendedKey> {
     (1..=32i64)
-        .filter_map(|b| {
-            let g = profile.gid(f as i64, b)?;
-            let mn = facs.get(f).and_then(|c| c.mnemonic.get(&b)).map(|m| m.trim().to_string()).unwrap_or_default();
-            Some(ext(if mn.is_empty() { format!("P{}", pad2(b)) } else { mn }, vec![g], true))
+        .filter_map(|bus| {
+            let port = profile.global_port_id(production as i64, bus)?;
+            let mnemonic = configurations.get(production).and_then(|configuration| configuration.mnemonic.get(&bus)).map(|name| name.trim().to_string()).unwrap_or_default();
+            Some(extended_key(if mnemonic.is_empty() { format!("P{}", pad2(bus)) } else { mnemonic }, vec![port], true))
         })
         .collect()
 }

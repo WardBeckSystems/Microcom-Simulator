@@ -4,24 +4,24 @@
 //! - It is the same engine that the MicroCOM simulator runs in the browser.
 //! - It has 9600 ports in 150 productions of 64 ports. Each production is a venue.
 //! - It holds panels, IFB/Mic, remotes and utility ports; keys, groups, call and camera arrays, ISOs, conferences,
-//!   EPC pegboard events, extended cross-production keys, relays, talent mics, people and places.
+//!   EPC (Electronic Pegboard) events, extended cross-production keys, relays, talent microphones, people and places.
 //!
-//! The XTM's MicroCOM III screen sends the simulator's WebSocket messages to it, carried over HTTP:
+//! The MicroCOM III screen of the XTM (Ward-Beck XTM console) sends the simulator's WebSocket messages to it, carried over HTTP (HyperText Transfer Protocol):
 //!
 //! POST /api/microcom/open  {}                     {"id": n, "msgs": [hello, snapshot]}
-//! POST /api/microcom/send  {"id": n, "data": msg} {"msgs": [direct reply?, ...queued broadcasts]}
+//! POST /api/microcom/send  {"id": n, "data": message} {"msgs": [direct reply?, ...queued broadcasts]}
 //! GET  /api/microcom/poll?id=n                    {"msgs": [...queued broadcasts]}
 //! POST /api/microcom/close {"id": n}              {"ok": true}
 //! GET  /api/microcom                              {"ok", "ports", "productions", "slice", "clients", "routes", "active", "proto", "dsp"}
 //!
-//! - The engine drops a connection that gets no poll and no send for 150 s. After that, the API gives 404: open a
+//! - The engine drops a connection that gets no poll and no send for 150 seconds. After that, the API (Application Programming Interface) gives 404: open a
 //!   new connection.
-//! - The intercom audio is in the Tap's mix engine (Tap #17): a visited venue claims a DSP chunk (`chunks.rs`), its
-//!   crosspoints are a mix table (`mix.rs`), and one thread carries the table in MXL flows on the TAI clock
-//!   (`audio.rs`: wbs-microcom-<gid> out, wbs-microcom-rx-<gid> in, SUB MIC / AUX on the Bit Spitter's SWEEP DN). The
-//!   active venues are kept in the STATEBASE (`kept.rs`). `audio` {on, gid} joins a panel and names its flows.
+//! - The intercom audio is in the Tap's mix engine (Tap #17): a visited venue claims a DSP (Digital Signal Processing) chunk (`chunks.rs`), its
+//!   crosspoints are a mix table (`mix.rs`), and one thread carries the table in MXL (Media eXchange Layer) flows on the TAI (International Atomic Time) clock
+//!   (see audio.rs: wbs-microcom-<global_port_id> out, wbs-microcom-rx-<global_port_id> in, `SUB MIC` / `AUX` on the Bit Spitter's SWEEP DN). The
+//!   active venues are kept in the STATEBASE (see kept.rs). The message `audio {on, gid}` joins a panel and names its flows.
 //! - The Tap engine does not do these items. It answers {"t": "error", "message": "not in the Tap engine"}:
-//!   proximity, said-history and clips, the serial FacilityLink (MCOM.EXE), MCOM setup import, panel links.
+//!   proximity, said-history and clips, the serial FacilityLink (MCOM.EXE), MCOM (MicroCOM) setup import, panel links.
 //! - The engine keeps its state in microcom.json beside the log. The file holds only the changes from the venues'
 //!   programming. The engine builds the venues' programming again at each start.
 //!
@@ -30,15 +30,15 @@
 
 pub mod audio;
 pub mod chunks;
-pub mod config;
+pub mod configuration;
 pub mod demo;
-pub mod diff;
+pub mod difference;
 pub mod engine;
 pub mod host;
-pub mod js;
+pub mod javascript;
 pub mod kept;
 pub mod mix;
-pub mod omap;
+pub mod ordered_map;
 pub mod people;
 pub mod plugin;
 pub mod profile;
@@ -73,7 +73,7 @@ static HOST: OnceLock<Mutex<Host>> = OnceLock::new();
 /// shows it as idle.
 pub fn devices() -> Vec<wbs_plugin::Device> {
     match HOST.get() {
-        Some(h) => vec![h.lock().unwrap_or_else(|e| e.into_inner()).device()],
+        Some(host) => vec![host.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).device()],
         None => vec![host::idle_device()],
     }
 }
@@ -82,7 +82,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 ///
 /// Why: the API handlers in `plugin.rs` and the ticker all use the same engine.
 pub fn host() -> MutexGuard<'static, Host> {
-    HOST.get_or_init(|| Mutex::new(Host::new(Some(store_path())))).lock().unwrap_or_else(|e| e.into_inner())
+    HOST.get_or_init(|| Mutex::new(Host::new(Some(store_path())))).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Starts the engine, the restore of the kept venues, and the ticker thread.
@@ -105,28 +105,28 @@ pub fn start() {
             loop {
                 std::thread::sleep(TICK);
                 let (job, want, venues) = {
-                    let mut h = host();
-                    let job = h.tick_job();
-                    let changed = last_mix.as_ref() != Some(&h.engine.mix);
-                    let retry = !h.engine.mix.dests.is_empty() && built.elapsed() >= audio::RETRY;
+                    let mut host = host();
+                    let job = host.tick_job();
+                    let changed = last_mix.as_ref() != Some(&host.engine.mix);
+                    let retry = !host.engine.mix.destinations.is_empty() && built.elapsed() >= audio::RETRY;
                     let want = (changed || retry).then(|| {
-                        last_mix = Some(h.engine.mix.clone());
+                        last_mix = Some(host.engine.mix.clone());
                         built = std::time::Instant::now();
-                        h.audio_want()
+                        host.audio_want()
                     });
-                    let v = h.engine.chunks.in_use();
-                    let venues = (last_venues.as_ref() != Some(&v)).then_some(v);
+                    let venues = host.engine.chunks.in_use();
+                    let venues = (last_venues.as_ref() != Some(&venues)).then_some(venues);
                     (job, want, venues)
                 };
                 if let Some(job) = job {
                     job.write();
                 }
-                if let Some(w) = want {
-                    audio::publish(&w);
+                if let Some(wanted) = want {
+                    audio::publish(&wanted);
                 }
-                if let Some(v) = venues {
-                    if kept::save(&v) {
-                        last_venues = Some(v);
+                if let Some(venues) = venues {
+                    if kept::save(&venues) {
+                        last_venues = Some(venues);
                     }
                 }
             }

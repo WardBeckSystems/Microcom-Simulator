@@ -2,11 +2,11 @@
 //! The profile: how the matrix is cut into virtual productions (facilities).
 //!
 //! - Each production has 64 ports: 24 panels, 8 IFB/Mic, 16 remotes and 16 utility ports.
-//! - The default is the venues' matrix: 150 productions (9600 ports). Production n is venue n (venues.rs).
+//! - The default is the venues' matrix: 150 productions (9600 ports). Each production is the venue with the same number (venues.rs).
 //! - `classic` is the matrix of MicroCOM II: 2048 ports in 32 productions.
 //!
 //! Why (user, 2026-12-12): "call it a nice 150 places". Why a separate file: the port numbers and names are one job.
-//! The engine, the routing, the config and the demo use them.
+//! The engine, the routing, the configuration and the demo use them.
 
 use serde_json::{json, Value};
 
@@ -20,7 +20,7 @@ pub struct Section {
 /// One port of the matrix: global id, production, local bus number, kind and label. Why: replies name each port.
 #[derive(Clone, Debug)]
 pub struct Port {
-    pub gid: i64,
+    pub global_port_id: i64,
     pub facility: usize,
     pub local: i64,
     pub kind: &'static str,
@@ -46,13 +46,13 @@ pub struct Profile {
 pub const VENUE_PRODUCTIONS: i64 = 150;
 
 /// Gives a number with 2 digits (`07`). Why: production and port names use 2 digits.
-pub fn pad2(n: i64) -> String {
-    format!("{n:02}")
+pub fn pad2(number: i64) -> String {
+    format!("{number:02}")
 }
 
 /// Gives a number with 3 digits (`007`). Why: some names in the replies use 3 digits.
-pub fn pad3(n: i64) -> String {
-    format!("{n:03}")
+pub fn pad3(number: i64) -> String {
+    format!("{number:03}")
 }
 
 impl Default for Profile {
@@ -81,7 +81,7 @@ impl Profile {
             Section { kind: "util", count: 16, label: "UTL" },
         ];
         let slice = 64i64;
-        let mut p = Profile {
+        let mut profile = Profile {
             name,
             prefix: "PROD",
             ports,
@@ -93,42 +93,42 @@ impl Profile {
             venues,
             port_list: Vec::new(),
         };
-        let used: i64 = p.sections.iter().map(|s| s.count).sum();
+        let used: i64 = profile.sections.iter().map(|section| section.count).sum();
         let mut kinds: Vec<(&'static str, String)> = Vec::new();
-        for s in &p.sections {
-            for i in 0..s.count {
-                kinds.push((s.kind, format!("{}{}", s.label, pad2(i + 1))));
+        for section in &profile.sections {
+            for index in 0..section.count {
+                kinds.push((section.kind, format!("{}{}", section.label, pad2(index + 1))));
             }
         }
-        for i in 0..(slice - used) {
-            kinds.push(("spare", format!("SPR{}", pad2(i + 1))));
+        for index in 0..(slice - used) {
+            kinds.push(("spare", format!("SPR{}", pad2(index + 1))));
         }
-        for f in 0..p.facilities {
-            for (i, (kind, lbl)) in kinds.iter().enumerate() {
-                let local = i as i64 + 1;
-                let label = format!("{} {}", p.fname(f as i64), lbl);
-                p.port_list.push(Port { gid: f as i64 * slice + local, facility: f, local, kind, label });
+        for production in 0..profile.facilities {
+            for (index, (kind, section_label)) in kinds.iter().enumerate() {
+                let local = index as i64 + 1;
+                let label = format!("{} {}", profile.facility_name(production as i64), section_label);
+                profile.port_list.push(Port { global_port_id: production as i64 * slice + local, facility: production, local, kind, label });
             }
         }
-        p
+        profile
     }
 
-    /// Gives the name of production `f` (0-based), for example `PROD01`. Why: port labels and replies use it.
-    pub fn fname(&self, f: i64) -> String {
-        format!("{}{}", self.prefix, pad2(f + 1))
+    /// Gives the name of `production` (0-based), for example `PROD01`. Why: port labels and replies use it.
+    pub fn facility_name(&self, production: i64) -> String {
+        format!("{}{}", self.prefix, pad2(production + 1))
     }
 
-    /// Gives the port with global id `gid`, or an error when it is out of range. Why: each message names ports by id.
-    pub fn port(&self, gid: i64) -> Result<&Port, String> {
-        if !(1..=self.ports).contains(&gid) {
-            return Err(format!("port {gid} out of range 1..{}", self.ports));
+    /// Gives the port with global id `global_port_id`, or an error when it is out of range. Why: each message names ports by id.
+    pub fn port(&self, global_port_id: i64) -> Result<&Port, String> {
+        if !(1..=self.ports).contains(&global_port_id) {
+            return Err(format!("port {global_port_id} out of range 1..{}", self.ports));
         }
-        Ok(&self.port_list[(gid - 1) as usize])
+        Ok(&self.port_list[(global_port_id - 1) as usize])
     }
 
     /// Gives the global port of a MicroCOM bus number in a production, or None outside the slice.
-    /// Why: the config stores local bus numbers, and the routes use global ports.
-    pub fn gid(&self, facility: i64, local: i64) -> Option<i64> {
+    /// Why: the configuration stores local bus numbers, and the routes use global ports.
+    pub fn global_port_id(&self, facility: i64, local: i64) -> Option<i64> {
         if (1..=self.slice).contains(&local) && facility >= 0 && facility < self.facilities as i64 {
             Some(facility * self.slice + local)
         } else {
@@ -136,15 +136,15 @@ impl Profile {
         }
     }
 
-    /// Gives the profile as JSON for the hello message. Why: the clients size their screens from it.
+    /// Gives the profile as JSON (JavaScript Object Notation) for the hello message. Why: the clients size their screens from it.
     pub fn describe(&self) -> Value {
         let sections: Vec<Value> =
-            self.sections.iter().map(|s| json!({"kind": s.kind, "count": s.count, "label": s.label})).collect();
-        let mut d = json!({"name": self.name, "facilityPrefix": self.prefix, "ports": self.ports, "slice": self.slice,
+            self.sections.iter().map(|section| json!({"kind": section.kind, "count": section.count, "label": section.label})).collect();
+        let mut description = json!({"name": self.name, "facilityPrefix": self.prefix, "ports": self.ports, "slice": self.slice,
             "facilities": self.facilities, "sections": sections, "mcomSize": self.mcom_size, "tcpBase": self.tcp_base});
         if self.venues {
-            d["venues"] = json!(true); // The classic profile keeps its old description.
+            description["venues"] = json!(true); // The classic profile keeps its old description.
         }
-        d
+        description
     }
 }

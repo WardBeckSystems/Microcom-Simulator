@@ -1,22 +1,22 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The views of the engine: the snapshot and the JSON of each part of the state, and the view of one station.
+//! The views of the engine: the snapshot and the JSON (JavaScript Object Notation) of each part of the state, and the view of one station.
 //!
 //! Why a separate file: the views turn the state into the wire form of the browser engine. That is one job, apart
 //! from the changes of state (`engine.rs`). `host.rs` sends the views; `engine.rs` uses `snapshot` in `flush`.
 
-use crate::config::{key_labels, phantom_name, terminal};
+use crate::configuration::{key_labels, phantom_name, terminal};
 use crate::engine::{panel_capacity, Engine, LogEntry};
 use crate::profile::pad3;
-use crate::routing::ExtKey;
+use crate::routing::ExtendedKey;
 use serde_json::{json, Map, Value};
 
 impl Engine {
-    /// Gives the label of key `slot` of panel `gid`. Why: the event log names the key.
-    pub fn key_label(&self, gid: i64, slot: i64) -> String {
+    /// Gives the label of key `slot` of panel `global_port_id`. Why: the event log names the key.
+    pub fn key_label(&self, global_port_id: i64, slot: i64) -> String {
         if slot >= 100 {
-            let ek = self.ext_keys.get(&gid).map(Vec::as_slice).unwrap_or(&[]);
-            return match ek.get((slot - 100) as usize) {
-                Some(k) => k.label.clone(),
+            let extended = self.extended_keys.get(&global_port_id).map(Vec::as_slice).unwrap_or(&[]);
+            return match extended.get((slot - 100) as usize) {
+                Some(key) => key.label.clone(),
                 None => format!("X{}", slot - 99),
             };
         }
@@ -25,193 +25,193 @@ impl Engine {
 
     /// Gives what a key code points at: empty, a phantom, or a bus with its mode (T/L/M).
     /// Why: the station view shows each key's target.
-    pub fn describe_key(&self, f: usize, code: i64, attr: i64) -> Map<String, Value> {
-        let cfg = &self.facilities[f];
-        let mut o = Map::new();
+    pub fn describe_key(&self, production: usize, code: i64, attribute: i64) -> Map<String, Value> {
+        let configuration = &self.facilities[production];
+        let mut object = Map::new();
         if code == 0 || code == 0xff {
-            o.insert("kind".into(), json!("empty"));
-            o.insert("name".into(), json!(""));
-        } else if let Some(name) = phantom_name(attr, code) {
-            o.insert("kind".into(), json!("phantom"));
-            o.insert("name".into(), json!(name));
+            object.insert("kind".into(), json!("empty"));
+            object.insert("name".into(), json!(""));
+        } else if let Some(name) = phantom_name(attribute, code) {
+            object.insert("kind".into(), json!("phantom"));
+            object.insert("name".into(), json!(name));
         } else {
             let mode: String = [('T', 0x40), ('L', 0x80), ('M', 0x20)]
                 .iter()
-                .filter(|(_, b)| attr & b != 0)
-                .map(|(c, _)| *c)
+                .filter(|(_, bit)| attribute & bit != 0)
+                .map(|(letter, _)| *letter)
                 .collect();
-            o.insert("kind".into(), json!("bus"));
-            o.insert("name".into(), json!(cfg.mnemonic.get(&code).cloned().unwrap_or_else(|| pad3(code))));
-            o.insert("bus".into(), json!(code));
-            o.insert("target".into(), json!(self.profile.gid(f as i64, code)));
-            o.insert("mode".into(), json!(mode));
+            object.insert("kind".into(), json!("bus"));
+            object.insert("name".into(), json!(configuration.mnemonic.get(&code).cloned().unwrap_or_else(|| pad3(code))));
+            object.insert("bus".into(), json!(code));
+            object.insert("target".into(), json!(self.profile.global_port_id(production as i64, code)));
+            object.insert("mode".into(), json!(mode));
         }
-        o
+        object
     }
 
     /// Gives the view of one station: its keys, model, talent state and groups. Why: the panels draw from it.
-    pub fn station(&self, gid: i64) -> Result<Value, String> {
-        let p = self.profile.port(gid)?;
-        let cfg = &self.facilities[p.facility];
-        let ttype = cfg.term.get(&p.local).cloned().unwrap_or_else(|| "0".into());
+    pub fn station(&self, global_port_id: i64) -> Result<Value, String> {
+        let port = self.profile.port(global_port_id)?;
+        let configuration = &self.facilities[port.facility];
+        let terminal_type = configuration.term.get(&port.local).cloned().unwrap_or_else(|| "0".into());
         let mut out: Vec<Value> = Vec::new();
-        let on = |slot: i64| json!(self.active.get(&(gid, slot)).copied());
-        if let Some(keys) = cfg.keys.get(&p.local).filter(|k| !k.is_empty()) {
-            let nkeys = if ttype != "0" { terminal(&ttype).or(terminal("0")).map(|t| t.0).unwrap_or(40) } else { 40 };
-            let labels = key_labels(&ttype).or_else(|| key_labels("0")).unwrap_or_default();
-            for s in 0..40usize.min(nkeys.max(labels.len())) {
-                let lbl = labels.get(s).cloned().unwrap_or_default();
-                if lbl.is_empty() {
+        let on = |slot: i64| json!(self.active.get(&(global_port_id, slot)).copied());
+        if let Some(keys) = configuration.keys.get(&port.local).filter(|keys| !keys.is_empty()) {
+            let key_count = if terminal_type != "0" { terminal(&terminal_type).or(terminal("0")).map(|shape| shape.0).unwrap_or(40) } else { 40 };
+            let labels = key_labels(&terminal_type).or_else(|| key_labels("0")).unwrap_or_default();
+            for slot in 0..40usize.min(key_count.max(labels.len())) {
+                let label = labels.get(slot).cloned().unwrap_or_default();
+                if label.is_empty() {
                     continue;
                 }
-                let [code, attr] = *keys.get(s).ok_or_else(|| format!("{} has no key {}", p.label, s + 1))?;
-                let mut o = self.describe_key(p.facility, code, attr);
-                o.insert("slot".into(), json!(s));
-                o.insert("label".into(), json!(lbl));
-                o.insert("code".into(), json!(code));
-                o.insert("attr".into(), json!(attr));
-                o.insert("on".into(), on(s as i64));
-                out.push(Value::Object(o));
+                let [code, attribute] = *keys.get(slot).ok_or_else(|| format!("{} has no key {}", port.label, slot + 1))?;
+                let mut object = self.describe_key(port.facility, code, attribute);
+                object.insert("slot".into(), json!(slot));
+                object.insert("label".into(), json!(label));
+                object.insert("code".into(), json!(code));
+                object.insert("attr".into(), json!(attribute));
+                object.insert("on".into(), on(slot as i64));
+                out.push(Value::Object(object));
             }
         }
-        for (i, k) in self.ext_keys.get(&gid).map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
-            out.push(json!({"slot": 100 + i, "label": format!("X{}", i + 1), "kind": "ext", "name": k.label,
-                "targets": k.targets, "on": on(100 + i as i64)}));
+        for (index, key) in self.extended_keys.get(&global_port_id).map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
+            out.push(json!({"slot": 100 + index, "label": format!("X{}", index + 1), "kind": "ext", "name": key.label,
+                "targets": key.targets, "on": on(100 + index as i64)}));
         }
-        let model = self.panel_models.get(&gid).cloned();
+        let model = self.panel_models.get(&global_port_id).cloned();
         let mut talent = Value::Null;
-        if p.kind == "ifb" {
-            let n = cfg.ifb_number_of(p.local);
-            let pg = if n > 0 { cfg.ifb_pgm.get((n - 1) as usize).copied().unwrap_or(0) } else { 0 };
-            let pgm = if n > 0 && pg != 0 && pg != 0xff { self.profile.gid(p.facility as i64, pg) } else { None };
-            let t = self.talent_state(gid);
-            talent = json!({"mic": t.mic, "cough": t.cough, "ifb": n, "pgm": pgm});
+        if port.kind == "ifb" {
+            let ifb_number = configuration.ifb_number_of(port.local);
+            let program_bus = if ifb_number > 0 { configuration.ifb_program.get((ifb_number - 1) as usize).copied().unwrap_or(0) } else { 0 };
+            let program_port = if ifb_number > 0 && program_bus != 0 && program_bus != 0xff { self.profile.global_port_id(port.facility as i64, program_bus) } else { None };
+            let talent_state = self.talent_state(global_port_id);
+            talent = json!({"mic": talent_state.microphone, "cough": talent_state.cough, "ifb": ifb_number, "pgm": program_port});
         }
         let capacity = model.as_deref().and_then(panel_capacity).unwrap_or(0);
-        let type_name = terminal(&ttype).map(|t| t.3).unwrap_or("");
-        Ok(json!({"talent": talent, "gid": gid, "label": p.label, "kind": p.kind, "facility": p.facility,
-            "panelModel": model, "capacity": capacity, "local": p.local, "type": ttype, "typeName": type_name,
-            "mnemonic": cfg.mnemonic.get(&p.local).cloned().unwrap_or_default(),
-            "overlay": cfg.overlay.get(&p.local).cloned().unwrap_or_default(),
-            "keys": out, "groups": cfg.groups.get(&p.local).cloned().unwrap_or_default()}))
+        let type_name = terminal(&terminal_type).map(|shape| shape.3).unwrap_or("");
+        Ok(json!({"talent": talent, "gid": global_port_id, "label": port.label, "kind": port.kind, "facility": port.facility,
+            "panelModel": model, "capacity": capacity, "local": port.local, "type": terminal_type, "typeName": type_name,
+            "mnemonic": configuration.mnemonic.get(&port.local).cloned().unwrap_or_default(),
+            "overlay": configuration.overlay.get(&port.local).cloned().unwrap_or_default(),
+            "keys": out, "groups": configuration.groups.get(&port.local).cloned().unwrap_or_default()}))
     }
 
-    /// Gives one port as [gid, kind, label, mnemonic, overlay, term, has keys]. Why: the snapshot and the
+    /// Gives one port as `[global_port_id, kind, label, mnemonic, overlay, term, has keys]`. Why: the snapshot and the
     /// `cfgdelta` send ports in this form.
-    fn port_json(&self, p: &crate::profile::Port) -> Value {
-        let cfg = &self.facilities[p.facility];
-        let has = cfg.keys.get(&p.local).map(|k| !k.is_empty()).unwrap_or(false) || self.ext_keys.contains_key(&p.gid);
+    fn port_json(&self, port: &crate::profile::Port) -> Value {
+        let configuration = &self.facilities[port.facility];
+        let has = configuration.keys.get(&port.local).map(|keys| !keys.is_empty()).unwrap_or(false) || self.extended_keys.contains_key(&port.global_port_id);
         json!([
-            p.gid,
-            p.kind,
-            p.label,
-            cfg.mnemonic.get(&p.local).cloned().unwrap_or_default(),
-            cfg.overlay.get(&p.local).cloned().unwrap_or_default(),
-            cfg.term.get(&p.local).cloned().unwrap_or_default(),
+            port.global_port_id,
+            port.kind,
+            port.label,
+            configuration.mnemonic.get(&port.local).cloned().unwrap_or_default(),
+            configuration.overlay.get(&port.local).cloned().unwrap_or_default(),
+            configuration.term.get(&port.local).cloned().unwrap_or_default(),
             has as i64
         ])
     }
 
-    /// Gives all the ports as [gid, kind, label, mnemonic, overlay, term, has keys]. Why: the snapshot sends them.
+    /// Gives all the ports as `[global_port_id, kind, label, mnemonic, overlay, term, has keys]`. Why: the snapshot sends them.
     pub fn ports_json(&self) -> Value {
-        Value::Array(self.profile.port_list.iter().map(|p| self.port_json(p)).collect())
+        Value::Array(self.profile.port_list.iter().map(|port| self.port_json(port)).collect())
     }
 
-    /// Gives the summary of production `f`. Why: the snapshot and the `cfgdelta` send it.
-    fn facility_json(&self, f: usize) -> Value {
-        let c = &self.facilities[f];
-        json!({"id": f, "configured": self.configured(f), "size": c.size, "ifbMode": c.ifb_mode,
-            "pgmLimit": c.pgm_limit, "keypad": c.keypad, "phantom": c.phantom, "relayOut": c.relay_out,
-            "epc": c.epc.iter().map(|e| e.json()).collect::<Vec<_>>(), "call": c.call, "cam": c.cam,
-            "camFlags": c.cam_flags, "iso": c.iso, "ifbBus": c.ifb_bus, "ifbPgm": c.ifb_pgm})
+    /// Gives the summary of `production`. Why: the snapshot and the `cfgdelta` send it.
+    fn facility_json(&self, production: usize) -> Value {
+        let configuration = &self.facilities[production];
+        json!({"id": production, "configured": self.configured(production), "size": configuration.size, "ifbMode": configuration.ifb_mode,
+            "pgmLimit": configuration.program_limit, "keypad": configuration.keypad, "phantom": configuration.phantom, "relayOut": configuration.relay_out,
+            "epc": configuration.epc.iter().map(|row| row.json()).collect::<Vec<_>>(), "call": configuration.call, "cam": configuration.camera_array,
+            "camFlags": configuration.camera_flags, "iso": configuration.iso, "ifbBus": configuration.ifb_bus, "ifbPgm": configuration.ifb_program})
     }
 
     /// Gives the summary of each production. Why: the snapshot sends it.
     pub fn facilities_json(&self) -> Value {
-        Value::Array((0..self.facilities.len()).map(|f| self.facility_json(f)).collect())
+        Value::Array((0..self.facilities.len()).map(|production| self.facility_json(production)).collect())
     }
 
-    /// Gives the configuration broadcast of production `f` alone: its ports, its summary, and the extended keys and
+    /// Gives the configuration broadcast of `production` alone: its ports, its summary, and the extended keys and
     /// panel models of its ports (whole: a port not listed has none). A client replaces these parts of its snapshot.
-    /// Why: one key edit sends one production (~5 kB), not the snapshot of all 150 (1719 kB) (Microcom-Simulator#1).
-    pub fn cfg_delta(&self, f: usize) -> Value {
-        let n = self.profile.slice;
-        let ports = (f as i64 * n + 1)..=((f as i64 + 1) * n);
-        // The port list is in gid order: production f is one run of `slice` ports.
+    /// Why: one key edit sends one production (~5 kilobytes), not the snapshot of all 150 (1719 kilobytes) (Microcom-Simulator#1).
+    pub fn configuration_delta(&self, production: usize) -> Value {
+        let slice_length = self.profile.slice;
+        let ports = (production as i64 * slice_length + 1)..=((production as i64 + 1) * slice_length);
+        // The port list is in global port order: each production is one run of `slice` ports.
         let list: Vec<Value> =
-            self.profile.port_list.iter().skip(f * n as usize).take(n as usize).map(|p| self.port_json(p)).collect();
-        let ext: Map<String, Value> = self
-            .ext_keys
+            self.profile.port_list.iter().skip(production * slice_length as usize).take(slice_length as usize).map(|port| self.port_json(port)).collect();
+        let extended: Map<String, Value> = self
+            .extended_keys
             .range(ports.clone())
-            .map(|(g, ks)| (g.to_string(), Value::Array(ks.iter().map(ExtKey::json).collect())))
+            .map(|(port, keys)| (port.to_string(), Value::Array(keys.iter().map(ExtendedKey::json).collect())))
             .collect();
-        let models: Map<String, Value> = self.panel_models.range(ports).map(|(g, m)| (g.to_string(), json!(m))).collect();
-        json!({"t": "cfgdelta", "facility": f, "ports": list, "fac": self.facility_json(f), "extKeys": ext,
+        let models: Map<String, Value> = self.panel_models.range(ports).map(|(port, model)| (port.to_string(), json!(model))).collect();
+        json!({"t": "cfgdelta", "facility": production, "ports": list, "fac": self.facility_json(production), "extKeys": extended,
             "panelModels": models})
     }
 
     /// Gives the routes. Why: the snapshot and the route broadcast send them.
     pub fn routes_json(&self) -> Value {
-        Value::Array(self.routes.values().map(|r| r.json()).collect())
+        Value::Array(self.routes.values().map(|route| route.json()).collect())
     }
 
     /// Gives the relays as [f, relay, closed], sorted. Why: the snapshot sends them.
     pub fn relay_json(&self) -> Value {
-        let mut v: Vec<(i64, i64, bool)> = self.relays.iter().map(|(k, c)| (k.0, k.1, *c)).collect();
-        v.sort_by_key(|x| (x.0, x.1));
-        json!(v.into_iter().map(|(f, r, c)| json!([f, r, c])).collect::<Vec<_>>())
+        let mut relays: Vec<(i64, i64, bool)> = self.relays.entries().map(|(key, closed)| (key.0, key.1, *closed)).collect();
+        relays.sort_by_key(|relay| (relay.0, relay.1));
+        json!(relays.into_iter().map(|(production, number, closed)| json!([production, number, closed])).collect::<Vec<_>>())
     }
 
-    /// Gives the live keys as [gid, slot, mode]. Why: the snapshot sends them.
+    /// Gives the live keys as `[global_port_id, slot, mode]`. Why: the snapshot sends them.
     pub fn active_json(&self) -> Value {
-        Value::Array(self.active.iter().map(|((g, s), m)| json!([g, s, m])).collect())
+        Value::Array(self.active.entries().map(|((port, slot), mode)| json!([port, slot, mode])).collect())
     }
 
-    /// Gives the external triggers that are on, as [f, n], sorted. Why: the snapshot sends them.
-    pub fn xt_json(&self) -> Value {
-        let mut v: Vec<(i64, i64)> = self.xt.iter().copied().collect();
-        v.sort();
-        json!(v.into_iter().map(|(f, n)| json!([f, n])).collect::<Vec<_>>())
+    /// Gives the external triggers that are on, as `[facility, number]`, sorted. Why: the snapshot sends them.
+    pub fn external_triggers_json(&self) -> Value {
+        let mut triggers: Vec<(i64, i64)> = self.external_triggers.iter().copied().collect();
+        triggers.sort();
+        json!(triggers.into_iter().map(|(production, number)| json!([production, number])).collect::<Vec<_>>())
     }
 
     /// Gives the talent state by port. Why: the snapshot sends it.
     pub fn talent_json(&self) -> Value {
         Value::Object(
-            self.talent.iter().map(|(g, t)| (g.to_string(), json!({"mic": t.mic, "cough": t.cough}))).collect(),
+            self.talent.iter().map(|(port, talent)| (port.to_string(), json!({"mic": talent.microphone, "cough": talent.cough}))).collect(),
         )
     }
 
     /// Gives the extended keys by port. Why: the snapshot sends them.
-    pub fn ext_keys_json(&self) -> Value {
+    pub fn extended_keys_json(&self) -> Value {
         Value::Object(
-            self.ext_keys
+            self.extended_keys
                 .iter()
-                .map(|(g, ks)| (g.to_string(), Value::Array(ks.iter().map(ExtKey::json).collect())))
+                .map(|(port, keys)| (port.to_string(), Value::Array(keys.iter().map(ExtendedKey::json).collect())))
                 .collect(),
         )
     }
 
     /// Gives the panel models by port. Why: the snapshot sends them.
     pub fn panel_models_json(&self) -> Value {
-        Value::Object(self.panel_models.iter().map(|(g, m)| (g.to_string(), json!(m))).collect())
+        Value::Object(self.panel_models.iter().map(|(port, model)| (port.to_string(), json!(model))).collect())
     }
 
     /// Gives the people by port. Why: the snapshot sends them.
     pub fn meta_json(&self) -> Value {
-        Value::Object(self.meta.iter().map(|(g, m)| (g.to_string(), Value::Object(m.clone()))).collect())
+        Value::Object(self.meta.iter().map(|(port, person)| (port.to_string(), Value::Object(person.clone()))).collect())
     }
 
-    /// Gives the people of the ports of production `f`, keyed by port. Why: the `getmeta` reply sends them, as the
+    /// Gives the people of the ports of `production`, keyed by port. Why: the `getmeta` reply sends them, as the
     /// snapshot of an operator connection leaves them out (Microcom-Simulator#1).
-    pub fn meta_of(&self, f: i64) -> Value {
-        let n = self.profile.slice;
-        let ports = (f * n + 1)..=((f + 1) * n);
-        Value::Object(self.meta.range(ports).map(|(g, m)| (g.to_string(), Value::Object(m.clone()))).collect())
+    pub fn meta_of(&self, production: i64) -> Value {
+        let slice_length = self.profile.slice;
+        let ports = (production * slice_length + 1)..=((production + 1) * slice_length);
+        Value::Object(self.meta.range(ports).map(|(port, person)| (port.to_string(), Value::Object(person.clone()))).collect())
     }
 
     /// Gives the places by production. Why: the snapshot sends them.
-    pub fn fac_meta_json(&self) -> Value {
-        Value::Object(self.fac_meta.iter().map(|(g, m)| (g.to_string(), Value::Object(m.clone()))).collect())
+    pub fn facility_metadata_json(&self) -> Value {
+        Value::Object(self.facility_metadata.iter().map(|(production, place)| (production.to_string(), Value::Object(place.clone()))).collect())
     }
 
     /// Gives the whole state as one snapshot, with the last 300 events. Why: a new client gets it after hello.
@@ -220,18 +220,18 @@ impl Engine {
     }
 
     /// Gives the snapshot; with `people` false, `meta` is empty and `metaOnDemand` is true: the client asks for the
-    /// people of a production with `getmeta`. Why: the people of 150 productions are 1021 kB of the 1719 kB snapshot,
+    /// people of a production with `getmeta`. Why: the people of 150 productions are 1021 kilobytes of the 1719 kilobyte snapshot,
     /// and the MicroCOM III screen shows one production (Microcom-Simulator#1).
     pub fn snapshot_with(&self, people: bool) -> Value {
-        let ev = &self.events[self.events.len().saturating_sub(300)..];
-        let mut s = json!({"profile": self.profile.describe(), "ports": self.ports_json(), "facilities": self.facilities_json(),
+        let recent_events = &self.events[self.events.len().saturating_sub(300)..];
+        let mut snapshot = json!({"profile": self.profile.describe(), "ports": self.ports_json(), "facilities": self.facilities_json(),
             "links": [], "routes": self.routes_json(), "relays": self.relay_json(), "active": self.active_json(),
-            "xt": self.xt_json(), "events": ev.iter().map(LogEntry::json).collect::<Vec<_>>(),
-            "extKeys": self.ext_keys_json(), "panelModels": self.panel_models_json(), "talent": self.talent_json(),
-            "meta": if people { self.meta_json() } else { json!({}) }, "facMeta": self.fac_meta_json()});
+            "xt": self.external_triggers_json(), "events": recent_events.iter().map(LogEntry::json).collect::<Vec<_>>(),
+            "extKeys": self.extended_keys_json(), "panelModels": self.panel_models_json(), "talent": self.talent_json(),
+            "meta": if people { self.meta_json() } else { json!({}) }, "facMeta": self.facility_metadata_json()});
         if !people {
-            s["metaOnDemand"] = json!(true);
+            snapshot["metaOnDemand"] = json!(true);
         }
-        s
+        snapshot
     }
 }

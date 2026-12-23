@@ -86,7 +86,7 @@ The Tap carries the WebSocket messages of the simulator over HTTP:
 - The Tap engine does not do proximity, said-history and clips, the serial FacilityLink (MCOM.EXE), MCOM setup import
   and panel links. It answers these requests with `{"t": "error", "message": "not in the Tap engine"}`.
 - The engine keeps its state in `microcom.json` beside the Tap log. The file holds only the changes from the venues'
-  programming (`{"base", "layout": "venue", "patch"}`, `rust/src/diff.rs`). The patch is keyed by venue
+  programming (`{"base", "layout": "venue", "patch"}`, `rust/src/difference.rs`). The patch is keyed by venue
   (`"<rack>.<key>"`, a port `"<rack>.<key>/<port>"`, `rust/src/stable.rs`), so a new placement does not move a saved
   change to another venue. An older file keyed by production number is loaded, then saved again keyed by venue.
 - `tools/venues.mjs` keeps the order of `data/venues.json` and puts a new placement at the end. CI runs
@@ -107,15 +107,15 @@ Each file has one job. The module comment at the top of each file gives the deta
 | `rust/src/chunks.rs` | The DSP chunks: a visited venue asks for one, an idle venue gives it back, the pool grows by 1.5 (Tap #17) |
 | `rust/src/mix.rs` | The intercom mix: crosspoint gains of the active venues, the mix of one block, SUB MIC/AUX fed by SWEEP DN (Tap #17) |
 | `rust/src/routing.rs` | The crosspoint routing: routes and relays from the configuration and the live keys |
-| `rust/src/config.rs` | The MicroCOM II configuration of one production and its JSON |
+| `rust/src/configuration.rs` | The MicroCOM II configuration of one production and its JSON |
 | `rust/src/profile.rs` | How the matrix is cut into productions; the port list |
 | `rust/src/demo.rs` | The demo programming (classic, and the venues' matrix) |
 | `rust/src/people.rs` | The MicroCOM 2026 people and places |
 | `rust/src/venues.rs` | The venues from `data/venues.json` |
-| `rust/src/diff.rs` | The patch of the operator's changes against the venues' programming |
+| `rust/src/difference.rs` | The patch of the operator's changes against the venues' programming |
 | `rust/src/stable.rs` | The saved state keyed by venue, not by production number |
-| `rust/src/js.rs` | The JavaScript and Python value rules of the replies |
-| `rust/src/omap.rs` | A map with the insertion order of a JavaScript Map |
+| `rust/src/javascript.rs` | The JavaScript and Python value rules of the replies |
+| `rust/src/ordered_map.rs` | A map with the insertion order of a JavaScript Map |
 | `rust/tests/parity.rs` | The parity test against the recorded trace of the browser engine |
 | `rust/tests/wbs_round_trip.rs` | The whole-console .WBS test: microcom.json out through GET /api/settings and back in through POST /api/settings, then a restart; the presets come back |
 | `src/local/worker.ts` | The SharedWorker entry: one engine for all the pages |

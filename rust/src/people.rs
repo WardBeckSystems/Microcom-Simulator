@@ -3,15 +3,15 @@
 //!
 //! - Each production gets a show name, a city, a building and a map position.
 //! - Each port gets a person, a role, an emoji and a place (room, row, seat).
-//! - In the venues' matrix, only the ports of a venue get people: its panels, talent, SUB MIC and AUX.
+//! - In the venues' matrix, only the ports of a venue get people: its panels, talent, `SUB MIC` and `AUX`.
 //!
 //! Why a separate file: the people and places are one job, apart from the matrix programming (`demo.rs`).
 //! `host.rs` calls `build_meta` through `demo::build_meta`.
 
-use crate::config::FacilityConfig;
-use crate::js::num;
+use crate::configuration::FacilityConfiguration;
+use crate::javascript::javascript_number;
 use crate::profile::Profile;
-use crate::venues::{self, AUX, SUB_MIC};
+use crate::venues::{self, AUXILIARY, SUB_MICROPHONE};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -74,8 +74,8 @@ const LAST: [&str; 26] = [
 ];
 
 /// Gives the role and the emoji of a panel mnemonic, or None for an unknown mnemonic. Why: the people get their roles from it.
-fn role_of(mn: &str) -> Option<(&'static str, &'static str)> {
-    Some(match mn {
+fn role_of(mnemonic: &str) -> Option<(&'static str, &'static str)> {
+    Some(match mnemonic {
         "DIR" => ("Director", "\u{1f3ac}"),
         "PRD" => ("Producer", "\u{1f4cb}"),
         "TD" => ("Technical Director", "\u{1f39b}\u{fe0f}"),
@@ -96,9 +96,9 @@ fn role_of(mn: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// Makes a JSON object from pairs. Why: the people and places are built as JSON objects.
-fn obj(pairs: Vec<(&str, Value)>) -> Map<String, Value> {
-    pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+/// Makes a JSON (JavaScript Object Notation) object from pairs. Why: the people and places are built as JSON objects.
+fn object_from_pairs(pairs: Vec<(&str, Value)>) -> Map<String, Value> {
+    pairs.into_iter().map(|(key, value)| (key.to_string(), value)).collect()
 }
 
 /// The people or places: port (or production) -> JSON object. Why: the engine sends them in its snapshot.
@@ -107,159 +107,159 @@ pub type Meta = BTreeMap<i64, Map<String, Value>>;
 /// Gives the people of each port and the places of each production.
 ///
 /// Why: the MicroCOM 2026 panels and the map show who is on each port and where. `host.rs` calls it at start.
-pub fn build_meta(profile: &Profile, facs: &[FacilityConfig]) -> (Meta, Meta) {
-    let (mut meta, mut fac_meta) = (Meta::new(), Meta::new());
-    let mut n = 0usize;
+pub fn build_meta(profile: &Profile, configurations: &[FacilityConfiguration]) -> (Meta, Meta) {
+    let (mut meta, mut facility_metadata) = (Meta::new(), Meta::new());
+    let mut person_count = 0usize;
     let slice = profile.slice as usize;
-    let cam_no = |mn: &str| -> i64 { mn.get(3..).filter(|s| !s.is_empty()).and_then(|s| s.parse().ok()).unwrap_or(0) };
-    for f in 0..profile.facilities {
-        let (city, building, lat, lon) = SITES[(f / 4) % SITES.len()];
-        fac_meta.insert(
-            f as i64,
-            obj(vec![
-                ("name", json!(SHOWS[f % SHOWS.len()])),
+    let camera_number = |mnemonic: &str| -> i64 { mnemonic.get(3..).filter(|text| !text.is_empty()).and_then(|text| text.parse().ok()).unwrap_or(0) };
+    for production in 0..profile.facilities {
+        let (city, building, latitude, longitude) = SITES[(production / 4) % SITES.len()];
+        facility_metadata.insert(
+            production as i64,
+            object_from_pairs(vec![
+                ("name", json!(SHOWS[production % SHOWS.len()])),
                 ("site", json!(city)),
                 ("building", json!(building)),
-                ("lat", num(lat)),
-                ("lon", num(lon)),
+                ("lat", javascript_number(latitude)),
+                ("lon", javascript_number(longitude)),
             ]),
         );
-        let floor = (f % 4) as i64 + 1;
-        for p in &profile.port_list[f * slice..(f + 1) * slice] {
-            let b = p.local;
-            let mn = facs[f].mnemonic.get(&b).map(|s| s.trim().to_string()).unwrap_or_default();
-            let mut person = format!("{} {}", FIRST[n % FIRST.len()], LAST[(n * 7) % LAST.len()]);
-            n += 1;
+        let floor = (production % 4) as i64 + 1;
+        for port in &profile.port_list[production * slice..(production + 1) * slice] {
+            let bus = port.local;
+            let mnemonic = configurations[production].mnemonic.get(&bus).map(|text| text.trim().to_string()).unwrap_or_default();
+            let mut person = format!("{} {}", FIRST[person_count % FIRST.len()], LAST[(person_count * 7) % LAST.len()]);
+            person_count += 1;
             let base = || {
-                obj(vec![
+                object_from_pairs(vec![
                     ("site", json!(city)),
                     ("building", json!(building)),
                     ("floor", json!(floor)),
-                    ("lat", num(lat)),
-                    ("lon", num(lon)),
+                    ("lat", javascript_number(latitude)),
+                    ("lon", javascript_number(longitude)),
                 ])
             };
-            let mut loc = base();
-            let with = |mut l: Map<String, Value>, extra: Vec<(&str, Value)>| {
-                for (k, v) in extra {
-                    l.insert(k.into(), v);
+            let mut location = base();
+            let with = |mut extended: Map<String, Value>, extra: Vec<(&str, Value)>| {
+                for (key, value) in extra {
+                    extended.insert(key.into(), value);
                 }
-                l
+                extended
             };
             let (role, emoji): (String, &str);
-            if p.kind == "panel" {
-                let cam = mn.starts_with("CAM");
-                (role, emoji) = match role_of(&mn) {
-                    Some((r, e)) => (r.to_string(), e),
-                    None if cam => (format!("Camera {}", &mn[3..]), "\u{1f3a5}"),
+            if port.kind == "panel" {
+                let is_camera = mnemonic.starts_with("CAM");
+                (role, emoji) = match role_of(&mnemonic) {
+                    Some((title, picture)) => (title.to_string(), picture),
+                    None if is_camera => (format!("Camera {}", &mnemonic[3..]), "\u{1f3a5}"),
                     None => ("Crew".into(), "\u{1f3a7}"),
                 };
-                if cam {
-                    let c = cam_no(&mn);
-                    loc = with(
-                        loc,
+                if is_camera {
+                    let camera = camera_number(&mnemonic);
+                    location = with(
+                        location,
                         vec![
-                            ("room", json!(format!("Studio {}", f + 1))),
+                            ("room", json!(format!("Studio {}", production + 1))),
                             ("row", json!(1)),
-                            ("seat", json!(c)),
-                            ("x", json!(2 + 3 * c)),
+                            ("seat", json!(camera)),
+                            ("x", json!(2 + 3 * camera)),
                             ("y", json!(8)),
                         ],
                     );
                 } else {
-                    let i = if b <= 4 { b - 1 } else { b - 9 };
-                    loc = with(
-                        loc,
+                    let position = if bus <= 4 { bus - 1 } else { bus - 9 };
+                    location = with(
+                        location,
                         vec![
-                            ("room", json!(format!("Control Room {}", f + 1))),
-                            ("row", json!(i / 4 + 1)),
-                            ("seat", json!(i % 4 + 1)),
-                            ("x", num(1.5 + 1.6 * (i % 4) as f64)),
-                            ("y", json!(2 + 2 * (i / 4))),
+                            ("room", json!(format!("Control Room {}", production + 1))),
+                            ("row", json!(position / 4 + 1)),
+                            ("seat", json!(position % 4 + 1)),
+                            ("x", javascript_number(1.5 + 1.6 * (position % 4) as f64)),
+                            ("y", json!(2 + 2 * (position / 4))),
                         ],
                     );
                 }
-            } else if p.kind == "ifb" {
-                (role, emoji) = (format!("Talent {}", b - 24), "\u{1f3a4}");
-                loc = with(
-                    loc,
+            } else if port.kind == "ifb" {
+                (role, emoji) = (format!("Talent {}", bus - 24), "\u{1f3a4}");
+                location = with(
+                    location,
                     vec![
-                        ("room", json!(format!("Studio {}", f + 1))),
+                        ("room", json!(format!("Studio {}", production + 1))),
                         ("row", json!(2)),
-                        ("seat", json!(b - 24)),
-                        ("x", num(2.0 + 2.5 * (b - 24) as f64)),
+                        ("seat", json!(bus - 24)),
+                        ("x", javascript_number(2.0 + 2.5 * (bus - 24) as f64)),
                         ("y", json!(4)),
                     ],
                 );
-            } else if p.kind == "remote" {
-                (role, emoji) = (format!("Remote {}", b - 32), "\u{1f6f0}\u{fe0f}");
-                person = format!("{} {}", ["Arena", "Stadium", "Field", "Bureau"][(b % 4) as usize], b - 32);
-                loc = obj(vec![
+            } else if port.kind == "remote" {
+                (role, emoji) = (format!("Remote {}", bus - 32), "\u{1f6f0}\u{fe0f}");
+                person = format!("{} {}", ["Arena", "Stadium", "Field", "Bureau"][(bus % 4) as usize], bus - 32);
+                location = object_from_pairs(vec![
                     ("site", json!("Remote")),
-                    ("lat", num(lat + 0.05 * ((b % 5) - 2) as f64)),
-                    ("lon", num(lon + 0.07 * ((b % 3) - 1) as f64)),
+                    ("lat", javascript_number(latitude + 0.05 * ((bus % 5) - 2) as f64)),
+                    ("lon", javascript_number(longitude + 0.07 * ((bus % 3) - 1) as f64)),
                 ]);
             } else {
-                (role, emoji) = (format!("Utility {}", b - 48), "\u{1f50c}");
-                person = format!("Utility {}", b - 48);
-                loc = with(loc, vec![("room", json!("Equipment Room")), ("row", json!(1)), ("seat", json!(b - 48))]);
+                (role, emoji) = (format!("Utility {}", bus - 48), "\u{1f50c}");
+                person = format!("Utility {}", bus - 48);
+                location = with(location, vec![("room", json!("Equipment Room")), ("row", json!(1)), ("seat", json!(bus - 48))]);
             }
             meta.insert(
-                p.gid,
-                obj(vec![
+                port.global_port_id,
+                object_from_pairs(vec![
                     ("name", json!(person)),
                     ("role", json!(role)),
                     ("emoji", json!(emoji)),
-                    ("location", Value::Object(loc)),
+                    ("location", Value::Object(location)),
                 ]),
             );
         }
     }
     if profile.venues {
-        let vs = venues::all();
-        let mc = venues::master_control();
-        for f in 0..profile.facilities {
-            let fm = fac_meta.entry(f as i64).or_default();
-            match vs.get(f) {
-                Some(v) => {
-                    fm.insert("name".into(), json!(v.name));
-                    fm.insert("venue".into(), json!(v.key));
-                    fm.insert("rack".into(), json!(v.rack));
+        let venue_list = venues::all();
+        let master = venues::master_control();
+        for production in 0..profile.facilities {
+            let place = facility_metadata.entry(production as i64).or_default();
+            match venue_list.get(production) {
+                Some(venue) => {
+                    place.insert("name".into(), json!(venue.name));
+                    place.insert("venue".into(), json!(venue.key));
+                    place.insert("rack".into(), json!(venue.rack));
                 }
                 None => {
-                    fm.insert("name".into(), json!(format!("SPARE {}", f + 1)));
+                    place.insert("name".into(), json!(format!("SPARE {}", production + 1)));
                 }
             }
-            if Some(f) == mc {
-                fm.insert("controls".into(), json!(0));
+            if Some(production) == master {
+                place.insert("controls".into(), json!(0));
             }
-            let Some(v) = vs.get(f) else { continue };
-            for b in 1..=SUB_MIC.max(AUX) {
-                let Some(g) = profile.gid(f as i64, b) else { continue };
-                let (role, source) = match b {
-                    1..=32 => (v.ports[(b - 1) as usize].1.clone(), None),
-                    SUB_MIC => ("Sub Mic".to_string(), Some(venues::INPUT_SOURCE)),
+            let Some(venue) = venue_list.get(production) else { continue };
+            for bus in 1..=SUB_MICROPHONE.max(AUXILIARY) {
+                let Some(port) = profile.global_port_id(production as i64, bus) else { continue };
+                let (role, source) = match bus {
+                    1..=32 => (venue.ports[(bus - 1) as usize].1.clone(), None),
+                    SUB_MICROPHONE => ("Sub Mic".to_string(), Some(venues::INPUT_SOURCE)),
                     _ => ("Aux".to_string(), Some(venues::INPUT_SOURCE)),
                 };
-                if let Some(m) = meta.get_mut(&g) {
+                if let Some(person) = meta.get_mut(&port) {
                     if !role.is_empty() {
-                        m.insert("role".into(), json!(role));
+                        person.insert("role".into(), json!(role));
                     }
-                    if let Some(src) = source {
-                        m.insert("name".into(), json!(format!("{} {}", v.name, role.to_uppercase())));
-                        m.insert("source".into(), json!(src));
-                        m.insert("emoji".into(), json!(if b == SUB_MIC { "\u{1f50a}" } else { "\u{1f50c}" }));
+                    if let Some(source) = source {
+                        person.insert("name".into(), json!(format!("{} {}", venue.name, role.to_uppercase())));
+                        person.insert("source".into(), json!(source));
+                        person.insert("emoji".into(), json!(if bus == SUB_MICROPHONE { "\u{1f50a}" } else { "\u{1f50c}" }));
                     }
                 }
             }
         }
     }
     if profile.venues {
-        // Keep people and places only where a venue has them: its panels, talent, SUB MIC and AUX.
-        // A spare production, the remotes after AUX and the utility ports have none.
-        // Thus the snapshot that each operator gets is approx. half the size.
-        let n = venues::all().len() as i64;
-        meta.retain(|g, _| profile.port(*g).map(|p| (p.facility as i64) < n && p.local <= AUX).unwrap_or(false));
+        // Keep people and places only where a venue has them: its panels, talent, `SUB MIC` and `AUX`.
+        // A spare production, the remotes after `AUX` and the utility ports have none.
+        // Thus the snapshot that each operator gets is approximately half the size.
+        let venue_count = venues::all().len() as i64;
+        meta.retain(|port, _| profile.port(*port).map(|port| (port.facility as i64) < venue_count && port.local <= AUXILIARY).unwrap_or(false));
     }
-    (meta, fac_meta)
+    (meta, facility_metadata)
 }
