@@ -1,5 +1,5 @@
 /**
- * The patch of the changes that the operator made, and only those changes (the same as rust/src/diff.rs).
+ * The patch of the changes that the operator made, and only those changes (the same as rust/src/difference.rs).
  *
  * - It is a JSON (JavaScript Object Notation) merge patch against the venues' programming.
  * - An object or null that goes in whole is {"$": value}.

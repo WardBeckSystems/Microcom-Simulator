@@ -3,7 +3,7 @@
  * files (specification 01-04). The port of mcommatrix/config.py.
  *
  * Why a separate file: the configuration and its decoders are one job (the configuration and how it gets in).
- * `engine.ts`, `routing.ts`, `demo.ts` and `link.ts` use it. rust/src/config.rs is the Rust copy.
+ * `engine.ts`, `routing.ts`, `demo.ts` and `link.ts` use it. rust/src/configuration.rs is the Rust copy.
  */
 
 /** The highest bus number of a production. */
