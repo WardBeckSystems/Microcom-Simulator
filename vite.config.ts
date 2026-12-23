@@ -1,13 +1,13 @@
 /**
  * The Vite configuration of the pages and the tests.
  *
- * Why a separate file: Vite reads it. It defines the two builds, the dev proxy to the Python engine and the vitest
+ * Why a separate file: Vite reads it. It defines the two builds, the development proxy to the Python engine and the vitest
  * options.
  */
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
-/** The address of the Python engine. Why: the dev server sends /ws and /api to it. */
+/** The address of the Python engine. Why: the development server sends /ws and /api to it. */
 const ENGINE = '127.0.0.1:8048';
 
 /**
