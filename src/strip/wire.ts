@@ -15,8 +15,8 @@ export interface StripToFrame {
 }
 
 /**
- * The message from the frame to the strip: the room that the footer gives the strip, in px. `v` is optional: frames
- * from before STRIP_WIRE send none. Why: the strip shows fewer keys when the room is small.
+ * The message from the frame to the strip: the room that the footer gives the strip, in pixels. The version field is
+ * optional: frames from before STRIP_WIRE send none. Why: the strip shows fewer keys when the room is small.
  */
 export interface FrameToStrip { source: 'apkos-footer'; v?: number; room: number }
 
@@ -29,9 +29,9 @@ export function stripMessage(width: number, station: string | null, calling: num
  * Tells if a message is a frame message that this strip understands: the footer's source tag, a finite room, and no
  * newer wire version. Why: other pages can post messages too.
  */
-export function isFrameToStrip(d: unknown): d is FrameToStrip {
-  const m = d as Partial<FrameToStrip> | null;
-  return !!m && m.source === 'apkos-footer' && Number.isFinite(m.room) && (m.v === undefined || m.v === STRIP_WIRE);
+export function isFrameToStrip(data: unknown): data is FrameToStrip {
+  const message = data as Partial<FrameToStrip> | null;
+  return !!message && message.source === 'apkos-footer' && Number.isFinite(message.room) && (message.v === undefined || message.v === STRIP_WIRE);
 }
 
 /**
@@ -42,6 +42,6 @@ export function isFrameToStrip(d: unknown): d is FrameToStrip {
  */
 export function parentOrigin(ancestors: ArrayLike<string> | undefined, referrer: string): string {
   if (ancestors && ancestors.length && ancestors[0] !== 'null') return ancestors[0];
-  try { const o = new URL(referrer).origin; if (o && o !== 'null') return o; } catch { /* No referrer. */ }
+  try { const origin = new URL(referrer).origin; if (origin && origin !== 'null') return origin; } catch { /* No referrer. */ }
   return '*';
 }

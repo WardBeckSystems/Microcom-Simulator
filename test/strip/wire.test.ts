@@ -1,5 +1,5 @@
 /**
- * Tests the messages between the strip and the footer (src/strip/wire.ts).
+ * Tests the messages between the strip and the footer (source/strip/wire.ts).
  *
  * Why a separate file: one test file for each source file.
  */

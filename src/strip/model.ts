@@ -19,26 +19,27 @@ export const STATION_KEY = 'microcom.strip.station';
 export const DEFAULT_KEYS = 12;
 
 /**
- * The width of one key on the strip with its gap, in px (style.css: 40 px and 3 px). Why: `keysThatFit` counts with
- * it.
+ * The width of one key on the strip with its gap, in pixels (style.css: 40 pixels and 3 pixels). Why: `keysThatFit`
+ * counts with it.
  */
-export const KEY_PX = 43;
+export const KEY_PIXELS = 43;
 
 /**
- * Gives how many keys fit in `room` px after the rest of the strip (`chrome` px): min. 1, max. `max`. Why: the strip
- * shows fewer keys and is not cut.
+ * Gives how many keys fit in `room` pixels after the rest of the strip (`chrome` pixels): minimum 1, maximum `maximum`.
+ * Why: the strip shows fewer keys and is not cut.
  */
-export function keysThatFit(room: number | null, chrome: number, max: number): number {
-  if (!room || room <= 0) return max;
-  return Math.max(1, Math.min(max, Math.floor((room - chrome) / KEY_PX)));
+export function keysThatFit(room: number | null, chrome: number, maximum: number): number {
+  if (!room || room <= 0) return maximum;
+  return Math.max(1, Math.min(maximum, Math.floor((room - chrome) / KEY_PIXELS)));
 }
 
 /**
- * Gives the ports that are key panels: they have keys, or an MCOM terminal type. Talent positions (IFB) have no keys.
+ * Gives the ports that are key panels: they have keys, or an MCOM (MicroCOM (the Ward-Beck intercom matrix and its
+ * assignment software)) terminal type. Talent positions (IFB (Interruptible Foldback)) have no keys.
  * Why: the station picker lists only panels.
  */
 export function panelPorts(ports: Port[]): Port[] {
-  return ports.filter(p => p.kind !== 'ifb' && (p.hasKeys || (!!p.termType && p.termType !== '0')));
+  return ports.filter(port => port.kind !== 'ifb' && (port.hasKeys || (!!port.termType && port.termType !== '0')));
 }
 
 /**
@@ -48,32 +49,32 @@ export function panelPorts(ports: Port[]): Port[] {
 export interface StripKey { slot: number; legend: string; target: number | null; title: string }
 
 /**
- * Gives the first `max` keys that are not empty, in slot order, with the LED legends of the panel. Why: the strip
+ * Gives the first `maximum` keys that are not empty, in slot order, with the LED legends of the panel. Why: the strip
  * shows the keys that do something.
  */
-export function stripKeys(st: Pick<Station, 'keys'>, max: number, nameOf: (gid: number) => string = String): StripKey[] {
-  return st.keys
-    .filter(k => k.kind !== 'empty')
-    .sort((a, b) => a.slot - b.slot)
-    .slice(0, Math.max(0, max))
-    .map(k => ({ slot: k.slot, legend: legendOf(k), target: keyTarget(k), title: titleOf(k, nameOf) }));
+export function stripKeys(station: Pick<Station, 'keys'>, maximum: number, nameOf: (globalPortId: number) => string = String): StripKey[] {
+  return station.keys
+    .filter(key => key.kind !== 'empty')
+    .sort((first, second) => first.slot - second.slot)
+    .slice(0, Math.max(0, maximum))
+    .map(key => ({ slot: key.slot, legend: legendOf(key), target: keyTarget(key), title: titleOf(key, nameOf) }));
 }
 
 /** Gives the 4-character legend of a key (a phantom without its number). Why: the LED legend has 4 characters. */
-function legendOf(k: StationKey): string {
-  const name = k.kind === 'phantom' ? k.name.replace(/\d+$/, '') : k.name;
-  return name.trim().slice(0, 4).toUpperCase() || k.label;
+function legendOf(key: StationKey): string {
+  const name = key.kind === 'phantom' ? key.name.replace(/\d+$/, '') : key.name;
+  return name.trim().slice(0, 4).toUpperCase() || key.label;
 }
 
 /**
  * Gives the tooltip of a key: its label, its name and its targets. Why: the legend is short; the tooltip tells the
  * full target.
  */
-function titleOf(k: StationKey, nameOf: (gid: number) => string): string {
-  const t = keyTarget(k);
-  if (k.kind === 'bus' && t !== null) return `${k.label}: ${k.name.trim()} → ${nameOf(t)}${k.mode ? ` (${k.mode})` : ''}`;
-  if (k.kind === 'ext') return `${k.label}: extended → ${(k.targets ?? []).map(nameOf).join(', ')}`;
-  return `${k.label}: ${k.name.trim()}`;
+function titleOf(key: StationKey, nameOf: (globalPortId: number) => string): string {
+  const target = keyTarget(key);
+  if (key.kind === 'bus' && target !== null) return `${key.label}: ${key.name.trim()} → ${nameOf(target)}${key.mode ? ` (${key.mode})` : ''}`;
+  if (key.kind === 'ext') return `${key.label}: extended → ${(key.targets ?? []).map(nameOf).join(', ')}`;
+  return `${key.label}: ${key.name.trim()}`;
 }
 
 /**
@@ -85,7 +86,7 @@ export function chooseStation(ports: Port[], asked: string | null, remembered: s
   const byLabel = (label: string | null) => {
     if (!label) return undefined;
     const want = label.replace('/', ' ').trim().toUpperCase();
-    return panels.find(p => p.label.toUpperCase() === want);
+    return panels.find(port => port.label.toUpperCase() === want);
   };
   return byLabel(asked) ?? byLabel(remembered) ?? panels[0] ?? null;
 }
@@ -94,8 +95,8 @@ export function chooseStation(ports: Port[], asked: string | null, remembered: s
  * Gives the name of a station on the strip: its mnemonic and its port (PRD · PNL02), or the port alone. Why: the
  * station picker shows it.
  */
-export function stationName(p: Pick<Port, 'label' | 'mnemonic'>): string {
-  const port = p.label.split(' ')[1] ?? p.label;
-  const mn = p.mnemonic.trim();
-  return mn ? `${mn} · ${port}` : port;
+export function stationName(station: Pick<Port, 'label' | 'mnemonic'>): string {
+  const port = station.label.split(' ')[1] ?? station.label;
+  const mnemonic = station.mnemonic.trim();
+  return mnemonic ? `${mnemonic} · ${port}` : port;
 }
