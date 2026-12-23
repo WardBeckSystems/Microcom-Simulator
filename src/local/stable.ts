@@ -18,61 +18,61 @@ import { VENUES } from './venues';
 export const LAYOUT = 'venue';
 /** The state fields keyed by global port. Why: a port belongs to a production, so its key follows the venue. */
 const BY_PORT = ['extKeys', 'panelModels', 'talent', 'meta'];
-/** A JSON object. */
-type Obj = Record<string, unknown>;
+/** A JSON (JavaScript Object Notation) object. */
+type JsonObject = Record<string, unknown>;
 /** Gives true for a plain object. Why: only objects are renamed. */
-const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+const isPlainObject = (value: unknown): value is JsonObject => !!value && typeof value === 'object' && !Array.isArray(value);
 
-/** Gives the key of each of `n` productions: the venue key, then "spare.<n>". Why: `keyed` and `listed` use one list. */
-export function productionKeys(n: number, venues: string[]): string[] {
-  return Array.from({ length: n }, (_, i) => venues[i] ?? `spare.${i + 1}`);
+/** Gives the key of each of `count` productions: the venue key, then "spare.<n>". Why: `keyed` and `listed` use one list. */
+export function productionKeys(count: number, venues: string[]): string[] {
+  return Array.from({ length: count }, (_, index) => venues[index] ?? `spare.${index + 1}`);
 }
 
 /** Gives the venue keys ("<rack>.<key>") of data/venues.json, in production order. Why: the host keys its state with them. */
-export const venueKeys = (): string[] => VENUES.map(v => `${v.rack}.${v.key}`);
+export const venueKeys = (): string[] => VENUES.map(value => `${value.rack}.${value.key}`);
 
-/** Renames the keys of the object at `field` with `f`; a key that `f` drops is left out. Why: one loop for all fields. */
-function rename(s: Obj, field: string, f: (k: string) => string | undefined) {
-  const o = s[field];
-  if (!isObj(o)) return;
-  s[field] = Object.fromEntries(Object.entries(o).flatMap(([k, v]) => { const n = f(k); return n === undefined ? [] : [[n, v]]; }));
+/** Renames the keys of the object at `field` with `renameKey`; a key that `renameKey` drops is left out. Why: one loop for all fields. */
+function rename(state: JsonObject, field: string, renameKey: (key: string) => string | undefined) {
+  const object = state[field];
+  if (!isPlainObject(object)) return;
+  state[field] = Object.fromEntries(Object.entries(object).flatMap(([key, value]) => { const renamed = renameKey(key); return renamed === undefined ? [] : [[renamed, value]]; }));
 }
 
 /** Gives the state keyed by venue. Why: `host.ts` saves the patch of this form. */
-export function keyed(state: Obj, venues: string[], slice: number): Obj {
-  const s: Obj = { ...state };
-  const fs = s.facilities;
-  const keys = productionKeys(Array.isArray(fs) ? fs.length : 0, venues);
-  if (Array.isArray(fs)) s.facilities = Object.fromEntries(fs.map((f, i) => [keys[i], f]));
-  rename(s, 'facMeta', k => (/^\d+$/.test(k) ? keys[Number(k)] : undefined));
+export function keyed(state: JsonObject, venues: string[], slice: number): JsonObject {
+  const result: JsonObject = { ...state };
+  const facilities = result.facilities;
+  const keys = productionKeys(Array.isArray(facilities) ? facilities.length : 0, venues);
+  if (Array.isArray(facilities)) result.facilities = Object.fromEntries(facilities.map((facility, index) => [keys[index], facility]));
+  rename(result, 'facMeta', key => (/^\d+$/.test(key) ? keys[Number(key)] : undefined));
   for (const field of BY_PORT) {
-    rename(s, field, k => {
-      const g = /^\d+$/.test(k) ? Number(k) : 0;
-      const p = g >= 1 ? keys[Math.floor((g - 1) / slice)] : undefined;
-      return p === undefined ? undefined : `${p}/${((g - 1) % slice) + 1}`;
+    rename(result, field, key => {
+      const globalPortId = /^\d+$/.test(key) ? Number(key) : 0;
+      const productionKey = globalPortId >= 1 ? keys[Math.floor((globalPortId - 1) / slice)] : undefined;
+      return productionKey === undefined ? undefined : `${productionKey}/${((globalPortId - 1) % slice) + 1}`;
     });
   }
-  return s;
+  return result;
 }
 
 /**
- * Gives the state with `n` productions for the venue list `venues` again. A key with no production here is left out.
+ * Gives the state with `count` productions for the venue list `venues` again. A key with no production here is left out.
  * Why: it undoes `keyed` after the patch is applied, also when the venue list changed in between.
  */
-export function listed(state: Obj, venues: string[], slice: number, n: number): Obj {
-  const s: Obj = { ...state };
-  const keys = productionKeys(n, venues);
-  const index = new Map(keys.map((k, i) => [k, i]));
-  const fs = s.facilities;
-  if (isObj(fs)) s.facilities = keys.map(k => fs[k] ?? null);
-  rename(s, 'facMeta', k => { const i = index.get(k); return i === undefined ? undefined : String(i); });
+export function listed(state: JsonObject, venues: string[], slice: number, count: number): JsonObject {
+  const result: JsonObject = { ...state };
+  const keys = productionKeys(count, venues);
+  const indexOfKey = new Map(keys.map((key, index) => [key, index]));
+  const facilities = result.facilities;
+  if (isPlainObject(facilities)) result.facilities = keys.map(key => facilities[key] ?? null);
+  rename(result, 'facMeta', key => { const productionIndex = indexOfKey.get(key); return productionIndex === undefined ? undefined : String(productionIndex); });
   for (const field of BY_PORT) {
-    rename(s, field, k => {
-      const at = k.lastIndexOf('/');
-      const i = at > 0 ? index.get(k.slice(0, at)) : undefined;
-      const local = Number(k.slice(at + 1));
-      return i === undefined || !Number.isInteger(local) || local < 1 || local > slice ? undefined : String(i * slice + local);
+    rename(result, field, key => {
+      const at = key.lastIndexOf('/');
+      const index = at > 0 ? indexOfKey.get(key.slice(0, at)) : undefined;
+      const local = Number(key.slice(at + 1));
+      return index === undefined || !Number.isInteger(local) || local < 1 || local > slice ? undefined : String(index * slice + local);
     });
   }
-  return s;
+  return result;
 }

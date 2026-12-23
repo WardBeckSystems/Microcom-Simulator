@@ -5,11 +5,11 @@
  * Why a separate file: the state of the matrix and its changes are one job. `host.ts` calls it for each request.
  * The Rust copy is rust/src/engine.rs (with its views in rust/src/views.rs).
  */
-import { mcrKeys } from './demo';
+import { masterControlKeys } from './demo';
 import { masterControl } from './venues';
-import { FacilityConfig, KEY_LABELS, TERMINALS, phantomName, type FacilityJson, type McomFiles, type Pending } from './config';
+import { FacilityConfiguration, KEY_LABELS, TERMINALS, phantomName, type FacilityJson, type McomFiles, type Pending } from './config';
 import { Profile } from './profile';
-import { akey, compute, routeJson, unkey, type Active, type ExtKey, type Route } from './routing';
+import { akey, compute, routeJson, unkey, type Active, type ExtensionKey, type Route } from './routing';
 
 /**
  * The most productions whose configuration a tick sends as 'cfgdelta' messages; more send one whole snapshot.
@@ -56,10 +56,10 @@ const integerKeys = <Value>(savedMap: Record<string, Value> | undefined): Record
 
 /** The matrix engine. Why: one value holds the whole state of the matrix. */
 export class Engine {
-  facilities: FacilityConfig[];
+  facilities: FacilityConfiguration[];
   active: Active = new Map();
   externalTriggers = new Set<string>();                         // The external triggers that are on: "f,n".
-  extendedKeys: Record<number, ExtKey[]> = {};
+  extendedKeys: Record<number, ExtensionKey[]> = {};
   panelModels: Record<number, string> = {};
   talent: Record<number, Talent> = {};
   meta: Record<number, Record<string, unknown>> = {};
@@ -77,7 +77,7 @@ export class Engine {
 
   /** Makes the engine with empty productions, then loads `state` when there is one. */
   constructor(readonly profile: Profile, private store: StateStore | null = null, state: unknown = null) {
-    this.facilities = Array.from({ length: profile.facilities }, () => new FacilityConfig());
+    this.facilities = Array.from({ length: profile.facilities }, () => new FacilityConfiguration());
     if (state) this.load(state as Record<string, never>);
     this.recompute(false);
   }
@@ -86,9 +86,9 @@ export class Engine {
   /** Loads a saved state. Why: the host applies the saved state at start. */
   load(savedState: Record<string, unknown>) {
     ((savedState.facilities as (Partial<FacilityJson> | null)[]) ?? []).slice(0, this.facilities.length).forEach((facilityJson, facilityIndex) => {
-      if (facilityJson) this.facilities[facilityIndex] = FacilityConfig.fromJson(facilityJson);
+      if (facilityJson) this.facilities[facilityIndex] = FacilityConfiguration.fromJson(facilityJson);
     });
-    this.extendedKeys = integerKeys(savedState.extKeys as Record<string, ExtKey[]>);
+    this.extendedKeys = integerKeys(savedState.extKeys as Record<string, ExtensionKey[]>);
     this.panelModels = integerKeys(savedState.panelModels as Record<string, string>);
     this.meta = integerKeys(savedState.meta as Record<string, Record<string, unknown>>);
     this.facilityMetadata = integerKeys(savedState.facMeta as Record<string, Record<string, unknown>>);
@@ -171,7 +171,7 @@ export class Engine {
 
   /** Replaces the configuration of production `facilityIndex` with MCOM (MicroCOM (the Ward-Beck intercom matrix and its assignment software)) setup files. Why: the `import` request. */
   importSetup(facilityIndex: number, files: McomFiles, setup = 'MCOMFILE', from = 'uploaded files') {
-    this.facilities[facilityIndex] = FacilityConfig.fromMcomFiles(files);
+    this.facilities[facilityIndex] = FacilityConfiguration.fromMcomFiles(files);
     this.log('upload', `imported setup ${setup} from ${from}`, facilityIndex);
     this.changedConfiguration(facilityIndex);
   }
@@ -215,7 +215,7 @@ export class Engine {
   }
 
   /** Sets the extended keys of panel `globalPortId`. Why: the `extkeys` request. */
-  setExtendedKeys(globalPortId: number, keys: ExtKey[]) {
+  setExtendedKeys(globalPortId: number, keys: ExtensionKey[]) {
     this.extendedKeys[globalPortId] = keys;
     for (const activeKey of [...this.active.keys()]) {
       const [keyPort, keySlot] = unkey(activeKey);
@@ -247,15 +247,15 @@ export class Engine {
   /** Points the panel of MASTER CONTROL at production `facilityIndex` (the venues' matrix): new extended keys and
    *  facMeta.controls. Why (user, 2026-12-12): "the operator should be able to change venues for control". */
   setMasterControlVenue(facilityIndex: number) {
-    const mc = masterControl();
-    if (mc === null || mc >= this.facilities.length) throw new Error('no MASTER CONTROL production');
+    const masterControlProduction = masterControl();
+    if (masterControlProduction === null || masterControlProduction >= this.facilities.length) throw new Error('no MASTER CONTROL production');
     if (!(facilityIndex >= 0 && facilityIndex < this.facilities.length)) throw new Error(`production ${facilityIndex} out of range 0..${this.facilities.length - 1}`);
-    const masterControlPort = this.profile.gid(mc, 1)!;
-    this.setExtendedKeys(masterControlPort, mcrKeys(this.profile, this.facilities, facilityIndex));
-    const currentMetadata = { ...(this.facilityMetadata[mc] ?? {}), controls: facilityIndex };
-    this.facilityMetadata[mc] = currentMetadata;
-    this.publish({ t: 'facmeta', facility: mc, meta: currentMetadata });
-    this.log('config', `MASTER CONTROL controls ${(this.facilityMetadata[facilityIndex]?.name as string) ?? '?'}`, mc);
+    const masterControlPort = this.profile.globalPortId(masterControlProduction, 1)!;
+    this.setExtendedKeys(masterControlPort, masterControlKeys(this.profile, this.facilities, facilityIndex));
+    const currentMetadata = { ...(this.facilityMetadata[masterControlProduction] ?? {}), controls: facilityIndex };
+    this.facilityMetadata[masterControlProduction] = currentMetadata;
+    this.publish({ t: 'facmeta', facility: masterControlProduction, meta: currentMetadata });
+    this.log('config', `MASTER CONTROL controls ${(this.facilityMetadata[facilityIndex]?.name as string) ?? '?'}`, masterControlProduction);
     this.saveDue = now() + 1.0;
   }
 
@@ -266,13 +266,13 @@ export class Engine {
     const port = this.profile.port(globalPortId);
     if (port.kind !== 'ifb') throw new Error(`${port.label} is not a talent (IFB/Mic) position`);
     const before = { ...this.talentState(globalPortId) };
-    const st = { ...before };
-    if (microphone !== undefined && microphone !== null) st.mic = !!microphone;
-    if (cough !== undefined && cough !== null) st.cough = !!cough;
-    if (st.mic === before.mic && st.cough === before.cough) return;
-    this.talent[globalPortId] = st;
-    if (st.mic !== before.mic) this.log('talent', `${port.label} mic ${st.mic ? 'ON' : 'OFF'}`, port.facility);
-    if (st.cough !== before.cough) this.log('talent', `${port.label} cough ${st.cough ? 'down' : 'up'}`, port.facility);
+    const station = { ...before };
+    if (microphone !== undefined && microphone !== null) station.mic = !!microphone;
+    if (cough !== undefined && cough !== null) station.cough = !!cough;
+    if (station.mic === before.mic && station.cough === before.cough) return;
+    this.talent[globalPortId] = station;
+    if (station.mic !== before.mic) this.log('talent', `${port.label} mic ${station.mic ? 'ON' : 'OFF'}`, port.facility);
+    if (station.cough !== before.cough) this.log('talent', `${port.label} cough ${station.cough ? 'down' : 'up'}`, port.facility);
     this.recompute();
   }
 
@@ -342,7 +342,7 @@ export class Engine {
         throw new Error(`unknown configuration field '${field}'`);
       }
     }
-    this.log('config', `${this.profile.fname(facilityIndex)} configuration changed: ${Object.keys(changes).join(', ')}`, facilityIndex);
+    this.log('config', `${this.profile.facilityName(facilityIndex)} configuration changed: ${Object.keys(changes).join(', ')}`, facilityIndex);
     this.changedConfiguration(facilityIndex);
   }
 
@@ -383,7 +383,7 @@ export class Engine {
     if (name) return { kind: 'phantom', name };
     const mode = ([['T', 0x40], ['L', 0x80], ['M', 0x20]] as [string, number][]).filter(([, bit]) => attribute & bit).map(([letter]) => letter).join('');
     return { kind: 'bus', name: configuration.mnemonic[code] ?? String(code).padStart(3, '0'), bus: code,
-      target: this.profile.gid(facilityIndex, code), mode };
+      target: this.profile.globalPortId(facilityIndex, code), mode };
   }
 
   /** Gives the view of one station: its keys, model, talent state and groups. Why: the panels draw from it. */
@@ -412,7 +412,7 @@ export class Engine {
     let talent: Record<string, unknown> | null = null;
     if (port.kind === 'ifb') {
       const ifbNumber = configuration.ifbNumberOf(port.local);
-      const programPort = ifbNumber && configuration.ifb_pgm[ifbNumber - 1] !== 0 && configuration.ifb_pgm[ifbNumber - 1] !== 0xff ? this.profile.gid(port.facility, configuration.ifb_pgm[ifbNumber - 1]) : null;
+      const programPort = ifbNumber && configuration.ifb_pgm[ifbNumber - 1] !== 0 && configuration.ifb_pgm[ifbNumber - 1] !== 0xff ? this.profile.globalPortId(port.facility, configuration.ifb_pgm[ifbNumber - 1]) : null;
       talent = { ...this.talentState(globalPortId), ifb: ifbNumber, pgm: programPort };
     }
     return { talent, gid: globalPortId, label: port.label, kind: port.kind, facility: port.facility,
@@ -423,10 +423,10 @@ export class Engine {
   }
 
   /** Gives one port in its wire form. Why: the snapshot and the 'cfgdelta' send ports so. */
-  private portJson(port: { gid: number; facility: number; local: number; kind: string; label: string }): unknown[] {
+  private portJson(port: { globalPortId: number; facility: number; local: number; kind: string; label: string }): unknown[] {
     const configuration = this.facilities[port.facility];
-    return [port.gid, port.kind, port.label, configuration.mnemonic[port.local] ?? '', configuration.overlay[port.local] ?? '', configuration.term[port.local] ?? '',
-      (configuration.keys[port.local]?.length) || port.gid in this.extendedKeys ? 1 : 0];
+    return [port.globalPortId, port.kind, port.label, configuration.mnemonic[port.local] ?? '', configuration.overlay[port.local] ?? '', configuration.term[port.local] ?? '',
+      (configuration.keys[port.local]?.length) || port.globalPortId in this.extendedKeys ? 1 : 0];
   }
 
   /** Gives all the ports in their wire form. Why: the snapshot sends them. */

@@ -7,10 +7,10 @@
  * Why a separate file: it is the only test that needs the original program.
  */
 import { describe, expect, it } from 'vitest';
-import { HAVE_EXE, PYTHON, runPy, runTs, seed, type Spec, traceDiff } from './emu-ref/harness';
+import { HAVE_EXECUTABLE, PYTHON, runPython, runTypescript, seed, type RunSpecification, traceDifference } from './emu-ref/harness';
 
 /** True when MCOM.EXE and the Python of mcom-tui are there. Why: the test skips without them. */
-const ready = HAVE_EXE && !!PYTHON;
+const ready = HAVE_EXECUTABLE && !!PYTHON;
 /** The files of a new drive: the program and its help. Why: the first-run test. */
 const FRESH = seed(['MCOM.EXE', 'MCOM.HLP']);
 /** The files of a drive with the sample setup. Why: the test with real data. */
@@ -18,57 +18,57 @@ const SAMPLE = seed(['MCOM.EXE', 'MCOM.HLP', 'MCOMFILE.MTX', 'MCOMFILE.TMA', 'MC
 /**
  * The number of instructions to trace (EMU_TRACE_N, default 300 000). Why: a longer trace finds later differences.
  */
-const TRACE_N = Number(process.env.EMU_TRACE_N ?? 300_000);
+const TRACE_COUNT = Number(process.env.EMU_TRACE_N ?? 300_000);
 // The first run on a drive without MCOM.CFG: New Configuration, the size and ID pick lists, then the title.
 const SETUP = '{WAIT 3.5}{ENTER}{WAIT 0.6}{ENTER}{WAIT 0.8}{ENTER}{WAIT 0.8}{ENTER}{WAIT 3}';
 
 /**
- * Runs one spec on both machines and checks that the registers at the end of each slice are the same. Why: each test
+ * Runs one specification on both machines and checks that the registers at the end of each slice are the same. Why: each test
  * case uses it.
  */
-function compare(spec: Spec) {
-  const ts = runTs(spec);
-  const py = runPy(spec);
+function compare(specification: RunSpecification) {
+  const typescriptRun = runTypescript(specification);
+  const pythonRun = runPython(specification);
   // The registers at the end of each slice of the host loop, for the whole session.
-  expect(traceDiff(ts.sliceRegs, py.sliceRegs)?.replace('instruction', 'slice') ?? null).toBeNull();
-  if (process.env.EMU_DUMP) console.log(`slices ts ${ts.sliceRegs.length / 14} py ${py.sliceRegs.length / 14}, instructions ${ts.instructions}\n${ts.screen}\n--- serial ${ts.serial.length} lines, matrix:\n${ts.matrix.join('\n')}\n--- files ${ts.files.join(' ')}`);
-  return { ts, py };
+  expect(traceDifference(typescriptRun.sliceRegs, pythonRun.sliceRegs)?.replace('instruction', 'slice') ?? null).toBeNull();
+  if (process.env.EMU_DUMP) console.log(`slices ts ${typescriptRun.sliceRegs.length / 14} py ${pythonRun.sliceRegs.length / 14}, instructions ${typescriptRun.instructions}\n${typescriptRun.screen}\n--- serial ${typescriptRun.serial.length} lines, matrix:\n${typescriptRun.matrix.join('\n')}\n--- files ${typescriptRun.files.join(' ')}`);
+  return { ts: typescriptRun, py: pythonRun };
 }
 
 describe.skipIf(!ready)('TypeScript CPU vs Unicorn on MCOM.EXE', () => {
-  it(`executes the first ${TRACE_N} instructions identically`, () => {
-    const { ts, py } = compare({ seed: SAMPLE, trace: TRACE_N, run_for: 3, com1: 'sim' });
-    expect(traceDiff(ts.trace, py.trace)).toBeNull();
-    expect(ts.trace.length / 14).toBe(TRACE_N);
-    expect(ts.screen).toBe(py.screen);
+  it(`executes the first ${TRACE_COUNT} instructions identically`, () => {
+    const { ts: typescriptRun, py: pythonRun } = compare({ seed: SAMPLE, trace: TRACE_COUNT, run_for: 3, com1: 'sim' });
+    expect(traceDifference(typescriptRun.trace, pythonRun.trace)).toBeNull();
+    expect(typescriptRun.trace.length / 14).toBe(TRACE_COUNT);
+    expect(typescriptRun.screen).toBe(pythonRun.screen);
   }, 600_000);
 
   it('New Configuration on an empty drive: same screens and files', () => {
-    const { ts, py } = compare({ seed: FRESH, keys: SETUP, run_for: 2 });
-    expect(ts.screen).toBe(py.screen);
-    expect(Array.from(ts.vram)).toEqual(Array.from(py.vram));
-    expect(ts.files).toEqual(py.files);
+    const { ts: typescriptRun, py: pythonRun } = compare({ seed: FRESH, keys: SETUP, run_for: 2 });
+    expect(typescriptRun.screen).toBe(pythonRun.screen);
+    expect(Array.from(typescriptRun.vram)).toEqual(Array.from(pythonRun.vram));
+    expect(typescriptRun.files).toEqual(pythonRun.files);
   }, 600_000);
 
   it('Define System menu and Matrix Index Table: same screen', () => {
-    const { ts, py } = compare({ seed: SAMPLE, keys: SETUP + '{LEFT}{LEFT}{ENTER}{WAIT 1}M{WAIT 1.5}DIR{ENTER}{ENTER}Director{ENTER}{WAIT 1}', run_for: 2, com1: 'sim' });
-    expect(ts.screen).toBe(py.screen);
-    expect(Array.from(ts.vram)).toEqual(Array.from(py.vram));
+    const { ts: typescriptRun, py: pythonRun } = compare({ seed: SAMPLE, keys: SETUP + '{LEFT}{LEFT}{ENTER}{WAIT 1}M{WAIT 1.5}DIR{ENTER}{ENTER}Director{ENTER}{WAIT 1}', run_for: 2, com1: 'sim' });
+    expect(typescriptRun.screen).toBe(pythonRun.screen);
+    expect(Array.from(typescriptRun.vram)).toEqual(Array.from(pythonRun.vram));
   }, 600_000);
 
   it('Index and Keypad upload to the simulated frame: same bytes on the wire', () => {
     const keys = SETUP + '{LEFT}{LEFT}{ENTER}{WAIT 1}{RIGHT}{WAIT 1}I{WAIT 3}{ENTER}{WAIT 12}';
-    const { ts, py } = compare({ seed: SAMPLE, keys, run_for: 3, com1: 'sim' });
-    expect(ts.matrix.filter(l => l.includes('-> ACK')).length).toBeGreaterThan(8);
-    expect(ts.serial).toEqual(py.serial);
-    expect(ts.matrix).toEqual(py.matrix);
-    expect(ts.screen).toBe(py.screen);
+    const { ts: typescriptRun, py: pythonRun } = compare({ seed: SAMPLE, keys, run_for: 3, com1: 'sim' });
+    expect(typescriptRun.matrix.filter(line => line.includes('-> ACK')).length).toBeGreaterThan(8);
+    expect(typescriptRun.serial).toEqual(pythonRun.serial);
+    expect(typescriptRun.matrix).toEqual(pythonRun.matrix);
+    expect(typescriptRun.screen).toBe(pythonRun.screen);
   }, 600_000);
 
   it('Data Link Test: same bytes on the wire', () => {
     const keys = SETUP + '{RIGHT}{ENTER}{WAIT 1}T{WAIT 6}{ESC}{WAIT 2}';
-    const { ts, py } = compare({ seed: SAMPLE, keys, run_for: 2, com1: 'sim' });
-    expect(ts.serial).toEqual(py.serial);
-    expect(ts.screen).toBe(py.screen);
+    const { ts: typescriptRun, py: pythonRun } = compare({ seed: SAMPLE, keys, run_for: 2, com1: 'sim' });
+    expect(typescriptRun.serial).toEqual(pythonRun.serial);
+    expect(typescriptRun.screen).toBe(pythonRun.screen);
   }, 600_000);
 });

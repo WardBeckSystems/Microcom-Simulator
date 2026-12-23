@@ -66,7 +66,7 @@ export class KeypanelView {
     if (signature === this.signature && station) { this.updateLamps(); return; }
     this.signature = signature;
     this.keyElements.clear();
-    if (!station || !isM2026(station.panelModel) || this.viewM2026?.gid !== station.gid
+    if (!station || !isM2026(station.panelModel) || this.viewM2026?.globalPortId !== station.gid
       || this.viewM2026.producer !== (station.panelModel === 'M2026P')) {
       this.viewM2026?.dispose();
       this.viewM2026 = null;

@@ -8,31 +8,31 @@
  */
 
 /** The name of the database and of its one object store. */
-const DB = 'mcom-engine', STORE = 'kv';
+const DATABASE_NAME = 'mcom-engine', STORE = 'kv';
 
 /** Opens the database and makes the store on the first open. */
 function open(): Promise<IDBDatabase> {
-  return new Promise((res, rej) => {
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DATABASE_NAME, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
   });
 }
 
 /** The open database, made on the first call. */
-let db: Promise<IDBDatabase> | null = null;
+let database: Promise<IDBDatabase> | null = null;
 /** Gives the database. Why: all the calls share one open. */
-const getDb = () => (db ??= open());
+const getDatabase = () => (database ??= open());
 
 /** Gives the value of `key`, or null. Why: the host loads its state and secret at start. */
-export async function kvGet<T>(key: string): Promise<T | null> {
+export async function keyValueGet<Value>(key: string): Promise<Value | null> {
   try {
-    const d = await getDb();
-    return await new Promise<T | null>((res, rej) => {
-      const r = d.transaction(STORE).objectStore(STORE).get(key);
-      r.onsuccess = () => res((r.result as T) ?? null);
-      r.onerror = () => rej(r.error);
+    const database = await getDatabase();
+    return await new Promise<Value | null>((resolve, reject) => {
+      const request = database.transaction(STORE).objectStore(STORE).get(key);
+      request.onsuccess = () => resolve((request.result as Value) ?? null);
+      request.onerror = () => reject(request.error);
     });
   } catch {
     return null;
@@ -40,27 +40,27 @@ export async function kvGet<T>(key: string): Promise<T | null> {
 }
 
 /** Sets the value of `key`. Why: the host saves its state after a change. */
-export async function kvSet(key: string, value: unknown): Promise<void> {
+export async function keyValueSet(key: string, value: unknown): Promise<void> {
   try {
-    const d = await getDb();
-    await new Promise<void>((res, rej) => {
-      const tx = d.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).put(value, key);
-      tx.oncomplete = () => res();
-      tx.onerror = () => rej(tx.error);
+    const database = await getDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(STORE, 'readwrite');
+      transaction.objectStore(STORE).put(value, key);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
     });
   } catch { /* No storage. */ }
 }
 
 /** Deletes `key`. Why: a reset removes the saved state. */
-export async function kvDelete(key: string): Promise<void> {
+export async function keyValueDelete(key: string): Promise<void> {
   try {
-    const d = await getDb();
-    await new Promise<void>(res => {
-      const tx = d.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).delete(key);
-      tx.oncomplete = () => res();
-      tx.onerror = () => res();
+    const database = await getDatabase();
+    await new Promise<void>(resolve => {
+      const transaction = database.transaction(STORE, 'readwrite');
+      transaction.objectStore(STORE).delete(key);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => resolve();
     });
   } catch { /* Ignore the error. */ }
 }

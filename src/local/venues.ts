@@ -14,17 +14,17 @@ export interface Venue { key: string; name: string; rack: string; ports: [string
 
 /** All the venues, in production order. Why: production n is venue n. */
 export const VENUES = DATA as unknown as Venue[];
-/** SUB MIC: the first default input of each venue, routed nowhere. Why: the user asked for a sub mic in each place. */
-export const SUB_MIC = 33;
-/** AUX: the second default input of each venue, routed nowhere. Why: the user asked for an aux in each place. */
-export const AUX = 34;
-/** The source of SUB MIC and AUX: the descending sweep of the Bit Spitter. Why: the inputs need a test source. */
+/** The sub microphone: the first default input of each venue, routed nowhere. Why: the user asked for a sub microphone in each place. */
+export const SUB_MICROPHONE = 33;
+/** The auxiliary input: the second default input of each venue, routed nowhere. Why: the user asked for an auxiliary input in each place. */
+export const AUXILIARY = 34;
+/** The source of the sub microphone and the auxiliary input: the descending sweep of the Bit Spitter. Why: the inputs need a test source. */
 export const INPUT_SOURCE = 'SWEEP DN';
 /** The key of the venue with MASTER CONTROL on panel 1. Why: MASTER CONTROL picks the venue that it controls. */
 export const MASTER_CONTROL = 'mastercontrol';
 
 /** Gives the production (0-based) of MASTER CONTROL, or null. Why: the engine and the COMS face find it. */
 export function masterControl(): number | null {
-  const i = VENUES.findIndex(v => v.key === MASTER_CONTROL);
-  return i < 0 ? null : i;
+  const index = VENUES.findIndex(venue => venue.key === MASTER_CONTROL);
+  return index < 0 ? null : index;
 }

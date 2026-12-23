@@ -8,5 +8,5 @@
 import { servePorts, startHost } from './serve';
 
 const attach = servePorts(startHost());
-const g = self as unknown as { onconnect: ((e: MessageEvent) => void) | null; onmessage: ((e: MessageEvent) => void) | null };
-g.onconnect = e => attach(e.ports[0]);
+const scope = self as unknown as { onconnect: ((event: MessageEvent) => void) | null; onmessage: ((event: MessageEvent) => void) | null };
+scope.onconnect = event => attach(event.ports[0]);

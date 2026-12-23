@@ -18,7 +18,7 @@ import { pageHref, panelHref, panelRoutePath, resolveEngine } from '../local/mod
 import { Voice } from './voice';
 import { LISTEN_KINDS, TALK_KINDS } from '../matrix/types';
 import { ProximityAgent } from '../m2026/proximity';
-import { m2026Env } from '../m2026/view';
+import { microcomEnvironment } from '../m2026/view';
 import { isM2026 } from '../matrix/panelSvg';
 
 /** The state of the page. Why: the views read it. */
@@ -39,7 +39,7 @@ let renderVoice: () => void = () => {};
 // MicroCOM 2026: the acoustic proximity test runs while this page has intercom audio on.
 const proximity = new ProximityAgent(store, client, () => (voice.state === 'on' ? voice.globalPortId : null));
 proximity.onChange = () => renderVoice();
-m2026Env.audioOn = globalPortId => voice.state === 'on' && voice.globalPortId === globalPortId;
+microcomEnvironment.audioOn = globalPortId => voice.state === 'on' && voice.globalPortId === globalPortId;
 /** The brand mark: MicroCOM II, or MicroCOM 2026 for an M2026 panel. Why: the header shows the panel family. */
 const brandMark = element('span', { class: 'brand-mark' }, 'MicroCOM II');
 

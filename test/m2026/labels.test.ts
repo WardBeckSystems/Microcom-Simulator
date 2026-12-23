@@ -32,14 +32,14 @@ describe('name fitting', () => {
 
 describe('key legends', () => {
   it('shows the person behind a bus key', () => {
-    const l = keyLegend(bus('DIR '), { name: 'Rosa Moreau', role: 'Director', emoji: '🎬' }, 8);
-    expect(l).toMatchObject({ emoji: '🎬', top: 'DIR', name: 'Rosa M.', role: 'Director', scrollName: false });
-    expect(l.full).toBe('🎬 Rosa Moreau · Director (DIR)');
+    const legend = keyLegend(bus('DIR '), { name: 'Rosa Moreau', role: 'Director', emoji: '🎬' }, 8);
+    expect(legend).toMatchObject({ emoji: '🎬', top: 'DIR', name: 'Rosa M.', role: 'Director', scrollName: false });
+    expect(legend.full).toBe('🎬 Rosa Moreau · Director (DIR)');
   });
   it('scrolls names that cannot be shortened', () => {
-    const l = keyLegend(bus('VTR '), { name: 'Maximiliano', role: 'Replay' }, 6);
-    expect(l.scrollName).toBe(true);
-    expect(l.name).toBe('Maximiliano');
+    const legend = keyLegend(bus('VTR '), { name: 'Maximiliano', role: 'Replay' }, 6);
+    expect(legend.scrollName).toBe(true);
+    expect(legend.name).toBe('Maximiliano');
   });
   it('falls back to the mnemonic without metadata', () => {
     expect(keyLegend(bus('CAM1'), undefined, 8)).toMatchObject({ top: 'CAM1', name: '', emoji: '' });

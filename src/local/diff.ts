@@ -1,7 +1,7 @@
 /**
  * The patch of the changes that the operator made, and only those changes (the same as rust/src/diff.rs).
  *
- * - It is a JSON merge patch against the venues' programming.
+ * - It is a JSON (JavaScript Object Notation) merge patch against the venues' programming.
  * - An object or null that goes in whole is {"$": value}.
  * - A key that is not there any more is null.
  * - The facilities get one patch for each production.
@@ -9,45 +9,45 @@
  * Why a separate file: the patch is one job. `host.ts` uses it to load and save the state.
  */
 /** A JSON value. */
-type J = unknown;
+type JsonValue = unknown;
 /** Gives true for a plain object (not null, not a list). */
-const isObj = (v: J): v is Record<string, J> => !!v && typeof v === 'object' && !Array.isArray(v);
+const isPlainObject = (value: JsonValue): value is Record<string, JsonValue> => !!value && typeof value === 'object' && !Array.isArray(value);
 /** Gives true when two values have the same JSON. */
-const same = (a: J, b: J) => JSON.stringify(a) === JSON.stringify(b);
+const same = (first: JsonValue, second: JsonValue) => JSON.stringify(first) === JSON.stringify(second);
 /** Wraps an object or null as {"$": value}. Why: `apply` must not read a whole value as a patch. */
-const whole = (v: J): J => (isObj(v) || v === null ? { $: v } : v);
+const whole = (value: JsonValue): JsonValue => (isPlainObject(value) || value === null ? { $: value } : value);
 
 /** Gives the patch that changes `base` into `now`, or undefined when they are equal. Why: `host.ts` saves only the patch. */
-export function diff(now: J, base: J): J | undefined {
+export function difference(now: JsonValue, base: JsonValue): JsonValue | undefined {
   if (same(now, base)) return undefined;
-  if (!isObj(now) || !isObj(base)) return whole(now);
-  const p: Record<string, J> = {};
-  for (const [k, v] of Object.entries(now)) {
-    if (k in base) { const d = diff(v, base[k]); if (d !== undefined) p[k] = d; } else p[k] = whole(v);
+  if (!isPlainObject(now) || !isPlainObject(base)) return whole(now);
+  const patch: Record<string, JsonValue> = {};
+  for (const [key, value] of Object.entries(now)) {
+    if (key in base) { const change = difference(value, base[key]); if (change !== undefined) patch[key] = change; } else patch[key] = whole(value);
   }
-  for (const k of Object.keys(base)) if (!(k in now)) p[k] = null;
-  return p;
+  for (const key of Object.keys(base)) if (!(key in now)) patch[key] = null;
+  return patch;
 }
 
 /** Gives `base` with `patch` applied. Why: `host.ts` applies the saved patch at start. */
-export function apply(base: J, patch: J): J {
-  if (isObj(patch) && Object.keys(patch).length === 1 && '$' in patch) return patch.$;
-  if (!isObj(patch)) return patch;
-  const out: Record<string, J> = isObj(base) ? { ...base } : {};
-  for (const [k, v] of Object.entries(patch)) {
-    if (v === null) delete out[k]; else out[k] = apply(out[k] ?? null, v);
+export function apply(base: JsonValue, patch: JsonValue): JsonValue {
+  if (isPlainObject(patch) && Object.keys(patch).length === 1 && '$' in patch) return patch.$;
+  if (!isPlainObject(patch)) return patch;
+  const out: Record<string, JsonValue> = isPlainObject(base) ? { ...base } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete out[key]; else out[key] = apply(out[key] ?? null, value);
   }
   return out;
 }
 
 /** Gives the state with `facilities` as {"<index>": facility}. Why: a change then patches one production only. */
-export function facilitiesKeyed(state: Record<string, J>): Record<string, J> {
-  const fs = state.facilities;
-  return Array.isArray(fs) ? { ...state, facilities: Object.fromEntries(fs.map((f, i) => [String(i), f])) } : state;
+export function facilitiesKeyed(state: Record<string, JsonValue>): Record<string, JsonValue> {
+  const facilities = state.facilities;
+  return Array.isArray(facilities) ? { ...state, facilities: Object.fromEntries(facilities.map((facility, index) => [String(index), facility])) } : state;
 }
 
-/** Gives the state with `facilities` as a list of `n` again. Why: it undoes `facilitiesKeyed`. */
-export function facilitiesListed(state: Record<string, J>, n: number): Record<string, J> {
-  const fs = state.facilities;
-  return isObj(fs) ? { ...state, facilities: Array.from({ length: n }, (_, i) => fs[String(i)] ?? null) } : state;
+/** Gives the state with `facilities` as a list of `count` again. Why: it undoes `facilitiesKeyed`. */
+export function facilitiesListed(state: Record<string, JsonValue>, count: number): Record<string, JsonValue> {
+  const facilities = state.facilities;
+  return isPlainObject(facilities) ? { ...state, facilities: Array.from({ length: count }, (_, index) => facilities[String(index)] ?? null) } : state;
 }

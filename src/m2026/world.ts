@@ -1,5 +1,5 @@
 /**
- * A coarse world outline, traced by hand, for the MicroCOM 2026 globe ([lon, lat] rings, approx. 5 KB).
+ * A coarse world outline, traced by hand, for the MicroCOM 2026 globe ([lon, lat] rings, about 5 kilobytes).
  * The continents are clear at panel-screen size. The outline has no inland seas.
  *
  * Why a separate file: it is data, not code. `map.ts` draws it.

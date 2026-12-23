@@ -1,9 +1,9 @@
 /**
- * The matrix side of the MCOM serial link (spec 05 §3, §4, §8), the port of mcommatrix/link.py.
+ * The matrix side of the MCOM (MicroCOM, the Ward-Beck intercom matrix and its assignment software) serial link (specification 05 §3, §4, §8), the port of mcommatrix/link.py.
  *
- * - The browser has no TCP. A client (the 8086 in the browser that runs MCOM.EXE) attaches a byte stream.
- * - This side acts as a MicroCOM II frame: ENQ each 400 ms while idle, ACK -> SYN, receive a 35-byte block,
- *   then ACK (06) or reject (CR).
+ * - The browser has no TCP (Transmission Control Protocol). A client (the 8086 in the browser that runs MCOM.EXE) attaches a byte stream.
+ * - This side acts as a MicroCOM II frame: ENQ (Enquiry, control character 05) each 400 milliseconds while idle, acknowledge -> SYN (Synchronous Idle, control character 16), receive a 35-byte block,
+ *   then acknowledge (06) or reject (CR).
  *
  * Why a separate file: the serial protocol is one job. `host.ts` attaches the links; the engine applies the blocks.
  */
@@ -12,77 +12,77 @@ import type { Pending } from './config';
 import { now } from './engine';
 
 /** The control bytes of the protocol. */
-export const ENQ = 0x05, ACK = 0x06, SYN = 0x16, SOH = 0x01, CR = 0x0d, EOT = 0x04, DC1 = 0x11;
+export const ENQ = 0x05, ACKNOWLEDGE = 0x06, SYN = 0x16, SOH = 0x01, CR = 0x0d, EOT = 0x04, DC1 = 0x11;
 
 /** The names of the block types, for the event log. */
 const TYPE_NAMES: Record<number, string> = { 0x0f: 'Index', 0x0a: 'Keypad', 0x0d: 'Overlay', 0x50: 'Relay',
   0xa6: 'IFB/PGM', 0xa5: 'Camera/ISO', 0xa9: 'Call Array', 0xa0: 'EPC', 0xf0: 'Terminal', 0xaa: 'Link test' };
 
-/** Gives the checksum of a block's data (spec 05). Why: a block with a bad checksum is rejected. */
+/** Gives the checksum of a block's data (specification 05). Why: a block with a bad checksum is rejected. */
 export function checksum(data: ArrayLike<number>): number {
-  let s = 0;
-  for (let i = 0; i < data.length; i++) s += data[i];
-  return s === 0 ? 0 : ((s - 1) % 128) + 1;
+  let sum = 0;
+  for (let index = 0; index < data.length; index++) sum += data[index];
+  return sum === 0 ? 0 : ((sum - 1) % 128) + 1;
 }
 
-/** Gives a byte as 2 hex digits. */
-const hex2 = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
+/** Gives a byte as 2 hexadecimal digits. */
+const hexadecimalByte = (value: number) => value.toString(16).toUpperCase().padStart(2, '0');
 
 /** The queue of incoming bytes with timed reads (as the asyncio StreamReader). Why: the protocol waits with timeouts. */
 export class ByteReader {
-  private buf: number[] = [];
+  private queue: number[] = [];
   private waiter: (() => void) | null = null;
-  eof = false;
+  ended = false;
 
   /** Adds bytes from the PC. */
-  push(b: ArrayLike<number>) {
-    for (let i = 0; i < b.length; i++) this.buf.push(b[i] & 0xff);
+  push(bytes: ArrayLike<number>) {
+    for (let index = 0; index < bytes.length; index++) this.queue.push(bytes[index] & 0xff);
     this.wake();
   }
 
   /** Marks the end of the stream. */
-  end() { this.eof = true; this.wake(); }
+  end() { this.ended = true; this.wake(); }
 
   /** Wakes the waiting read. */
-  private wake() { const w = this.waiter; this.waiter = null; w?.(); }
+  private wake() { const waiting = this.waiter; this.waiter = null; waiting?.(); }
 
-  /** Waits for new bytes or for `ms`. */
-  private wait(ms: number): Promise<void> {
-    return new Promise(res => {
-      const t = setTimeout(() => { if (this.waiter === done) this.waiter = null; res(); }, ms);
-      const done = () => { clearTimeout(t); res(); };
+  /** Waits for new bytes or for `milliseconds`. */
+  private wait(milliseconds: number): Promise<void> {
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { if (this.waiter === done) this.waiter = null; resolve(); }, milliseconds);
+      const done = () => { clearTimeout(timer); resolve(); };
       this.waiter = done;
     });
   }
 
-  /** Gives up to `max` bytes as soon as there are bytes (null on timeout). Throws LinkClosed at the end. */
-  async read(max: number, timeoutS: number): Promise<number[] | null> {
-    const deadline = Date.now() + timeoutS * 1000;
-    while (!this.buf.length) {
-      if (this.eof) throw new LinkClosed();
+  /** Gives up to `maximum` bytes as soon as there are bytes (null on timeout). Throws LinkClosed at the end. */
+  async read(maximum: number, timeoutSeconds: number): Promise<number[] | null> {
+    const deadline = Date.now() + timeoutSeconds * 1000;
+    while (!this.queue.length) {
+      if (this.ended) throw new LinkClosed();
       const left = deadline - Date.now();
       if (left <= 0) return null;
       await this.wait(left);
     }
-    return this.buf.splice(0, max);
+    return this.queue.splice(0, maximum);
   }
 
   /** Gives one byte, or null on timeout. */
-  async read1(timeoutS: number): Promise<number | null> {
-    const d = await this.read(1, timeoutS);
-    return d ? d[0] : null;
+  async read1(timeoutSeconds: number): Promise<number | null> {
+    const data = await this.read(1, timeoutSeconds);
+    return data ? data[0] : null;
   }
 
-  /** Gives exactly `n` bytes, or null on timeout. Throws LinkClosed at the end. */
-  async readn(n: number, timeoutS: number): Promise<Uint8Array | null> {
-    const deadline = Date.now() + timeoutS * 1000;
-    while (this.buf.length < n) {
-      if (this.eof) throw new LinkClosed();
+  /** Gives exactly `length` bytes, or null on timeout. Throws LinkClosed at the end. */
+  async readn(length: number, timeoutSeconds: number): Promise<Uint8Array | null> {
+    const deadline = Date.now() + timeoutSeconds * 1000;
+    while (this.queue.length < length) {
+      if (this.ended) throw new LinkClosed();
       const left = deadline - Date.now();
       if (left <= 0) return null;
       await this.wait(left);
     }
-    return Uint8Array.from(this.buf.splice(0, n));
+    return Uint8Array.from(this.queue.splice(0, length));
   }
 }
 
@@ -97,63 +97,63 @@ export class FacilityLink {
   clients = 0;
   faults: Faults = { offline: false, nak_every: 0, busy: false };
   blocks = 0;
-  lastRx = 0;
+  lastReceivedTime = 0;
 
   constructor(private engine: Engine, readonly facility: number, readonly port: number) {}
 
   /** Gives the state of the link. Why: the snapshot and the `links` broadcast show it. */
   status() {
     return { facility: this.facility, port: this.port, connected: this.clients > 0, faults: this.faults,
-      blocks: this.blocks, lastRx: this.lastRx };
+      blocks: this.blocks, lastRx: this.lastReceivedTime };
   }
 
   /** Runs the frame side for an attached PC until the reader ends. write() sends bytes to the PC. */
-  async serve(reader: ByteReader, write: (b: Uint8Array) => void, peer = 'this browser') {
+  async serve(reader: ByteReader, write: (bytes: Uint8Array) => void, peer = 'this browser') {
     this.clients += 1;
-    const f = this.facility;
-    this.engine.log('link', `MCOM connected from ${peer}`, f);
+    const facility = this.facility;
+    this.engine.log('link', `MCOM connected from ${peer}`, facility);
     this.engine.changed('links');
     const pending: Pending = new Map();
     const upload = { name: null as string | null, count: 0 };
     try {
-      while (!reader.eof) {
+      while (!reader.ended) {
         if (this.faults.offline) { await reader.read(256, 0.4); continue; }
         write(Uint8Array.of(this.faults.busy ? DC1 : ENQ));
-        const b = await reader.read1(0.4);
-        if (b !== ACK) {
-          if (upload.name && now() - this.lastRx > 2.5) this.flush(upload);
+        const answer = await reader.read1(0.4);
+        if (answer !== ACKNOWLEDGE) {
+          if (upload.name && now() - this.lastReceivedTime > 2.5) this.flush(upload);
           continue;
         }
         write(Uint8Array.of(SYN));
         const block = await reader.readn(35, 2.0);
-        if (!block) { this.engine.log('link', 'block timeout (incomplete block)', f); continue; }
-        this.lastRx = now();
+        if (!block) { this.engine.log('link', 'block timeout (incomplete block)', facility); continue; }
+        this.lastReceivedTime = now();
         if (block[1] === 0xaa) {                             // Data Link Test: echo 33 bytes.
-          write(block.slice(1, 34).map(x => (x === ENQ ? 0 : x)));
-          await reader.read1(5.0);                           // EOT
-          this.engine.log('link', 'Data Link Test round OK', f);
+          write(block.slice(1, 34).map(byte => (byte === ENQ ? 0 : byte)));
+          await reader.read1(5.0);                           // EOT (End Of Transmission, control character 04)
+          this.engine.log('link', 'Data Link Test round OK', facility);
           continue;
         }
         let ok: boolean | null = FacilityLink.valid(block);
         this.blocks += 1;
         if (ok && this.faults.nak_every && this.blocks % this.faults.nak_every === 0) ok = null;
-        write(Uint8Array.of(ok ? ACK : CR));
+        write(Uint8Array.of(ok ? ACKNOWLEDGE : CR));
         if (!ok) {
-          this.engine.log('link', `block ${hex2(block[1])}/${block[2]} rejected (${ok === null ? 'fault injection' : 'bad block'})`, f);
+          this.engine.log('link', `block ${hexadecimalByte(block[1])}/${block[2]} rejected (${ok === null ? 'fault injection' : 'bad block'})`, facility);
           continue;
         }
-        const name = TYPE_NAMES[block[1]] ?? `type ${hex2(block[1])}`;
+        const name = TYPE_NAMES[block[1]] ?? `type ${hexadecimalByte(block[1])}`;
         if (upload.name !== null && upload.name !== name) this.flush(upload);
         upload.name = name;
         upload.count += 1;
-        this.engine.applyBlock(f, block[1], block[2], block.subarray(4, 34), pending);
+        this.engine.applyBlock(facility, block[1], block[2], block.subarray(4, 34), pending);
       }
-    } catch (e) {
-      if (!(e instanceof LinkClosed)) throw e;
+    } catch (error) {
+      if (!(error instanceof LinkClosed)) throw error;
     } finally {
       this.flush(upload);
       this.clients -= 1;
-      this.engine.log('link', 'MCOM disconnected', f);
+      this.engine.log('link', 'MCOM disconnected', facility);
       this.engine.changed('links');
     }
   }
@@ -168,7 +168,7 @@ export class FacilityLink {
   }
 
   /** Gives true when a 35-byte block has a correct frame and checksum. */
-  static valid(b: Uint8Array): boolean {
-    return b[0] === SOH && b[3] === 0xff - b[2] && b[34] === checksum(b.subarray(4, 34));
+  static valid(bytes: Uint8Array): boolean {
+    return bytes[0] === SOH && bytes[3] === 0xff - bytes[2] && bytes[34] === checksum(bytes.subarray(4, 34));
   }
 }

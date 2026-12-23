@@ -12,7 +12,7 @@
  */
 import type { Engine } from './engine';
 import type { History } from './history';
-import { AUX, SUB_MIC } from './venues';
+import { AUXILIARY, SUB_MICROPHONE } from './venues';
 
 /** The sample rate, in hertz. */
 export const RATE = 16000;
@@ -41,7 +41,7 @@ export class AudioHub {
   constructor(private engine: Engine, private tones = true, private history: History | null = null) {}
 
   // ---- Clients ---------------------------------------------------------------------
-  /** Adds a client that listens at station `gid`. */
+  /** Adds a client that listens at station `globalPortId`. */
   addListener(globalPortId: number, send: Send) {
     let sends = this.listeners.get(globalPortId);
     if (!sends) this.listeners.set(globalPortId, sends = new Set());
@@ -60,7 +60,7 @@ export class AudioHub {
     }
   }
 
-  /** Queues one microphone frame from station `gid`. Frames of the wrong size are ignored. */
+  /** Queues one microphone frame from station `globalPortId`. Frames of the wrong size are ignored. */
   microphoneFrame(globalPortId: number, data: ArrayBuffer) {
     if (data.byteLength !== FRAME_BYTES) return;
     let queue = this.sources.get(globalPortId);
@@ -77,7 +77,7 @@ export class AudioHub {
   tone(globalPortId: number): Float32Array {
     const out = new Float32Array(FRAME);
     const port = this.engine.profile.venues ? this.engine.profile.port(globalPortId) : null;
-    if (port && (port.local === SUB_MIC || port.local === AUX)) {
+    if (port && (port.local === SUB_MICROPHONE || port.local === AUXILIARY)) {
       // SUB microphone and auxiliary of a venue: the descending sweep of the Bit Spitter (SWEEP DN), 7 kilohertz down to 70 hertz each 10 s.
       for (let sampleIndex = 0; sampleIndex < FRAME; sampleIndex++) {
         const sampleNumber = this.sampleClock + sampleIndex;
@@ -99,7 +99,7 @@ export class AudioHub {
   /** Gives the ports that carry a synthetic tone (the remotes), or none when tones are off. */
   private synthetic(): Set<number> {
     if (!this.tones) return new Set();
-    return new Set(this.engine.profile.portList.filter(port => port.kind === 'remote').map(port => port.gid));
+    return new Set(this.engine.profile.portList.filter(port => port.kind === 'remote').map(port => port.globalPortId));
   }
 
   /** Publishes the live microphone levels (called approximately 8 times a second). Why: the panels show the levels. */
@@ -115,7 +115,7 @@ export class AudioHub {
   }
 
   // ---- Mixer ---------------------------------------------------------------------------------
-  /** Mixes as many 20 milliseconds frames as the clock time asks for. Run it each few milliseconds. */
+  /** Mixes as many 20-millisecond frames as the clock time asks for. Run it each few milliseconds. */
   pump(nowSeconds: number) {
     const period = FRAME / RATE;
     if (!this.nextFrameTime) this.nextFrameTime = nowSeconds;
@@ -127,7 +127,7 @@ export class AudioHub {
     }
   }
 
-  /** Mixes one 20 milliseconds frame for each listening station and sends it. */
+  /** Mixes one 20-millisecond frame for each listening station and sends it. */
   tick() {
     const frames = new Map<number, Float32Array>();
     for (const [globalPortId, queue] of this.sources) {
@@ -138,14 +138,14 @@ export class AudioHub {
       }
     }
     const syntheticPorts = this.synthetic();
-    const incoming = new Map<number, { src: number; gain: number }[]>();
+    const incoming = new Map<number, { source: number; gain: number }[]>();
     for (const destination of this.listeners.keys()) incoming.set(destination, []);
     const reach = new Map<number, Set<number>>();
     for (const source of frames.keys()) reach.set(source, new Set());
     for (const route of this.engine.routes.values()) {
       if (route.gain <= 0) continue;
-      reach.get(route.src)?.add(route.dst);
-      if (incoming.has(route.dst) && (frames.has(route.src) || syntheticPorts.has(route.src))) incoming.get(route.dst)!.push(route);
+      reach.get(route.source)?.add(route.destination);
+      if (incoming.has(route.destination) && (frames.has(route.source) || syntheticPorts.has(route.source))) incoming.get(route.destination)!.push(route);
     }
     if (this.history) {                    // The 'recently said' capture (the 2026 panel screens).
       for (const [source, frame] of frames) this.history.frame(source, frame, rmsOf(frame), reach.get(source)!);
@@ -157,7 +157,7 @@ export class AudioHub {
       if (!routesIn.length) continue;
       const mix = new Float32Array(FRAME);
       for (const route of routesIn) {
-        const sourceFrame = frames.get(route.src) ?? this.tone(route.src);
+        const sourceFrame = frames.get(route.source) ?? this.tone(route.source);
         for (let sampleIndex = 0; sampleIndex < FRAME; sampleIndex++) mix[sampleIndex] += sourceFrame[sampleIndex] * route.gain;
       }
       const out = new ArrayBuffer(FRAME_BYTES);

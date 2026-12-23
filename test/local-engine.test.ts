@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Access } from '../src/local/access';
 import { FRAME } from '../src/local/audio';
 import { Host } from '../src/local/host';
-import { ACK, CR, ENQ, SOH, SYN, checksum } from '../src/local/link';
+import { ACKNOWLEDGE, CR, ENQ, SOH, SYN, checksum } from '../src/local/link';
 import { panelRoutePath } from '../src/local/mode';
 import { CLASSIC_PROFILE, Profile } from '../src/local/profile';
 import { PROTOCOL } from '../src/matrix/types';
@@ -23,49 +23,49 @@ async function newHost() {
 }
 
 /**
- * Makes one frame-link block: SOH, type, block, its complement, 30 data bytes and the checksum. Why: the scripted PC
+ * Makes one frame-link block: SOH (Start Of Heading, control character 01), type, block, its complement, 30 data bytes and the checksum. Why: the scripted PC
  * sends blocks.
  */
-function block(typ: number, blk: number, data: number[]): Uint8Array {
-  const d = Uint8Array.from({ length: 30 }, (_, i) => data[i] ?? 0);
-  return Uint8Array.from([SOH, typ, blk, 0xff - blk, ...d, checksum(d)]);
+function block(blockType: number, blockNumber: number, data: number[]): Uint8Array {
+  const payload = Uint8Array.from({ length: 30 }, (_, index) => data[index] ?? 0);
+  return Uint8Array.from([SOH, blockType, blockNumber, 0xff - blockNumber, ...payload, checksum(payload)]);
 }
 
 /**
- * Makes a scripted PC on the frame link. It answers each ENQ with ACK when it has a block, then sends the block on
- * SYN. Why: the link tests need the other end.
+ * Makes a scripted PC on the frame link. It answers each ENQ (Enquiry, control character 05) with acknowledge when it has a block, then sends the block on
+ * SYN (Synchronous Idle, control character 16). Why: the link tests need the other end.
  */
-function pc(host: Host, f: number, blocks: Uint8Array[]) {
-  const rx: number[] = [];
+function pc(host: Host, facility: number, blocks: Uint8Array[]) {
+  const received: number[] = [];
   const queue = [...blocks];
   let waitingSyn = false;
-  const link = host.attachLink(f, b => {
-    for (const x of b) {
-      rx.push(x);
-      if (x === ENQ && queue.length && !waitingSyn) { waitingSyn = true; link.send(Uint8Array.of(ACK)); }
-      else if (x === SYN && waitingSyn) { waitingSyn = false; link.send(queue.shift()!); }
+  const link = host.attachLink(facility, bytes => {
+    for (const byte of bytes) {
+      received.push(byte);
+      if (byte === ENQ && queue.length && !waitingSyn) { waitingSyn = true; link.send(Uint8Array.of(ACKNOWLEDGE)); }
+      else if (byte === SYN && waitingSyn) { waitingSyn = false; link.send(queue.shift()!); }
     }
   });
-  return { rx, link, queue };
+  return { rx: received, link, queue };
 }
 
 describe('frame link (link.py protocol)', () => {
   it('polls with ENQ, takes blocks after ACK/SYN, ACKs good ones and applies them', async () => {
     vi.useFakeTimers();
     const host = await newHost();
-    const name = [0x44, 0x49, 0x52, 0x20];   // "DIR "
-    const p = pc(host, 3, [block(0x0f, 1, [...name, 0xc0, 0x54, 0x44, 0x20, 0x20, 0xc0]), block(0x0f, 2, [1, 2])]);
+    const name = [0x44, 0x49, 0x52, 0x20];   // the director mnemonic
+    const scriptedPc = pc(host, 3, [block(0x0f, 1, [...name, 0xc0, 0x54, 0x44, 0x20, 0x20, 0xc0]), block(0x0f, 2, [1, 2])]);
     await vi.advanceTimersByTimeAsync(3000);
-    expect(p.rx[0]).toBe(ENQ);
-    expect(p.rx.filter(x => x === SYN)).toHaveLength(2);
-    expect(p.rx.filter(x => x === ACK)).toHaveLength(2);
+    expect(scriptedPc.rx[0]).toBe(ENQ);
+    expect(scriptedPc.rx.filter(byte => byte === SYN)).toHaveLength(2);
+    expect(scriptedPc.rx.filter(byte => byte === ACKNOWLEDGE)).toHaveLength(2);
     expect(host.engine.facilities[3].mnemonic[1]).toBe('DIR ');
     expect(host.engine.facilities[3].mnemonic[2]).toBe('TD  ');
     expect(host.engine.linkStatus()[3]).toMatchObject({ connected: true, blocks: 2, port: 7003 });
-    p.link.close();
+    scriptedPc.link.close();
     await vi.advanceTimersByTimeAsync(1000);
     expect(host.engine.linkStatus()[3]).toMatchObject({ connected: false });
-    expect(host.engine.events.map(e => e.text)).toEqual(expect.arrayContaining(['MCOM connected from this browser',
+    expect(host.engine.events.map(event => event.text)).toEqual(expect.arrayContaining(['MCOM connected from this browser',
       'Index upload received (2 blocks)', 'MCOM disconnected']));
     vi.useRealTimers();
   });
@@ -75,27 +75,27 @@ describe('frame link (link.py protocol)', () => {
     const host = await newHost();
     const bad = block(0x0a, 1, [0x31, 0x32]);
     bad[34] ^= 1;
-    const p = pc(host, 0, [bad]);
+    const scriptedPc = pc(host, 0, [bad]);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(p.rx).toContain(CR);
+    expect(scriptedPc.rx).toContain(CR);
     host.handle({ admin: true, globalPortId: null }, { t: 'fault', facility: 0, faults: { offline: true } });
-    const before = p.rx.length;
+    const before = scriptedPc.rx.length;
     await vi.advanceTimersByTimeAsync(2000);
-    expect(p.rx.length).toBeLessThanOrEqual(before + 1);       // offline: no more ENQ
-    p.link.close();
+    expect(scriptedPc.rx.length).toBeLessThanOrEqual(before + 1);       // offline: no more ENQ
+    scriptedPc.link.close();
     vi.useRealTimers();
   });
 
   it('echoes a Data Link Test block (ENQ bytes zeroed)', async () => {
     vi.useFakeTimers();
     const host = await newHost();
-    const t = block(0xaa, 1, [5, 6, 7]);
-    const p = pc(host, 1, [t]);
+    const sentBlock = block(0xaa, 1, [5, 6, 7]);
+    const scriptedPc = pc(host, 1, [sentBlock]);
     await vi.advanceTimersByTimeAsync(1000);
-    const i = p.rx.indexOf(SYN);
-    expect(p.rx.slice(i + 1, i + 34)).toEqual([...t.slice(1, 34)].map(x => (x === ENQ ? 0 : x)));
-    p.link.send(Uint8Array.of(0x04));
-    p.link.close();
+    const index = scriptedPc.rx.indexOf(SYN);
+    expect(scriptedPc.rx.slice(index + 1, index + 34)).toEqual([...sentBlock.slice(1, 34)].map(byte => (byte === ENQ ? 0 : byte)));
+    scriptedPc.link.send(Uint8Array.of(0x04));
+    scriptedPc.link.close();
     vi.useRealTimers();
   });
 });
@@ -103,11 +103,11 @@ describe('frame link (link.py protocol)', () => {
 describe('connections and audio', () => {
   it('a panel-link token sees only its station; the operator sees everything', async () => {
     const host = await newHost();
-    const got: EngineMessage[] = [], op: EngineMessage[] = [];
-    const panel = host.connect(host.access.panelToken(5), 'https://x.github.io/sim/panel.html', { json: m => got.push(m), binary: () => {} });
-    host.connect(null, 'https://x.github.io/sim/matrix.html', { json: m => op.push(m), binary: () => {} });
+    const got: EngineMessage[] = [], operator: EngineMessage[] = [];
+    const panel = host.connect(host.access.panelToken(5), 'https://x.github.io/sim/panel.html', { json: message => got.push(message), binary: () => {} });
+    host.connect(null, 'https://x.github.io/sim/matrix.html', { json: message => operator.push(message), binary: () => {} });
     expect(got[0]).toEqual({ t: 'hello', admin: false, gid: 5, proto: PROTOCOL });
-    expect(op[0]).toEqual({ t: 'hello', admin: true, gid: null, proto: PROTOCOL });
+    expect(operator[0]).toEqual({ t: 'hello', admin: true, gid: null, proto: PROTOCOL });
     const snap = got[1].state as Record<string, unknown[]>;
     expect(snap.facilities).toEqual([]);
     panel.message(JSON.stringify({ t: 'key', gid: 6, slot: 0 }));
@@ -116,31 +116,31 @@ describe('connections and audio', () => {
     expect(got.at(-1)).toEqual({ t: 'panellink', gid: 5,
       url: `https://x.github.io/sim/panel.html?p=PROD01/PNL05&k=${encodeURIComponent(host.access.panelToken(5))}` });
     panel.message(JSON.stringify({ t: 'key', gid: 5, slot: 0, action: 'toggle' }));
-    expect(got.some(m => m.t === 'event')).toBe(false);          // Only the operator gets the log.
-    expect(op.some(m => m.t === 'event')).toBe(true);
+    expect(got.some(message => message.t === 'event')).toBe(false);          // Only the operator gets the log.
+    expect(operator.some(message => message.t === 'event')).toBe(true);
   });
 
   it('mixes routed microphones into each listening station and records what was said', async () => {
     const host = await newHost();
-    const e = host.engine;
-    e.key(5, 0, 'toggle');                            // Key 1 of CAM1 talks to DIR (bus 1).
-    const toDir: ArrayBuffer[] = [], said: EngineMessage[] = [];
-    e.subscribers.add(m => { if (m.t === 'said') said.push(m); });
-    const dir = host.connect(null, 'http://h/', { json: () => {}, binary: b => toDir.push(b) });
-    dir.message(JSON.stringify({ t: 'audio', on: true, gid: 1 }));
+    const engine = host.engine;
+    engine.key(5, 0, 'toggle');                            // Key 1 of CAM1 talks to the director (bus 1).
+    const toDirector: ArrayBuffer[] = [], said: EngineMessage[] = [];
+    engine.subscribers.add(message => { if (message.t === 'said') said.push(message); });
+    const director = host.connect(null, 'http://h/', { json: () => {}, binary: bytes => toDirector.push(bytes) });
+    director.message(JSON.stringify({ t: 'audio', on: true, gid: 1 }));
     const cam = host.connect(null, 'http://h/', { json: () => {}, binary: () => {} });
     cam.message(JSON.stringify({ t: 'audio', on: true, gid: 5 }));
     const tone = new ArrayBuffer(FRAME * 2);
-    const v = new DataView(tone);
-    for (let i = 0; i < FRAME; i++) v.setInt16(i * 2, Math.round(8000 * Math.sin(i / 5)), true);
-    for (let n = 0; n < 40; n++) { cam.message(tone.slice(0)); host.audio.tick(); }
-    expect(toDir.length).toBe(40);
-    const out = new Int16Array(toDir[5]);
-    expect(Math.max(...out)).toBeGreaterThan(7000);   // DIR hears CAM1 at unity gain.
-    for (let n = 0; n < 40; n++) host.audio.tick();   // 0.8 s of silence closes the segment.
+    const view = new DataView(tone);
+    for (let index = 0; index < FRAME; index++) view.setInt16(index * 2, Math.round(8000 * Math.sin(index / 5)), true);
+    for (let frame = 0; frame < 40; frame++) { cam.message(tone.slice(0)); host.audio.tick(); }
+    expect(toDirector.length).toBe(40);
+    const out = new Int16Array(toDirector[5]);
+    expect(Math.max(...out)).toBeGreaterThan(7000);   // The director hears CAM1 at unity gain.
+    for (let frame = 0; frame < 40; frame++) host.audio.tick();   // 0.8 s of silence closes the segment.
     expect(said).toHaveLength(1);
     const item = said[0].item as { id: number; src: number; dsts: number[]; text: null };
-    expect(item).toMatchObject({ src: 5, dsts: [1, 6, 7, 8, 9, 10, 11, 12], text: null });   // DIR and the CMA1 party line.
+    expect(item).toMatchObject({ src: 5, dsts: [1, 6, 7, 8, 9, 10, 11, 12], text: null });   // The director and the CMA1 party line.
     const wav = host.clip(null, item.id)!;
     expect(new TextDecoder().decode(wav.slice(0, 4))).toBe('RIFF');
     expect(host.clip(host.access.panelToken(20), item.id)).toBeNull();  // It was not said to PNL20.
@@ -149,26 +149,26 @@ describe('connections and audio', () => {
 
   it('proximity: a blip heard by another joined station becomes a near pair', async () => {
     const host = await newHost();
-    for (const g of [20, 21]) host.connect(null, 'http://h/', { json: () => {}, binary: () => {} }).message(JSON.stringify({ t: 'audio', on: true, gid: g }));
+    for (const globalPortId of [20, 21]) host.connect(null, 'http://h/', { json: () => {}, binary: () => {} }).message(JSON.stringify({ t: 'audio', on: true, gid: globalPortId }));
     const realNow = Date.now;
     Date.now = () => realNow() + 60_000;              // Both are idle for more than 10 s.
     host.proximity.round();
     Date.now = realNow;
-    const cur = host.proximity.current!;
-    const other = cur.gid === 20 ? 21 : 20;
-    host.proximity.heard(other, cur.id, cur.gid, 14);
+    const current = host.proximity.current!;
+    const other = current.emitter === 20 ? 21 : 20;
+    host.proximity.heard(other, current.id, current.emitter, 14);
     expect(host.proximity.near()).toEqual([[20, 21, 14]]);
   });
 });
 
 describe('static-site panel routes', () => {
-  const ports = new Profile(CLASSIC_PROFILE).portList.map(p => ({ gid: p.gid, facility: p.facility, local: p.local, kind: p.kind, label: p.label, mnemonic: '', overlay: '', termType: '', hasKeys: false }));
-  const loc = (pathname: string, search = '', hash = '') => ({ pathname, search, hash });
+  const ports = new Profile(CLASSIC_PROFILE).portList.map(port => ({ gid: port.globalPortId, facility: port.facility, local: port.local, kind: port.kind, label: port.label, mnemonic: '', overlay: '', termType: '', hasKeys: false }));
+  const place = (pathname: string, search = '', hash = '') => ({ pathname, search, hash });
   it('maps panel.html?p=… and #… onto server paths', () => {
-    expect(panelRoutePath(loc('/sim/panel.html', '?p=PROD01/PNL02&k=x'))).toBe('/panel/PROD01/PNL02');
-    expect(panelRoutePath(loc('/sim/panel.html', '', '#PROD32/1'))).toBe('/panel/PROD32/1');
-    expect(panelRoutePath(loc('/sim/panel.html'))).toBe('/panels');
-    expect(panelRoutePath(loc('/panel/F01/PNL01'))).toBe('/panel/F01/PNL01');
-    expect(resolvePanel(panelRoutePath(loc('/x/panel.html', '?p=PROD01/PNL02')), ports as never)).toEqual({ kind: 'panel', globalPortId: 2 });
+    expect(panelRoutePath(place('/sim/panel.html', '?p=PROD01/PNL02&k=x'))).toBe('/panel/PROD01/PNL02');
+    expect(panelRoutePath(place('/sim/panel.html', '', '#PROD32/1'))).toBe('/panel/PROD32/1');
+    expect(panelRoutePath(place('/sim/panel.html'))).toBe('/panels');
+    expect(panelRoutePath(place('/panel/F01/PNL01'))).toBe('/panel/F01/PNL01');
+    expect(resolvePanel(panelRoutePath(place('/x/panel.html', '?p=PROD01/PNL02')), ports as never)).toEqual({ kind: 'panel', globalPortId: 2 });
   });
 });
