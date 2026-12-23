@@ -6,7 +6,7 @@
  *
  * Why a separate file: the screen is one job, apart from its pure mathematics (`history.ts`). `view.ts` mounts it.
  */
-import { r2, svg } from '../matrix/panelSvg';
+import { roundToHundredths, svg } from '../matrix/panelSvg';
 import type { Store } from '../matrix/store';
 import type { SaidItem } from '../matrix/types';
 import {
@@ -275,8 +275,8 @@ export class SaidScreen {
     const badge = (txt: string, cls: string, act?: string) => {
       const wdt = txt.length * 1.75 + 3;
       kids.push(svg('g', act ? { 'data-act': act, class: 'm26-btn' } : {},
-        svg('rect', { x: hx, y: 1.3, width: r2(wdt), height: 4.8, rx: 1, class: `m26-badge ${cls}` }),
-        svg('text', { x: r2(hx + wdt / 2), y: 4.8, class: 'm26-badge-t', 'text-anchor': 'middle' }, txt)));
+        svg('rect', { x: hx, y: 1.3, width: roundToHundredths(wdt), height: 4.8, rx: 1, class: `m26-badge ${cls}` }),
+        svg('text', { x: roundToHundredths(hx + wdt / 2), y: 4.8, class: 'm26-badge-t', 'text-anchor': 'middle' }, txt)));
       hx += wdt + 1.5;
     };
     if (c.unread) badge(`${c.unread} NEW`, 'new', 'ack');
@@ -312,13 +312,13 @@ export class SaidScreen {
         const cur = pl ? activeWord(f.words, this.playTime) : -1;
         const lines = wordLines(f.words.map(x => x[2]), cw, 3, Math.max(0, cur));
         lines.forEach((ln, li) => {
-          const t = svg('text', { x: 3, y: r2(19 + li * 5.6), class: 'm26-cap' });
+          const t = svg('text', { x: 3, y: roundToHundredths(19 + li * 5.6), class: 'm26-cap' });
           ln.forEach((x, j) => t.append(svg('tspan', { class: x.i === cur ? 'm26-word on' : x.i < cur ? 'm26-word past' : 'm26-word' }, `${j ? ' ' : ''}${x.w}`)));
           kids.push(t);
         });
       } else {
         const txt = f.text ?? (now - f.t1 < 90 ? 'Captioning…' : '(no caption — press ▶ to listen)');
-        wrap(txt, cw, 3).forEach((ln, li) => kids.push(svg('text', { x: 3, y: r2(19 + li * 5.6), class: `m26-cap${f.text ? '' : ' dim'}` }, ln)));
+        wrap(txt, cw, 3).forEach((ln, li) => kids.push(svg('text', { x: 3, y: roundToHundredths(19 + li * 5.6), class: `m26-cap${f.text ? '' : ' dim'}` }, ln)));
       }
     }
     // Latest list (right column).
@@ -333,16 +333,16 @@ export class SaidScreen {
       const body = `${agoLabel(now - it.t1).replace(' ago', '')} ${w.name.split(' ')[0]}: ${it.text ?? '…'}`;
       const txt = Array.from(body).length > lw ? `${Array.from(body).slice(0, lw - 1).join('')}…` : body;
       kids.push(svg('g', { 'data-act': 'row', 'data-id': it.id, class: `m26-btn m26-row${f?.id === it.id ? ' sel' : ''}${unread ? ' unread' : ''}${missed ? ' missed' : ''}` },
-        svg('rect', { x: W_FOCUS + 2.5, y: r2(8 + i * 5.3), width: W - W_FOCUS - 4, height: 5, rx: 0.8, class: 'm26-row-bg' }),
-        svg('text', { x: W_FOCUS + 4, y: r2(11.8 + i * 5.3), class: 'm26-row-t' }, `${missed ? '! ' : unread ? '• ' : ''}${w.emoji} ${txt}`)));
+        svg('rect', { x: W_FOCUS + 2.5, y: roundToHundredths(8 + i * 5.3), width: W - W_FOCUS - 4, height: 5, rx: 0.8, class: 'm26-row-bg' }),
+        svg('text', { x: W_FOCUS + 4, y: roundToHundredths(11.8 + i * 5.3), class: 'm26-row-t' }, `${missed ? '! ' : unread ? '• ' : ''}${w.emoji} ${txt}`)));
     });
     // Scrubber.
     const x0 = 6, sw = W - 12, ty = H - 14;
     kids.push(svg('rect', { x: x0 - 1, y: ty - 0.5, width: sw + 2, height: 9.5, rx: 1, class: 'm26-scrub-bg' }));
     for (let m = 0; m <= 10; m++) {
       const x = timeToX(now - m * 60, now, x0, sw);
-      kids.push(svg('line', { x1: r2(x), y1: ty, x2: r2(x), y2: ty + 9, class: 'm26-tick' }));
-      if (m % 2 === 0) kids.push(svg('text', { x: r2(x), y: H - 0.8, class: 'm26-tick-t', 'text-anchor': m === 0 ? 'end' : 'middle' }, m === 0 ? 'now' : `-${m}m`));
+      kids.push(svg('line', { x1: roundToHundredths(x), y1: ty, x2: roundToHundredths(x), y2: ty + 9, class: 'm26-tick' }));
+      if (m % 2 === 0) kids.push(svg('text', { x: roundToHundredths(x), y: H - 0.8, class: 'm26-tick-t', 'text-anchor': m === 0 ? 'end' : 'middle' }, m === 0 ? 'now' : `-${m}m`));
     }
     const ln = lanes(this.items, LANES);
     this.items.forEach((it, i) => {
@@ -351,13 +351,13 @@ export class SaidScreen {
       const unread = !this.rs.seen.has(k) && it.src !== this.o.gid;
       const missed = unread && this.rs.missed.has(k);
       const y = ty + 0.8 + ln[i] * 2.7;
-      kids.push(svg('rect', { x: r2(xa), y: r2(y), width: r2(xb - xa), height: 2.2, rx: 0.4, 'data-bar': it.id,
+      kids.push(svg('rect', { x: roundToHundredths(xa), y: roundToHundredths(y), width: roundToHundredths(xb - xa), height: 2.2, rx: 0.4, 'data-bar': it.id,
         class: `m26-bar${it.src === this.o.gid ? ' own' : ''}${f?.id === it.id ? ' sel' : ''}${missed ? ' missed' : unread ? ' unread' : ''}` }));
-      if (unread) kids.push(svg('circle', { cx: r2(xa), cy: ty - 1.4, r: 0.9, class: `m26-mark${missed ? ' missed' : ''}` }));
+      if (unread) kids.push(svg('circle', { cx: roundToHundredths(xa), cy: ty - 1.4, r: 0.9, class: `m26-mark${missed ? ' missed' : ''}` }));
     });
     const cx = timeToX(this.cursor ?? now, now, x0, sw);
-    kids.push(svg('line', { x1: r2(cx), y1: ty - 2.5, x2: r2(cx), y2: ty + 9, class: 'm26-cursor' }),
-      svg('path', { d: `M ${r2(cx - 1.4)} ${ty - 3} L ${r2(cx + 1.4)} ${ty - 3} L ${r2(cx)} ${ty - 1} Z`, class: 'm26-cursor-h' }));
+    kids.push(svg('line', { x1: roundToHundredths(cx), y1: ty - 2.5, x2: roundToHundredths(cx), y2: ty + 9, class: 'm26-cursor' }),
+      svg('path', { d: `M ${roundToHundredths(cx - 1.4)} ${ty - 3} L ${roundToHundredths(cx + 1.4)} ${ty - 3} L ${roundToHundredths(cx)} ${ty - 1} Z`, class: 'm26-cursor-h' }));
     el.replaceChildren(...kids);
   }
 }

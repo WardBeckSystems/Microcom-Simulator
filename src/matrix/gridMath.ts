@@ -1,5 +1,6 @@
 /**
- * The pure viewport mathematics of the crosspoint grid. World = cells (x = dst-1, y = src-1); screen = CSS px.
+ * The pure viewport mathematics of the crosspoint grid. World = cells (x = destination-1, y = source-1); screen = CSS
+ * (Cascading Style Sheets) pixels.
  *
  * Why a separate file: pure functions can be tested without a canvas (test/matrix/gridMath.test.ts). `grid.ts` uses it.
  */
@@ -11,71 +12,71 @@ export interface Viewport {
   /** Pixels for each cell. */
   scale: number;
   /** The screen x of world x=0. */
-  ox: number;
+  originLeft: number;
   /** The screen y of world y=0. */
-  oy: number;
+  originTop: number;
 }
 
-/** A rectangle in screen px. */
-export interface Rect { x: number; y: number; w: number; h: number }
+/** A rectangle in screen pixels. */
+export interface Rectangle { left: number; top: number; width: number; height: number }
 
 /** The minimum and maximum pixels for each cell. */
-export const MIN_SCALE = 0.05;
-export const MAX_SCALE = 64;
+export const MINIMUM_SCALE = 0.05;
+export const MAXIMUM_SCALE = 64;
 
-/** Limits v to [lo, hi]. */
-export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+/** Limits `value` to [minimum, maximum]. */
+export const clamp = (value: number, minimum: number, maximum: number) => Math.max(minimum, Math.min(maximum, value));
 
 /** Gives the screen point of a world point. */
-export function worldToScreen(v: Viewport, wx: number, wy: number): [number, number] {
-  return [v.ox + wx * v.scale, v.oy + wy * v.scale];
+export function worldToScreen(view: Viewport, worldColumn: number, worldRow: number): [number, number] {
+  return [view.originLeft + worldColumn * view.scale, view.originTop + worldRow * view.scale];
 }
 
 /** Gives the world point of a screen point. */
-export function screenToWorld(v: Viewport, sx: number, sy: number): [number, number] {
-  return [(sx - v.ox) / v.scale, (sy - v.oy) / v.scale];
+export function screenToWorld(view: Viewport, screenLeft: number, screenTop: number): [number, number] {
+  return [(screenLeft - view.originLeft) / view.scale, (screenTop - view.originTop) / view.scale];
 }
 
-/** Gives the port numbers (gid) under a screen point, or null outside 1..n. */
-export function cellAt(v: Viewport, sx: number, sy: number, n: number): { src: number; dst: number } | null {
-  const [wx, wy] = screenToWorld(v, sx, sy);
-  const dst = Math.floor(wx) + 1;
-  const src = Math.floor(wy) + 1;
-  if (dst < 1 || dst > n || src < 1 || src > n) return null;
-  return { src, dst };
+/** Gives the port numbers (global port ids) under a screen point, or null outside 1..`portCount`. */
+export function cellAt(view: Viewport, screenLeft: number, screenTop: number, portCount: number): { source: number; destination: number } | null {
+  const [worldColumn, worldRow] = screenToWorld(view, screenLeft, screenTop);
+  const destination = Math.floor(worldColumn) + 1;
+  const source = Math.floor(worldRow) + 1;
+  if (destination < 1 || destination > portCount || source < 1 || source > portCount) return null;
+  return { source, destination };
 }
 
-/** Zooms by `factor` and keeps the world point under (sx, sy) fixed. */
-export function zoomAt(v: Viewport, sx: number, sy: number, factor: number): Viewport {
-  const scale = clamp(v.scale * factor, MIN_SCALE, MAX_SCALE);
-  const k = scale / v.scale;
-  return { scale, ox: sx - (sx - v.ox) * k, oy: sy - (sy - v.oy) * k };
+/** Zooms by `factor` and keeps the world point under (screenLeft, screenTop) fixed. */
+export function zoomAt(view: Viewport, screenLeft: number, screenTop: number, factor: number): Viewport {
+  const scale = clamp(view.scale * factor, MINIMUM_SCALE, MAXIMUM_SCALE);
+  const ratio = scale / view.scale;
+  return { scale, originLeft: screenLeft - (screenLeft - view.originLeft) * ratio, originTop: screenTop - (screenTop - view.originTop) * ratio };
 }
 
-/** Moves the view by (dx, dy) px. */
-export function pan(v: Viewport, dx: number, dy: number): Viewport {
-  return { scale: v.scale, ox: v.ox + dx, oy: v.oy + dy };
+/** Moves the view by (horizontalDelta, verticalDelta) pixels. */
+export function pan(view: Viewport, horizontalDelta: number, verticalDelta: number): Viewport {
+  return { scale: view.scale, originLeft: view.originLeft + horizontalDelta, originTop: view.originTop + verticalDelta };
 }
 
 /** Fits ports first..last (inclusive, both axes) into the plot rectangle, centred. */
-export function fitRange(plot: Rect, first: number, last: number): Viewport {
+export function fitRange(plot: Rectangle, first: number, last: number): Viewport {
   const cells = last - first + 1;
-  const scale = clamp(Math.min(plot.w, plot.h) / cells, MIN_SCALE, MAX_SCALE);
+  const scale = clamp(Math.min(plot.width, plot.height) / cells, MINIMUM_SCALE, MAXIMUM_SCALE);
   const span = cells * scale;
   return {
     scale,
-    ox: plot.x + (plot.w - span) / 2 - (first - 1) * scale,
-    oy: plot.y + (plot.h - span) / 2 - (first - 1) * scale,
+    originLeft: plot.left + (plot.width - span) / 2 - (first - 1) * scale,
+    originTop: plot.top + (plot.height - span) / 2 - (first - 1) * scale,
   };
 }
 
 /** Gives the visible cell range [first, last] (1-based ports) of an axis. */
-export function visibleRange(v: Viewport, plot: Rect, n: number, axis: 'x' | 'y'): [number, number] {
-  const o = axis === 'x' ? v.ox : v.oy;
-  const a = axis === 'x' ? plot.x : plot.y;
-  const len = axis === 'x' ? plot.w : plot.h;
-  const first = clamp(Math.floor((a - o) / v.scale) + 1, 1, n);
-  const last = clamp(Math.ceil((a + len - o) / v.scale), 1, n);
+export function visibleRange(view: Viewport, plot: Rectangle, portCount: number, axis: 'x' | 'y'): [number, number] {
+  const origin = axis === 'x' ? view.originLeft : view.originTop;
+  const plotStart = axis === 'x' ? plot.left : plot.top;
+  const plotLength = axis === 'x' ? plot.width : plot.height;
+  const first = clamp(Math.floor((plotStart - origin) / view.scale) + 1, 1, portCount);
+  const last = clamp(Math.ceil((plotStart + plotLength - origin) / view.scale), 1, portCount);
   return [first, last];
 }
 
@@ -83,26 +84,26 @@ export function visibleRange(v: Viewport, plot: Rect, n: number, axis: 'x' | 'y'
  * Gives the route nearest to a screen point. When the cells are smaller than `slopPx`, routes in that radius count
  * as hits. Why: the small dots at full-matrix zoom must stay hoverable.
  */
-export function hitRoute(v: Viewport, sx: number, sy: number, n: number,
-  index: Map<number, Route>, slopPx = 4): Route | null {
-  const c = cellAt(v, sx, sy, n);
-  if (c) {
-    const exact = index.get(routeKey(c.src, c.dst));
+export function hitRoute(view: Viewport, screenLeft: number, screenTop: number, portCount: number,
+  index: Map<number, Route>, slopPixels = 4): Route | null {
+  const cell = cellAt(view, screenLeft, screenTop, portCount);
+  if (cell) {
+    const exact = index.get(routeKey(cell.source, cell.destination));
     if (exact) return exact;
   }
-  const r = Math.ceil(slopPx / v.scale);
-  if (r < 1 || r > 64) return null;
-  const [wx, wy] = screenToWorld(v, sx, sy);
-  const cx = Math.floor(wx) + 1, cy = Math.floor(wy) + 1;
+  const radius = Math.ceil(slopPixels / view.scale);
+  if (radius < 1 || radius > 64) return null;
+  const [worldColumn, worldRow] = screenToWorld(view, screenLeft, screenTop);
+  const centreColumn = Math.floor(worldColumn) + 1, centreRow = Math.floor(worldRow) + 1;
   let best: Route | null = null;
-  let bestD = Infinity;
-  for (let src = Math.max(1, cy - r); src <= Math.min(n, cy + r); src++) {
-    for (let dst = Math.max(1, cx - r); dst <= Math.min(n, cx + r); dst++) {
-      const rt = index.get(routeKey(src, dst));
-      if (!rt) continue;
-      const dx = (dst - 0.5 - wx) * v.scale, dy = (src - 0.5 - wy) * v.scale;
-      const d = dx * dx + dy * dy;
-      if (d < bestD && d <= (slopPx + v.scale) ** 2) { bestD = d; best = rt; }
+  let bestDistance = Infinity;
+  for (let source = Math.max(1, centreRow - radius); source <= Math.min(portCount, centreRow + radius); source++) {
+    for (let destination = Math.max(1, centreColumn - radius); destination <= Math.min(portCount, centreColumn + radius); destination++) {
+      const route = index.get(routeKey(source, destination));
+      if (!route) continue;
+      const horizontalDelta = (destination - 0.5 - worldColumn) * view.scale, verticalDelta = (source - 0.5 - worldRow) * view.scale;
+      const distance = horizontalDelta * horizontalDelta + verticalDelta * verticalDelta;
+      if (distance < bestDistance && distance <= (slopPixels + view.scale) ** 2) { bestDistance = distance; best = route; }
     }
   }
   return best;

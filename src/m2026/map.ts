@@ -8,7 +8,7 @@
  *
  * Why a separate file: the map is one job, apart from its pure mathematics (`geo.ts`). `view.ts` mounts it.
  */
-import { r2, svg } from '../matrix/panelSvg';
+import { roundToHundredths, svg } from '../matrix/panelSvg';
 import type { Store } from '../matrix/store';
 import { LISTEN_KINDS, TALK_KINDS, type Location } from '../matrix/types';
 import {
@@ -88,7 +88,7 @@ export class StationMap {
     this.facility = f;
     this.room = null;
     this.sel = null;
-    const fm = this.store.facMeta.get(f);
+    const fm = this.store.facilityMeta.get(f);
     if (fm?.lat !== undefined && fm.lon !== undefined && this.level === 'everywhere') this.flyTo({ lat: fm.lat, lon: fm.lon });
     this.render();
   }
@@ -256,7 +256,7 @@ export class StationMap {
     const pts: Pt[] = [];
     if (this.level === 'everywhere') {
       const sites = new Map<string, { ll: LatLon; facs: number[] }>();
-      for (const [f, fm] of this.store.facMeta) {
+      for (const [f, fm] of this.store.facilityMeta) {
         if (fm.lat === undefined || fm.lon === undefined) continue;
         const k = fm.site ?? `${fm.lat},${fm.lon}`;
         const s = sites.get(k) ?? sites.set(k, { ll: { lat: fm.lat, lon: fm.lon }, facs: [] }).get(k)!;
@@ -264,18 +264,18 @@ export class StationMap {
       }
       // Live: the productions that talk with this station.
       const live = new Map<number, Rel>();
-      for (const r of [...(this.store.byDst.get(this.self) ?? []), ...(this.store.bySrc.get(this.self) ?? [])]) {
-        if (r.gain <= 0 || r.src === r.dst) continue;
-        const other = r.src === this.self ? r.dst : r.src;
+      for (const r of [...(this.store.routesByDestination.get(this.self) ?? []), ...(this.store.routesBySource.get(this.self) ?? [])]) {
+        if (r.gain <= 0 || r.source === r.destination) continue;
+        const other = r.source === this.self ? r.destination : r.source;
         const rl = this.rel(other);
         if (rl && rl !== 'busy') live.set(this.store.facilityOf(other), rl);
       }
       const selfFac = this.store.facilityOf(this.self);
-      const selfSite = this.store.facMeta.get(selfFac)?.site;
+      const selfSite = this.store.facilityMeta.get(selfFac)?.site;
       for (const [name, s] of sites) {
         const rels = s.facs.map(f => live.get(f)).filter(Boolean) as Rel[];
         pts.push({ id: `s${name}`, kind: 'site', label: name, emoji: '📍', ll: s.ll, facs: s.facs,
-          sub: s.facs.map(f => this.store.facMeta.get(f)?.name ?? '').filter(Boolean).join(', '),
+          sub: s.facs.map(f => this.store.facilityMeta.get(f)?.name ?? '').filter(Boolean).join(', '),
           self: name === selfSite, rel: rels.includes('in') || rels.includes('both') ? 'in' : rels[0] ?? null, x: 0, y: 0, visible: true });
       }
       for (const p of this.store.facilityPorts(this.facility)) {
@@ -380,7 +380,7 @@ export class StationMap {
     const plan = this.level !== 'everywhere';
     if (plan && me) {
       for (const p of this.pts) {
-        if (p.near && p.visible && me.visible) kids.push(svg('line', { x1: r2(me.x), y1: r2(me.y), x2: r2(p.x), y2: r2(p.y), class: 'm26-nearline' }));
+        if (p.near && p.visible && me.visible) kids.push(svg('line', { x1: roundToHundredths(me.x), y1: roundToHundredths(me.y), x2: roundToHundredths(p.x), y2: roundToHundredths(p.y), class: 'm26-nearline' }));
       }
     }
     const order = [...this.pts].sort((a, b) => Number(!!a.rel) - Number(!!b.rel) || Number(!!a.self) - Number(!!b.self));
@@ -389,19 +389,19 @@ export class StationMap {
       const cls = `m26-pt k-${p.kind}${p.self ? ' self' : ''}${p.rel ? ` r-${p.rel}` : ''}${p.near ? ' near' : ''}${p.id === this.sel ? ' sel' : ''}`;
       const g = svg('g', { class: cls, 'data-pt': p.id });
       const r = p.kind === 'site' ? 1.9 : p.kind === 'remote' ? 1.2 : plan ? 2.6 : 1.5;
-      if (p.rel === 'in' || p.rel === 'both') g.append(svg('circle', { cx: r2(p.x), cy: r2(p.y), r: r + 1.6, class: 'm26-pulse' }));
-      if (p.near) g.append(svg('circle', { cx: r2(p.x), cy: r2(p.y), r: r + 1.1, class: 'm26-nearring' }));
-      g.append(svg('circle', { cx: r2(p.x), cy: r2(p.y), r: r + 2.5, class: 'm26-hit' }),
-        svg('circle', { cx: r2(p.x), cy: r2(p.y), r, class: 'm26-dot' }));
-      if (plan) g.append(svg('text', { x: r2(p.x), y: r2(p.y + 1.1), class: 'm26-pt-emoji', 'text-anchor': 'middle' }, p.emoji));
+      if (p.rel === 'in' || p.rel === 'both') g.append(svg('circle', { cx: roundToHundredths(p.x), cy: roundToHundredths(p.y), r: r + 1.6, class: 'm26-pulse' }));
+      if (p.near) g.append(svg('circle', { cx: roundToHundredths(p.x), cy: roundToHundredths(p.y), r: r + 1.1, class: 'm26-nearring' }));
+      g.append(svg('circle', { cx: roundToHundredths(p.x), cy: roundToHundredths(p.y), r: r + 2.5, class: 'm26-hit' }),
+        svg('circle', { cx: roundToHundredths(p.x), cy: roundToHundredths(p.y), r, class: 'm26-dot' }));
+      if (plan) g.append(svg('text', { x: roundToHundredths(p.x), y: roundToHundredths(p.y + 1.1), class: 'm26-pt-emoji', 'text-anchor': 'middle' }, p.emoji));
       const showLabel = p.kind === 'site' || p.self || (p.rel && p.rel !== 'busy') || p.id === this.sel || this.type === 'room';
       if (showLabel) {
         const lbl = p.self && p.kind !== 'site' ? 'YOU' : p.kind === 'site' ? p.label : p.label.split(' ')[0];
-        g.append(svg('text', { x: r2(p.x), y: r2(p.y + r + 3), class: 'm26-pt-t', 'text-anchor': 'middle' }, lbl));
+        g.append(svg('text', { x: roundToHundredths(p.x), y: roundToHundredths(p.y + r + 3), class: 'm26-pt-t', 'text-anchor': 'middle' }, lbl));
       }
       kids.push(g);
     }
-    if (selP?.visible) kids.push(svg('circle', { cx: r2(selP.x), cy: r2(selP.y), r: plan ? 4.6 : 3.4, class: 'm26-selring' }));
+    if (selP?.visible) kids.push(svg('circle', { cx: roundToHundredths(selP.x), cy: roundToHundredths(selP.y), r: plan ? 4.6 : 3.4, class: 'm26-selring' }));
     kids.push(...this.drawChrome(selP ?? null));
     el.replaceChildren(...kids);
   }
@@ -411,13 +411,13 @@ export class StationMap {
     const W = this.w, H = this.h;
     const cx = W / 2, cy = 7 + (H - 19) / 2, R = this.globeR();
     const c = this.center;
-    const out: SVGElement[] = [svg('circle', { cx: r2(cx), cy: r2(cy), r: r2(R), class: 'm26-sea' })];
+    const out: SVGElement[] = [svg('circle', { cx: roundToHundredths(cx), cy: roundToHundredths(cy), r: roundToHundredths(R), class: 'm26-sea' })];
     const runs = (pts: LatLon[]) => {
       const segs: string[] = [];
       let cur: string[] = [];
       for (const p of pts) {
         const q = ortho(p, c, R, cx, cy);
-        if (q.visible) cur.push(`${r2(q.x)},${r2(q.y)}`);
+        if (q.visible) cur.push(`${roundToHundredths(q.x)},${roundToHundredths(q.y)}`);
         else if (cur.length) { segs.push(cur.join(' ')); cur = []; }
       }
       if (cur.length) segs.push(cur.join(' '));
@@ -431,10 +431,10 @@ export class StationMap {
     for (const ring of WORLD) {
       const q = ring.map(([lon, lat]) => ortho({ lat, lon }, c, R, cx, cy));
       if (!q.some(p => p.visible)) continue;
-      land += `M ${q.map(p => `${r2(p.x)},${r2(p.y)}`).join(' L ')} Z `;
+      land += `M ${q.map(p => `${roundToHundredths(p.x)},${roundToHundredths(p.y)}`).join(' L ')} Z `;
     }
     out.push(svg('path', { d: land, class: 'm26-land' }),
-      svg('circle', { cx: r2(cx), cy: r2(cy), r: r2(R), class: 'm26-limb' }));
+      svg('circle', { cx: roundToHundredths(cx), cy: roundToHundredths(cy), r: roundToHundredths(R), class: 'm26-limb' }));
     return out;
   }
 
@@ -445,15 +445,15 @@ export class StationMap {
     const c = this.center;
     const out: SVGElement[] = [svg('rect', { x: 0, y: 0, width: W, height: H, class: 'm26-sea-flat' })];
     let grat = '';
-    for (let lat = -60; lat <= 60; lat += 30) grat += `M 0 ${r2(cy - (lat - c.lat) * s)} H ${W} `;
-    for (let lon = -180; lon < 180; lon += 30) { const x = cx + wrapLon(lon - c.lon) * s; grat += `M ${r2(x)} 0 V ${H} `; }
+    for (let lat = -60; lat <= 60; lat += 30) grat += `M 0 ${roundToHundredths(cy - (lat - c.lat) * s)} H ${W} `;
+    for (let lon = -180; lon < 180; lon += 30) { const x = cx + wrapLon(lon - c.lon) * s; grat += `M ${roundToHundredths(x)} 0 V ${H} `; }
     out.push(svg('path', { d: grat, class: 'm26-grat' }));
     let land = '';
     for (const ring of WORLD) {
       for (const k of [-1, 0, 1]) {
         const xs = ring.map(([lon]) => cx + (lon - c.lon + 360 * k) * s);
         if (Math.max(...xs) < 0 || Math.min(...xs) > W) continue;
-        land += `M ${ring.map(([, lat], i) => `${r2(xs[i])},${r2(cy - (lat - c.lat) * s)}`).join(' L ')} Z `;
+        land += `M ${ring.map(([, lat], i) => `${roundToHundredths(xs[i])},${roundToHundredths(cy - (lat - c.lat) * s)}`).join(' L ')} Z `;
       }
     }
     out.push(svg('path', { d: land, class: 'm26-land' }));
@@ -474,7 +474,7 @@ export class StationMap {
         const q = this.type === 'globe' ? ortho(ll, this.center, this.globeR(), cx, cy) : equirect(ll, this.center, this.worldS(), cx, cy);
         if (!q.visible) { pen = false; continue; }
         const jump = this.type === 'world' && pen && Math.abs(q.x - lastX) > W / 2;   // The line crossed the map edge.
-        d += `${pen && !jump ? 'L' : 'M'} ${r2(q.x)} ${r2(q.y)} `;
+        d += `${pen && !jump ? 'L' : 'M'} ${roundToHundredths(q.x)} ${roundToHundredths(q.y)} `;
         pen = true; lastX = q.x;
       }
       if (d) out.push(svg('path', { d, class: `m26-arc r-${p.rel}` }));
@@ -488,23 +488,23 @@ export class StationMap {
     const { scale, ox, oy } = this.planTx;
     if (this.type === 'building') {
       for (const b of this.boxes) {
-        out.push(svg('rect', { x: r2(ox + b.x * scale), y: r2(oy + b.y * scale), width: r2(b.w * scale), height: r2(b.h * scale), rx: 0.8, class: 'm26-room' }),
-          svg('text', { x: r2(ox + b.x * scale + 1), y: r2(oy + b.y * scale + 3), class: 'm26-room-t' }, b.name.toUpperCase()));
+        out.push(svg('rect', { x: roundToHundredths(ox + b.x * scale), y: roundToHundredths(oy + b.y * scale), width: roundToHundredths(b.w * scale), height: roundToHundredths(b.h * scale), rx: 0.8, class: 'm26-room' }),
+          svg('text', { x: roundToHundredths(ox + b.x * scale + 1), y: roundToHundredths(oy + b.y * scale + 3), class: 'm26-room-t' }, b.name.toUpperCase()));
       }
     } else {
       // Room view: walls around the plotted area, row bands; the row of this station is highlighted.
       const ps = this.pts.map(p => ({ x: p.x, y: p.y }));
       if (ps.length) {
         const bb = bounds(ps, 6);
-        out.push(svg('rect', { x: r2(bb.x - 9), y: r2(bb.y - 8), width: r2(bb.w + 16), height: r2(bb.h + 13), rx: 1, class: 'm26-room' }),
-          svg('text', { x: r2(bb.x + bb.w / 2), y: r2(bb.y - 5.2), class: 'm26-room-t', 'text-anchor': 'middle' }, '▲ FRONT'));
+        out.push(svg('rect', { x: roundToHundredths(bb.x - 9), y: roundToHundredths(bb.y - 8), width: roundToHundredths(bb.w + 16), height: roundToHundredths(bb.h + 13), rx: 1, class: 'm26-room' }),
+          svg('text', { x: roundToHundredths(bb.x + bb.w / 2), y: roundToHundredths(bb.y - 5.2), class: 'm26-room-t', 'text-anchor': 'middle' }, '▲ FRONT'));
         const myRow = this.loc(this.self)?.room === this.room ? this.loc(this.self)?.row : undefined;
         const rows = new Map<number, number[]>();
         for (const p of this.pts) if (p.row !== undefined) (rows.get(p.row) ?? rows.set(p.row, []).get(p.row)!).push(p.y);
         for (const [row, ys] of rows) {
           const y = ys.reduce((a, b) => a + b, 0) / ys.length;
-          out.push(svg('rect', { x: r2(bb.x - 8), y: r2(y - 3.6), width: r2(bb.w + 14), height: 7.2, rx: 1, class: `m26-row-band${row === myRow ? ' mine' : ''}` }),
-            svg('text', { x: r2(bb.x - 7.6), y: r2(y + 0.7), class: 'm26-row-l' }, `R${row}`));
+          out.push(svg('rect', { x: roundToHundredths(bb.x - 8), y: roundToHundredths(y - 3.6), width: roundToHundredths(bb.w + 14), height: 7.2, rx: 1, class: `m26-row-band${row === myRow ? ' mine' : ''}` }),
+            svg('text', { x: roundToHundredths(bb.x - 7.6), y: roundToHundredths(y + 0.7), class: 'm26-row-l' }, `R${row}`));
         }
       }
     }
@@ -520,8 +520,8 @@ export class StationMap {
     for (const [lvl, txt, act] of chips) {
       const w = txt.length * 1.62 + 2.2;
       out.push(svg('g', { 'data-act': act, class: `m26-chip${this.level === lvl ? ' on' : ''}` },
-        svg('rect', { x: r2(x), y: 1, width: r2(w), height: 4.4, rx: 0.8 }),
-        svg('text', { x: r2(x + w / 2), y: 4.2, 'text-anchor': 'middle' }, txt)));
+        svg('rect', { x: roundToHundredths(x), y: 1, width: roundToHundredths(w), height: 4.4, rx: 0.8 }),
+        svg('text', { x: roundToHundredths(x + w / 2), y: 4.2, 'text-anchor': 'middle' }, txt)));
       x += w + 1;
     }
     const tname = { globe: 'GLOBE', world: 'WORLD MAP', building: 'FLOOR PLAN', room: (this.room ?? 'ROOM').toUpperCase() }[this.type];
@@ -540,11 +540,11 @@ export class StationMap {
     const near = this.nearSet();
     const names = (gs: number[]) => gs.map(g => (this.store.personOf(g).name ?? `#${g}`).split(' ')[0]).join(', ');
     if (!sel) {
-      const fm = this.store.facMeta.get(this.facility);
+      const fm = this.store.facilityMeta.get(this.facility);
       if (this.level === 'everywhere') return [`${this.pts.filter(p => p.kind === 'site').length} sites · ← → ▲ ▼ to move, OK to open`, 'ZM+/ZM− zoom · MAP changes the map · ME = you'];
       const myRow = this.loc(this.self);
       const rowMates = this.pts.filter(p => !p.self && p.room === myRow?.room && p.row === myRow?.row && p.gid).map(p => p.gid!);
-      return [`${fm?.name ?? ''} · ${this.level === 'here' ? this.room ?? '' : `${fm?.building ?? ''} floor ${this.loc(this.store.gid(this.facility, 1))?.floor ?? ''}`}`,
+      return [`${fm?.name ?? ''} · ${this.level === 'here' ? this.room ?? '' : `${fm?.building ?? ''} floor ${this.loc(this.store.globalPortId(this.facility, 1))?.floor ?? ''}`}`,
         this.level === 'here' && rowMates.length ? `Your row: ${names(rowMates)}` : near.size ? `Near you (heard): ${names([...near.keys()])}` : 'Arrows select · OK opens · ZM− zooms out'];
     }
     const relTxt = (r: Rel) => (r === 'in' ? 'TALKING TO YOU' : r === 'out' ? 'you are talking to them' : r === 'both' ? 'TALKING WITH YOU'

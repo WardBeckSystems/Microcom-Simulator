@@ -4,9 +4,9 @@
  *
  * Why a separate file: MicroCOM III, the browser engine (src/local/) and the tests use the same client.
  */
-import type { EpcEntry, ExtKey, PortTuple, ProfileInfo } from '../../matrix/types';
+import type { EpcEntry, ExtendedKey, PortTuple, ProfileInformation } from '../../matrix/types';
 
-export type { EpcEntry, ExtKey, PortTuple, ProfileInfo };
+export type { EpcEntry, ExtendedKey as ExtKey, PortTuple, ProfileInformation as ProfileInfo };
 
 /**
  * The FacilityConfig as JSON (JavaScript Object Notation) from the engine's get_config. The map keys are bus numbers
@@ -90,9 +90,9 @@ export class EngineClient {
 
   connected = false;
   admin = false;
-  profile: ProfileInfo | null = null;
+  profile: ProfileInformation | null = null;
   ports: PortTuple[] = [];
-  extendedKeys: Record<string, ExtKey[]> = {};
+  extendedKeys: Record<string, ExtendedKey[]> = {};
   panelModels: Record<string, string> = {};
   meta: Record<string, Meta> = {};
   facilityMetadata: Record<string, FacilityMetadata> = {};
@@ -177,9 +177,9 @@ export class EngineClient {
         break;
       case 'snapshot': {
         const state = message.state as Record<string, unknown>;
-        this.profile = state.profile as ProfileInfo;
+        this.profile = state.profile as ProfileInformation;
         this.ports = state.ports as PortTuple[];
-        this.extendedKeys = (state.extKeys ?? {}) as Record<string, ExtKey[]>;
+        this.extendedKeys = (state.extKeys ?? {}) as Record<string, ExtendedKey[]>;
         this.panelModels = (state.panelModels ?? {}) as Record<string, string>;
         this.meta = (state.meta ?? {}) as Record<string, Meta>;
         this.facilityMetadata = (state.facMeta ?? {}) as Record<string, FacilityMetadata>;

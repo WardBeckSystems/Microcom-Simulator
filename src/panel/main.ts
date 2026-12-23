@@ -1,11 +1,12 @@
 /**
- * The station page (panel.html): one emulated key panel for each URL (/panel/F01/PNL01), and the /panels index.
+ * The station page (panel.html): one emulated key panel for each URL (Uniform Resource Locator), for example
+ * /panel/F01/PNL01,, and the /panels index.
  *
  * Why: the user asked for panels that a person can open in a browser and use as a real intercom station (README.md,
  * "Panels"). This file is the entry of the page.
  */
 import '../matrix/style.css';
-import { button, el, fmtF } from '../matrix/dom';
+import { button, element, formatFacility } from '../matrix/dom';
 import { KeypanelView } from '../matrix/keypanel';
 import { TurretView } from '../matrix/turret';
 import { MonitorView } from '../matrix/monitor';
@@ -27,8 +28,8 @@ const client = new MatrixClient(store);
 /** The root element of the page. Why: the page draws into it. */
 const app = document.getElementById('app')!;
 /** The connection pill (live or reconnecting). Why: the user sees the state of the link. */
-const connPill = el('span', { class: 'pill off' }, 'connecting…');
-let gid: number | null = null;
+const connectionPill = element('span', { class: 'pill off' }, 'connecting…');
+let shownGlobalPortId: number | null = null;
 let keypanel: KeypanelView | null = null;
 let turret: TurretView | null = null;
 let monitor: MonitorView | null = null;
@@ -36,41 +37,41 @@ let monitor: MonitorView | null = null;
 const voice = new Voice(store, client);
 let renderVoice: () => void = () => {};
 // MicroCOM 2026: the acoustic proximity test runs while this page has intercom audio on.
-const prox = new ProximityAgent(store, client, () => (voice.state === 'on' ? voice.gid : null));
-prox.onChange = () => renderVoice();
-m2026Env.audioOn = g => voice.state === 'on' && voice.gid === g;
+const proximity = new ProximityAgent(store, client, () => (voice.state === 'on' ? voice.globalPortId : null));
+proximity.onChange = () => renderVoice();
+m2026Env.audioOn = globalPortId => voice.state === 'on' && voice.globalPortId === globalPortId;
 /** The brand mark: MicroCOM II, or MicroCOM 2026 for an M2026 panel. Why: the header shows the panel family. */
-const brandMark = el('span', { class: 'brand-mark' }, 'MicroCOM II');
+const brandMark = element('span', { class: 'brand-mark' }, 'MicroCOM II');
 
-/** Shows the connection state in the pill. Why: the store sends 'conn' on a change. */
-function renderConn() {
-  connPill.className = `pill ${store.connected ? 'on' : 'off'}`;
-  connPill.textContent = store.connected ? 'live' : 'reconnecting…';
+/** Shows the connection state in the pill. Why: the store sends the connection topic on a change. */
+function renderConnection() {
+  connectionPill.className = `pill ${store.connected ? 'on' : 'off'}`;
+  connectionPill.textContent = store.connected ? 'live' : 'reconnecting…';
 }
 
 /**
  * Gives the link of this panel: the engine's panel link, else the page URL. Why: Copy link and Email link send it.
  */
-const shareUrl = () => (gid && store.panelLinks.get(gid)) || location.href;
+const shareUrl = () => (shownGlobalPortId && store.panelLinks.get(shownGlobalPortId)) || location.href;
 
 /** Copies the panel link to the clipboard, or shows it in a prompt. Why: the operator sends a panel to a person. */
-async function copyLink(btn: HTMLButtonElement) {
+async function copyLink(control: HTMLButtonElement) {
   try {
     await navigator.clipboard.writeText(shareUrl());
-    btn.textContent = 'Link copied';
+    control.textContent = 'Link copied';
   } catch {
     prompt('Copy this panel link:', shareUrl());
   }
-  setTimeout(() => { btn.textContent = 'Copy link'; }, 2000);
+  setTimeout(() => { control.textContent = 'Copy link'; }, 2000);
 }
 
 /**
  * Gives a mailto: URL with the panel link and the instructions for the first use. Why: Email link opens the mail
  * program.
  */
-function mailto(p: Port): string {
-  const name = p.mnemonic.trim() || p.label;
-  const body = `Your MicroCOM intercom panel: ${name} (${p.label})\n\n${shareUrl()}\n\n` +
+function mailto(port: Port): string {
+  const name = port.mnemonic.trim() || port.label;
+  const body = `Your MicroCOM intercom panel: ${name} (${port.label})\n\n${shareUrl()}\n\n` +
     'Open it in Chrome, Edge or Firefox on the same network. The first time, the browser warns about the ' +
     "matrix's self-signed certificate: choose Advanced, then Proceed. Press 'Join intercom audio' and " +
     'allow the microphone; a headset avoids echo.\n';
@@ -78,97 +79,97 @@ function mailto(p: Port): string {
 }
 
 /**
- * Makes the live intercom card: join or leave, mic mute, meters, and who this station talks to and hears. Why: the
- * user controls the audio of the panel.
+ * Makes the live intercom card: join or leave, microphone mute, meters, and who this station talks to and hears. Why:
+ * the user controls the audio of the panel.
  */
-function voiceCard(g: number): HTMLElement {
-  const btn = button('Join intercom audio', () => (voice.state === 'on' ? voice.leave() : void voice.join(g)), { class: 'btn primary' });
+function voiceCard(globalPortId: number): HTMLElement {
+  const control = button('Join intercom audio', () => (voice.state === 'on' ? voice.leave() : void voice.join(globalPortId)), { class: 'btn primary' });
   const mute = button('Mute mic', () => voice.setMuted(!voice.muted), { class: 'btn' });
-  const micBar = el('i', { class: 'vbar-fill' }), outBar = el('i', { class: 'vbar-fill' });
-  const status = el('span', { class: 'small' });
-  const talk = el('div', { class: 'small' }), hear = el('div', { class: 'small' });
-  const proxLine = el('div', { class: 'small muted prox-line' });
-  const names = (gids: number[]) => gids.length ? gids.map(x => store.portName(x)).join(', ') : '—';
+  const microphoneBar = element('i', { class: 'vbar-fill' }), outBar = element('i', { class: 'vbar-fill' });
+  const status = element('span', { class: 'small' });
+  const talk = element('div', { class: 'small' }), hear = element('div', { class: 'small' });
+  const proximityLine = element('div', { class: 'small muted prox-line' });
+  const names = (globalPortIds: number[]) => globalPortIds.length ? globalPortIds.map(globalPortId => store.portName(globalPortId)).join(', ') : '—';
   renderVoice = () => {
-    btn.textContent = voice.state === 'on' ? 'Leave audio' : voice.state === 'starting' ? 'Starting…' : 'Join intercom audio';
+    control.textContent = voice.state === 'on' ? 'Leave audio' : voice.state === 'starting' ? 'Starting…' : 'Join intercom audio';
     mute.textContent = voice.muted ? 'Unmute mic' : 'Mute mic';
     mute.toggleAttribute('disabled', voice.state !== 'on');
-    const out = store.bySrc.get(g) ?? [], inn = store.byDst.get(g) ?? [];
-    const talking = out.filter(r => TALK_KINDS.has(r.kind) && r.gain > 0).map(r => r.dst);
-    const hearing = inn.filter(r => (TALK_KINDS.has(r.kind) || LISTEN_KINDS.has(r.kind) || r.kind === 'pgm') && r.gain > 0).map(r => r.src);
-    const tState = store.talentOf(g);
-    const live = voice.state === 'on' && !voice.muted && (store.port(g)?.kind === 'ifb'
-      ? tState.mic && !tState.cough && out.some(r => r.gain > 0) : talking.length > 0);
+    const out = store.routesBySource.get(globalPortId) ?? [], incoming = store.routesByDestination.get(globalPortId) ?? [];
+    const talking = out.filter(route => TALK_KINDS.has(route.kind) && route.gain > 0).map(route => route.destination);
+    const hearing = incoming.filter(route => (TALK_KINDS.has(route.kind) || LISTEN_KINDS.has(route.kind) || route.kind === 'pgm') && route.gain > 0).map(route => route.source);
+    const talentState = store.talentOf(globalPortId);
+    const live = voice.state === 'on' && !voice.muted && (store.port(globalPortId)?.kind === 'ifb'
+      ? talentState.mic && !talentState.cough && out.some(route => route.gain > 0) : talking.length > 0);
     status.className = `small vstatus ${live ? 'live' : ''}`;
     status.textContent = voice.state === 'error' ? voice.error
       : voice.state !== 'on' ? 'Audio is off.' : voice.muted ? 'Mic muted.' : live ? 'MIC LIVE' : 'Mic open — no talk key on.';
-    const talentPos = store.port(g)?.kind === 'ifb';
-    const listeners = out.filter(r => r.gain > 0).map(r => r.dst);
-    talk.replaceChildren(el('b', {}, talentPos ? 'Listening to you: ' : 'Talking to: '), names(talentPos ? listeners : talking));
-    hear.replaceChildren(el('b', {}, 'Hearing: '), names(hearing));
-    if (voice.state === 'on' && !prox.running && prox.status.state === 'off') void prox.start();
-    if (voice.state !== 'on' && prox.status.state !== 'off') prox.stop();
-    const ps = prox.status;
-    const nearMe = store.near.filter(n => n[0] === g || n[1] === g).map(n => store.personOf(n[0] === g ? n[1] : n[0]).name ?? `#${n[0] === g ? n[1] : n[0]}`);
-    proxLine.textContent = ps.state === 'off' ? 'Proximity: starts with audio.'
-      : ps.state === 'on' ? `Proximity: listening at ${ps.rate} Hz · blips played ${ps.emitted}, measured ${ps.measured}` +
-        `${ps.lastSnr !== null ? ` (last ${ps.lastSnr} dB from ${store.portName(ps.lastEmitter ?? 0)})` : ''}` +
+    const talentPosition = store.port(globalPortId)?.kind === 'ifb';
+    const listeners = out.filter(route => route.gain > 0).map(route => route.destination);
+    talk.replaceChildren(element('b', {}, talentPosition ? 'Listening to you: ' : 'Talking to: '), names(talentPosition ? listeners : talking));
+    hear.replaceChildren(element('b', {}, 'Hearing: '), names(hearing));
+    if (voice.state === 'on' && !proximity.running && proximity.status.state === 'off') void proximity.start();
+    if (voice.state !== 'on' && proximity.status.state !== 'off') proximity.stop();
+    const proximityStatus = proximity.status;
+    const nearMe = store.near.filter(pair => pair[0] === globalPortId || pair[1] === globalPortId).map(pair => store.personOf(pair[0] === globalPortId ? pair[1] : pair[0]).name ?? `#${pair[0] === globalPortId ? pair[1] : pair[0]}`);
+    proximityLine.textContent = proximityStatus.state === 'off' ? 'Proximity: starts with audio.'
+      : proximityStatus.state === 'on' ? `Proximity: listening at ${proximityStatus.rate} Hz · blips played ${proximityStatus.emitted}, measured ${proximityStatus.measured}` +
+        `${proximityStatus.lastSnr !== null ? ` (last ${proximityStatus.lastSnr} dB from ${store.portName(proximityStatus.lastEmitter ?? 0)})` : ''}` +
         ` · near: ${nearMe.length ? nearMe.join(', ') : 'none learned yet'}`
-      : `Proximity: ${ps.state}${ps.note ? ` — ${ps.note}` : ''}`;
-    micBar.style.width = `${Math.min(100, voice.micLevel * 400)}%`;
-    outBar.style.width = `${Math.min(100, voice.outLevel * 400)}%`;
+      : `Proximity: ${proximityStatus.state}${proximityStatus.note ? ` — ${proximityStatus.note}` : ''}`;
+    microphoneBar.style.width = `${Math.min(100, voice.microphoneLevel * 400)}%`;
+    outBar.style.width = `${Math.min(100, voice.outputLevel * 400)}%`;
   };
   voice.onChange = renderVoice;
   const why = Voice.supported();
   renderVoice();
-  return el('section', { class: 'card voice' }, el('h2', { class: 'card-h' }, 'Intercom audio'),
-    el('div', { class: 'vrow' }, btn, mute, status),
-    why ? el('p', { class: 'err small' }, why) : null,
-    el('div', { class: 'vmeters' },
-      el('label', { class: 'small' }, 'Mic', el('span', { class: 'vbar' }, micBar)),
-      el('label', { class: 'small' }, 'Speaker', el('span', { class: 'vbar' }, outBar))),
-    talk, hear, proxLine,
-    el('p', { class: 'muted small' }, 'Your microphone feeds this station; you hear what the matrix routes to it. Use a headset to avoid echo.'));
+  return element('section', { class: 'card voice' }, element('h2', { class: 'card-h' }, 'Intercom audio'),
+    element('div', { class: 'vrow' }, control, mute, status),
+    why ? element('p', { class: 'err small' }, why) : null,
+    element('div', { class: 'vmeters' },
+      element('label', { class: 'small' }, 'Mic', element('span', { class: 'vbar' }, microphoneBar)),
+      element('label', { class: 'small' }, 'Speaker', element('span', { class: 'vbar' }, outBar))),
+    talk, hear, proximityLine,
+    element('p', { class: 'muted small' }, 'Your microphone feeds this station; you hear what the matrix routes to it. Use a headset to avoid echo.'));
 }
 
 /**
- * Shows the panel of port `g`: a key panel, or a turret for a talent position, with the voice card and the
+ * Shows the panel of port `globalPortId`: a key panel, or a turret for a talent position, with the voice card and the
  * operator's monitor. Why: the route found one port.
  */
-function showPanel(g: number) {
-  gid = g;
-  const p = store.port(g)!;
-  document.title = `${p.mnemonic.trim() || p.label} · ${p.label} · MicroCOM panel`;
+function showPanel(globalPortId: number) {
+  shownGlobalPortId = globalPortId;
+  const port = store.port(globalPortId)!;
+  document.title = `${port.mnemonic.trim() || port.label} · ${port.label} · MicroCOM panel`;
   const keep = new URLSearchParams(location.search);
   keep.delete('p');
-  const url = panelHref(p.label, keep);
+  const url = panelHref(port.label, keep);
   if (location.pathname + location.search !== new URL(url, location.href).pathname + new URL(url, location.href).search) history.replaceState(null, '', url);
-  const talent = p.kind === 'ifb';
+  const talent = port.kind === 'ifb';
   keypanel = talent ? null : new KeypanelView(store, client);
   turret = talent ? new TurretView(store, client) : null;
-  if (turret) turret.onHeadset = v => voice.setOutputGain(v);
+  if (turret) turret.onHeadset = level => voice.setOutputGain(level);
   const admin = store.role.admin;
   monitor = admin ? new MonitorView(store) : null;
   const copy = button('Copy link', () => copyLink(copy), { class: 'btn' }) as HTMLButtonElement;
-  const mail = el('a', { class: 'btn', href: '#' }, 'Email link');
-  mail.addEventListener('click', e => { e.preventDefault(); location.href = mailto(p); });
-  const header = el('header', { class: 'top' },
-    el('div', { class: 'brand' }, brandMark, el('span', { class: 'brand-x' }, 'Panel'),
-      el('span', { class: 'brand-sub' }, `${p.label} · ${fmtF(p.facility)} bus ${p.local}`)),
-    connPill, el('div', { class: 'spacer' }), copy, mail,
-    admin ? el('a', { class: 'btn', href: pageHref('panels') }, 'All panels') : null,
-    admin ? el('a', { class: 'btn', href: pageHref('matrix') }, 'Matrix') : null);
-  const help = el('p', { class: 'muted small panel-help' }, talent
+  const mail = element('a', { class: 'btn', href: '#' }, 'Email link');
+  mail.addEventListener('click', clickEvent => { clickEvent.preventDefault(); location.href = mailto(port); });
+  const header = element('header', { class: 'top' },
+    element('div', { class: 'brand' }, brandMark, element('span', { class: 'brand-x' }, 'Panel'),
+      element('span', { class: 'brand-sub' }, `${port.label} · ${formatFacility(port.facility)} bus ${port.local}`)),
+    connectionPill, element('div', { class: 'spacer' }), copy, mail,
+    admin ? element('a', { class: 'btn', href: pageHref('panels') }, 'All panels') : null,
+    admin ? element('a', { class: 'btn', href: pageHref('matrix') }, 'Matrix') : null);
+  const help = element('p', { class: 'muted small panel-help' }, talent
     ? 'Talent position: your mic can be listened to by the production; hold COUGH (or Space) to mute it. Your earpiece carries program and anyone talking to your IFB.'
     : 'Click a key to latch it, hold it for momentary talk. With the panel focused, keys 1–9, 0 and A–D work too. ' +
       'On a MicroCOM 2026 panel: arrows / Enter / + − move the map, PgUp / PgDn step through what was said, P replays, K acknowledges, [ ] change production.');
   const view = (keypanel?.root ?? turret!.root);
-  app.replaceChildren(header, el('main', { class: `panel-main${talent ? ' talent' : ''}` }, view, help, voiceCard(g),
-    monitor ? el('section', { class: 'card panel-mon' }, el('h2', { class: 'card-h' }, 'Simulated monitor (operator)'), monitor.root) : null));
+  app.replaceChildren(header, element('main', { class: `panel-main${talent ? ' talent' : ''}` }, view, help, voiceCard(globalPortId),
+    monitor ? element('section', { class: 'card panel-mon' }, element('h2', { class: 'card-h' }, 'Simulated monitor (operator)'), monitor.root) : null));
   if (!admin) keypanel?.root.querySelector('.kp-model')?.setAttribute('disabled', '');
-  client.requestStation(g);
-  client.requestPanelLink(g);
-  monitor?.setSelected(g);
+  client.requestStation(globalPortId);
+  client.requestPanelLink(globalPortId);
+  monitor?.setSelected(globalPortId);
   monitor?.update(true);
   view.focus({ preventScroll: true });
 }
@@ -176,37 +177,37 @@ function showPanel(g: number) {
 /** Shows the index of all ports that have keys, by facility, with a filter. Why: the operator picks a panel. */
 function showIndex() {
   document.title = 'MicroCOM panels';
-  const byFac = new Map<number, Port[]>();
-  for (const p of store.ports) {
-    if (!(p.hasKeys || (p.termType && p.termType !== '0'))) continue;
-    (byFac.get(p.facility) ?? byFac.set(p.facility, []).get(p.facility)!).push(p);
+  const byFacility = new Map<number, Port[]>();
+  for (const port of store.ports) {
+    if (!(port.hasKeys || (port.termType && port.termType !== '0'))) continue;
+    (byFacility.get(port.facility) ?? byFacility.set(port.facility, []).get(port.facility)!).push(port);
   }
-  const filter = el('input', { class: 'inp', type: 'search', placeholder: 'Filter panels (facility, port, mnemonic)…' }) as HTMLInputElement;
-  const list = el('div', { class: 'panel-index' });
+  const filter = element('input', { class: 'inp', type: 'search', placeholder: 'Filter panels (facility, port, mnemonic)…' }) as HTMLInputElement;
+  const list = element('div', { class: 'panel-index' });
   const render = () => {
-    const q = filter.value.trim().toUpperCase();
-    list.replaceChildren(...[...byFac.entries()].map(([f, ps]) => {
-      const hits = ps.filter(p => !q || `${p.label} ${p.mnemonic}`.toUpperCase().includes(q));
-      return hits.length ? el('section', { class: 'card' }, el('h2', { class: 'card-h' }, fmtF(f)),
-        el('div', { class: 'panel-links' }, ...hits.map(p => el('a', { href: panelHref(p.label), class: 'panel-link' },
-          el('b', {}, p.mnemonic.trim() || '—'), el('span', { class: 'mono small' }, p.label.split(' ')[1]))))) : null;
-    }).filter((x): x is HTMLElement => !!x));
+    const query = filter.value.trim().toUpperCase();
+    list.replaceChildren(...[...byFacility.entries()].map(([facilityIndex, facilityPorts]) => {
+      const hits = facilityPorts.filter(port => !query || `${port.label} ${port.mnemonic}`.toUpperCase().includes(query));
+      return hits.length ? element('section', { class: 'card' }, element('h2', { class: 'card-h' }, formatFacility(facilityIndex)),
+        element('div', { class: 'panel-links' }, ...hits.map(port => element('a', { href: panelHref(port.label), class: 'panel-link' },
+          element('b', {}, port.mnemonic.trim() || '—'), element('span', { class: 'mono small' }, port.label.split(' ')[1]))))) : null;
+    }).filter((entry): entry is HTMLElement => !!entry));
   };
   filter.addEventListener('input', render);
-  app.replaceChildren(el('header', { class: 'top' },
-    el('div', { class: 'brand' }, el('span', { class: 'brand-mark' }, 'MicroCOM II'), el('span', { class: 'brand-x' }, 'Panels')),
-    connPill, el('div', { class: 'spacer' }), el('a', { class: 'btn', href: pageHref('matrix') }, 'Matrix')),
-  el('main', { class: 'panel-main' }, filter, list));
+  app.replaceChildren(element('header', { class: 'top' },
+    element('div', { class: 'brand' }, element('span', { class: 'brand-mark' }, 'MicroCOM II'), element('span', { class: 'brand-x' }, 'Panels')),
+    connectionPill, element('div', { class: 'spacer' }), element('a', { class: 'btn', href: pageHref('matrix') }, 'Matrix')),
+  element('main', { class: 'panel-main' }, filter, list));
   render();
 }
 
 /** Shows the page of the URL: a panel, the index, or "No such panel". Why: the first snapshot routes the page. */
 function route() {
-  const r = resolvePanel(panelRoutePath(), store.ports);
-  if (r.kind === 'panel') { if (gid !== r.gid) showPanel(r.gid); return; }
-  if (r.kind === 'index') { showIndex(); return; }
-  app.replaceChildren(el('main', { class: 'panel-main' }, el('h1', {}, 'No such panel'),
-    el('p', {}, `Nothing matches “${r.what}”. `, el('a', { href: pageHref('panels') }, 'See all panels.'))));
+  const resolved = resolvePanel(panelRoutePath(), store.ports);
+  if (resolved.kind === 'panel') { if (shownGlobalPortId !== resolved.globalPortId) showPanel(resolved.globalPortId); return; }
+  if (resolved.kind === 'index') { showIndex(); return; }
+  app.replaceChildren(element('main', { class: 'panel-main' }, element('h1', {}, 'No such panel'),
+    element('p', {}, `Nothing matches “${resolved.what}”. `, element('a', { href: pageHref('panels') }, 'See all panels.'))));
 }
 
 /** True after the first route. Why: later snapshots do not route the page again. */
@@ -219,20 +220,20 @@ store.subscribe(topic => {
         // A panel link unlocks one station only. Always show that station.
         if (!store.role.admin && store.role.gid) showPanel(store.role.gid); else route();
       }
-      if (gid) { client.requestStation(gid); monitor?.update(true); }
+      if (shownGlobalPortId) { client.requestStation(shownGlobalPortId); monitor?.update(true); }
       break;
     case 'routes': keypanel?.updateLamps(); turret?.updateLive(); monitor?.update(); renderVoice(); break;
     case 'station':
-      if (store.station?.gid === gid) {
+      if (store.station?.gid === shownGlobalPortId) {
         keypanel?.render();
-        if (turret && gid) turret.render(gid);
+        if (turret && shownGlobalPortId) turret.render(shownGlobalPortId);
         brandMark.textContent = isM2026(store.station.panelModel) ? 'MicroCOM 2026' : 'MicroCOM II';
       }
       break;
     case 'near': renderVoice(); break;
     case 'levels': turret?.updateLive(); break;
-    case 'conn': renderConn(); break;
+    case 'conn': renderConnection(); break;
   }
 });
-renderConn();
+renderConnection();
 void resolveEngine().then(() => client.connect());

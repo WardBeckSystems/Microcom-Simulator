@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { layoutM2026, m2026Keys, PAD } from '../../src/m2026/face';
-import { RACK_W, U } from '../../src/matrix/panelSvg';
+import { RACK_WIDTH, RACK_UNIT } from '../../src/matrix/panelSvg';
 import type { Station, StationKey } from '../../src/matrix/types';
 
 /** Makes an M2026 station with `n` bus keys and `ext` extended keys. Why: the layout depends on the key count. */
@@ -34,8 +34,8 @@ describe('M2026 layout', () => {
   });
   it('is a 4RU station / 5RU producer with two rows of 16 keys', () => {
     const s = layoutM2026(station(20), false), p = layoutM2026(station(20), true);
-    expect(s.height).toBeCloseTo(4 * U);
-    expect(p.height).toBeCloseTo(5 * U);
+    expect(s.height).toBeCloseTo(4 * RACK_UNIT);
+    expect(p.height).toBeCloseTo(5 * RACK_UNIT);
     expect(s.talent).toBeNull();
     expect(p.talent).not.toBeNull();
     expect(new Set(s.keys.map(k => k.win.y)).size).toBe(2);
@@ -45,7 +45,7 @@ describe('M2026 layout', () => {
     for (const producer of [false, true]) {
       const L = layoutM2026(station(32), producer);
       const parts = [L.screen, L.ticker, L.prod, L.map, L.pad, L.knobs, ...(L.talent ? [L.talent] : [])];
-      for (const b of [...parts, ...L.keys.map(k => k.win), ...L.keys.map(k => k.paddle)]) expect(inside(b, RACK_W, L.height)).toBe(true);
+      for (const b of [...parts, ...L.keys.map(k => k.win), ...L.keys.map(k => k.paddle)]) expect(inside(b, RACK_WIDTH, L.height)).toBe(true);
       for (const k of L.keys) for (const b of parts) {
         expect(overlap(k.win, b)).toBe(false);
         expect(overlap(k.paddle, b)).toBe(false);

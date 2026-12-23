@@ -1,5 +1,5 @@
 /**
- * Tests the VU bargraph of the talent turret (src/matrix/turret.ts).
+ * Tests the VU (Volume Unit) bargraph of the talent turret (source/matrix/turret.ts).
  *
  * Why a separate file: one test file for each source file.
  */

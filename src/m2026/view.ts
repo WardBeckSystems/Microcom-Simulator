@@ -8,8 +8,8 @@
  *
  * Why a separate file: the 2026 panel is one job, apart from the classic key panels. `panel/main.ts` sets m2026Env.
  */
-import { fmtF } from '../matrix/dom';
-import { r2, svg } from '../matrix/panelSvg';
+import { formatFacility } from '../matrix/dom';
+import { roundToHundredths, svg } from '../matrix/panelSvg';
 import type { Store, StoreTopic } from '../matrix/store';
 import { vuSegments } from '../matrix/turret';
 import { LISTEN_KINDS, TALK_KINDS, type SaidItem, type Station, type StationKey } from '../matrix/types';
@@ -257,7 +257,7 @@ export class M2026View {
     if (!f || !st) return;
     const { x, y, w } = f.layout.ident;
     const m = this.store.personOf(this.gid);
-    const fm = this.store.facMeta.get(st.facility);
+    const fm = this.store.facilityMeta.get(st.facility);
     const name = m.name ?? (st.mnemonic.trim() || st.label);
     f.ident.replaceChildren(
       svg('rect', { x, y, width: w, height: 42, rx: 1.4, class: 'm26-ident-bg' }),
@@ -265,7 +265,7 @@ export class M2026View {
       svg('text', { x: x + 2, y: y + 17.5, class: 'm26-ident-name' }, clip(name, 15)),
       svg('text', { x: x + 2, y: y + 22.5, class: 'm26-ident-role' }, clip(m.role ?? '', 20)),
       svg('text', { x: x + 2, y: y + 28, class: 'm26-ident-sub' }, `${st.label} · ${st.mnemonic.trim()}`),
-      svg('text', { x: x + 2, y: y + 32.5, class: 'm26-ident-sub' }, clip(fm?.name ?? fmtF(st.facility), 22)),
+      svg('text', { x: x + 2, y: y + 32.5, class: 'm26-ident-sub' }, clip(fm?.name ?? formatFacility(st.facility), 22)),
       svg('text', { x: x + 2, y: y + 37, class: 'm26-ident-sub' }, clip([m.location?.room, m.location?.row !== undefined ? `row ${m.location.row}` : '', m.location?.seat !== undefined ? `seat ${m.location.seat}` : ''].filter(Boolean).join(' · '), 24)),
       svg('text', { x: x + w - 1.5, y: y + 5, class: 'm26-ident-edit', 'text-anchor': 'end' }, '✎'));
   }
@@ -275,9 +275,9 @@ export class M2026View {
     const f = this.face;
     if (!f) return;
     const { x, y, w, h } = f.layout.prod;
-    const fm = this.store.facMeta.get(this.facility);
+    const fm = this.store.facilityMeta.get(this.facility);
     const home = this.facility === this.store.facilityOf(this.gid);
-    const txt = `${fmtF(this.facility)} · ${fm?.name ?? ''}${fm?.site ? ` · ${fm.site}` : ''}`;
+    const txt = `${formatFacility(this.facility)} · ${fm?.name ?? ''}${fm?.site ? ` · ${fm.site}` : ''}`;
     f.prod.replaceChildren(
       svg('rect', { x: x - 0.5, y: y - 0.5, width: w + 1, height: h + 1, rx: 1.2, class: 'm26-frame' }),
       svg('rect', { x, y, width: w, height: h, rx: 0.8, class: 'm26-win' }),
@@ -300,8 +300,8 @@ export class M2026View {
       const mn = s.port(o)?.mnemonic.trim();
       return m.name ? `${m.emoji ?? ''}${m.name.split(' ')[0]}${mn ? ` (${mn})` : ''}` : s.portName(o);
     };
-    const out = (s.bySrc.get(g) ?? []).filter(r => r.gain > 0 && TALK_KINDS.has(r.kind) && r.dst !== g).map(r => r.dst);
-    const inn = (s.byDst.get(g) ?? []).filter(r => r.gain > 0 && (TALK_KINDS.has(r.kind) || LISTEN_KINDS.has(r.kind) || r.kind === 'pgm') && r.src !== g).map(r => r.src);
+    const out = (s.routesBySource.get(g) ?? []).filter(r => r.gain > 0 && TALK_KINDS.has(r.kind) && r.destination !== g).map(r => r.destination);
+    const inn = (s.routesByDestination.get(g) ?? []).filter(r => r.gain > 0 && (TALK_KINDS.has(r.kind) || LISTEN_KINDS.has(r.kind) || r.kind === 'pgm') && r.source !== g).map(r => r.source);
     const c = this.screen.items.length;
     const parts = [
       out.length ? `▶ TALKING TO ${out.map(nm).join(', ')}` : '▶ TALK: no key on',
@@ -317,7 +317,7 @@ export class M2026View {
         const tw = Array.from(text).length * fs * 0.6;
         return svg('g', { 'clip-path': `url(#${id})` }, svg('clipPath', { id }, svg('rect', { x: x + 1, y, width: w - 2, height: h })),
           svg('text', { x: x + 1, y: y + h / 2 + 1.3, class: 'm26-led m26-ticker-t m26-mq', 'font-size': fs,
-            style: `--dx:${r2(-(tw - w + 3))}px;--dur:${r2(Math.max(4, tw / 6))}s` }, text));
+            style: `--dx:${roundToHundredths(-(tw - w + 3))}px;--dur:${roundToHundredths(Math.max(4, tw / 6))}s` }, text));
       })()
       : svg('text', { x: x + 1.5, y: y + h / 2 + 1.3, class: 'm26-led m26-ticker-t', 'font-size': fs }, text);
     f.ticker.replaceChildren(lineEl);
@@ -362,24 +362,24 @@ export class M2026View {
       const sw = (tw - 3) / VU_N;
       for (let s = 0; s < VU_N; s++) {
         const zone = s >= VU_N - 2 ? 'r' : s >= VU_N - 4 ? 'y' : 'g';
-        const r = svg('rect', { x: r2(x + 1.5 + s * sw), y: y + 11, width: r2(sw - 0.5), height: 3.2, class: `tu-seg ${zone}` });
+        const r = svg('rect', { x: roundToHundredths(x + 1.5 + s * sw), y: y + 11, width: roundToHundredths(sw - 0.5), height: 3.2, class: `tu-seg ${zone}` });
         segs.push(r);
         tile.append(r);
       }
       const lamps = ['MIC', 'CGH', 'IFB', 'PGM'];
       const lw = (tw - 3) / 4;
       lamps.forEach((l, j) => {
-        tile.append(svg('rect', { x: r2(x + 1.5 + j * lw), y: y + 16, width: r2(lw - 0.6), height: 2.6, rx: 0.4, class: `m26-lamp l-${l.toLowerCase()}` }),
-          svg('text', { x: r2(x + 1.5 + j * lw + (lw - 0.6) / 2), y: y + 21.4, class: 'm26-tal-l', 'text-anchor': 'middle' }, l));
+        tile.append(svg('rect', { x: roundToHundredths(x + 1.5 + j * lw), y: y + 16, width: roundToHundredths(lw - 0.6), height: 2.6, rx: 0.4, class: `m26-lamp l-${l.toLowerCase()}` }),
+          svg('text', { x: roundToHundredths(x + 1.5 + j * lw + (lw - 0.6) / 2), y: y + 21.4, class: 'm26-tal-l', 'text-anchor': 'middle' }, l));
       });
       // The IFB talk paddle. The keypanel binds it to the key of this station for the IFB, if there is one.
       const px = x + 3, py = y + 23.5, pw = tw - 6, ph = 12.5;
       const pad = svg('g', { class: `wb-key m26-talk${slot === null ? ' k-empty' : ''}`, role: 'button', 'aria-label': `Talk to ${m.name ?? p?.label}` },
-        svg('rect', { x: r2(px - 0.5), y: r2(py - 0.5), width: r2(pw + 1), height: ph + 1, rx: 0.8, fill: '#0b0b0c' }),
-        svg('path', { class: 'wb-paddle', d: `M ${r2(px)} ${r2(py + 1.5)} L ${r2(px + pw)} ${r2(py + 1.5)} L ${r2(px + pw - 0.8)} ${r2(py + ph)} L ${r2(px + 0.8)} ${r2(py + ph)} Z` }),
-        svg('rect', { class: 'wb-paddle-top', x: r2(px), y: r2(py), width: r2(pw), height: 3, rx: 0.5 }),
-        svg('rect', { x: r2(px + pw / 2 - 1), y: r2(py + 4.5), width: 2, height: 2, class: 'wb-sled' }),
-        svg('text', { x: r2(px + pw / 2), y: r2(py + 10.6), class: 'm26-talk-t', 'text-anchor': 'middle' }, slot === null ? '—' : 'TALK'));
+        svg('rect', { x: roundToHundredths(px - 0.5), y: roundToHundredths(py - 0.5), width: roundToHundredths(pw + 1), height: ph + 1, rx: 0.8, fill: '#0b0b0c' }),
+        svg('path', { class: 'wb-paddle', d: `M ${roundToHundredths(px)} ${roundToHundredths(py + 1.5)} L ${roundToHundredths(px + pw)} ${roundToHundredths(py + 1.5)} L ${roundToHundredths(px + pw - 0.8)} ${roundToHundredths(py + ph)} L ${roundToHundredths(px + 0.8)} ${roundToHundredths(py + ph)} Z` }),
+        svg('rect', { class: 'wb-paddle-top', x: roundToHundredths(px), y: roundToHundredths(py), width: roundToHundredths(pw), height: 3, rx: 0.5 }),
+        svg('rect', { x: roundToHundredths(px + pw / 2 - 1), y: roundToHundredths(py + 4.5), width: 2, height: 2, class: 'wb-sled' }),
+        svg('text', { x: roundToHundredths(px + pw / 2), y: roundToHundredths(py + 10.6), class: 'm26-talk-t', 'text-anchor': 'middle' }, slot === null ? '—' : 'TALK'));
       tile.append(pad);
       if (slot !== null) this.bindAll(pad, [slot]);
       kids.push(tile);
@@ -439,7 +439,7 @@ export class M2026View {
     const s = this.store;
     for (const t of this.talentEls) {
       const st = s.talentOf(t.gid);
-      const into = s.byDst.get(t.gid) ?? [];
+      const into = s.routesByDestination.get(t.gid) ?? [];
       const ifb = into.some(r => TALK_KINDS.has(r.kind) && r.gain > 0);
       const pgm = into.some(r => r.kind === 'pgm' && r.gain > 0);
       const lit = vuSegments(s.levels.get(t.gid) ?? 0, VU_N);

@@ -6,16 +6,16 @@
  * Why a separate file: the grid is one view of the matrix page (`main.ts`). Its pure viewport mathematics is in
  * `gridMath.ts`.
  */
-import { cellAt, fitRange, hitRoute, pan, visibleRange, zoomAt, type Rect, type Viewport } from './gridMath';
+import { cellAt, fitRange, hitRoute, pan, visibleRange, zoomAt, type Rectangle, type Viewport } from './gridMath';
 import type { Store } from './store';
 import { ROUTE_KINDS, type Route, type RouteKind } from './types';
-import { el, fmtF } from './dom';
+import { element, formatFacility } from './dom';
 
-/** The width of the left gutter and the height of the top gutter, in px. */
-const GUTTER_L = 96;
-const GUTTER_T = 84;
+/** The width of the left gutter and the height of the top gutter, in pixels. */
+const GUTTER_LEFT = 96;
+const GUTTER_TOP = 84;
 
-/** Gives the CSS colour of a route kind (a theme variable). */
+/** Gives the CSS (Cascading Style Sheets) colour of a route kind (a theme variable). */
 export function kindColor(kind: RouteKind): string {
   return `var(--rk-${kind})`;
 }
@@ -24,71 +24,71 @@ export function kindColor(kind: RouteKind): string {
 export class GridView {
   readonly root: HTMLElement;
   private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  private context: CanvasRenderingContext2D;
   private tip: HTMLElement;
-  private info: HTMLElement;
-  private vp: Viewport = { scale: 1, ox: GUTTER_L, oy: GUTTER_T };
-  private w = 0;
-  private h = 0;
-  private dpr = 1;
+  private information: HTMLElement;
+  private viewport: Viewport = { scale: 1, originLeft: GUTTER_LEFT, originTop: GUTTER_TOP };
+  private width = 0;
+  private height = 0;
+  private devicePixelRatio = 1;
   private pending = false;
-  private hover: { src: number; dst: number } | null = null;
+  private hover: { source: number; destination: number } | null = null;
   private colors: Record<string, string> = {};
   private fitted = false;
   /** The focused production (-1 = all). */
   facility = -1;
   selected: number | null = null;
-  onSelect: (gid: number) => void = () => {};
+  onSelect: (globalPortId: number) => void = () => {};
 
   /** Makes the canvas, its tool bar and its input bindings. */
   constructor(private store: Store) {
-    this.canvas = el('canvas', { class: 'grid-canvas', tabindex: '0', 'aria-label': 'Crosspoint matrix' });
-    this.ctx = this.canvas.getContext('2d')!;
-    this.tip = el('div', { class: 'grid-tip', hidden: '' });
-    this.info = el('span', { class: 'grid-info muted' });
-    const legend = el('div', { class: 'legend' },
-      ...ROUTE_KINDS.map(k => el('span', { class: 'lg' },
-        el('i', { style: `background:${kindColor(k)}` }), k)));
-    const btn = (label: string, title: string, fn: () => void) => {
-      const b = el('button', { class: 'btn sm', title }, label);
-      b.addEventListener('click', fn);
-      return b;
+    this.canvas = element('canvas', { class: 'grid-canvas', tabindex: '0', 'aria-label': 'Crosspoint matrix' });
+    this.context = this.canvas.getContext('2d')!;
+    this.tip = element('div', { class: 'grid-tip', hidden: '' });
+    this.information = element('span', { class: 'grid-info muted' });
+    const legend = element('div', { class: 'legend' },
+      ...ROUTE_KINDS.map(kind => element('span', { class: 'lg' },
+        element('i', { style: `background:${kindColor(kind)}` }), kind)));
+    const toolbarButton = (label: string, title: string, onClick: () => void) => {
+      const control = element('button', { class: 'btn sm', title }, label);
+      control.addEventListener('click', onClick);
+      return control;
     };
-    const toolbar = el('div', { class: 'grid-toolbar' },
-      btn('Fit', 'Fit selected facility (or whole matrix)', () => this.fit()),
-      btn('All', 'Show all 2048 × 2048', () => { this.fitAll(); }),
-      btn('+', 'Zoom in', () => this.zoomCenter(1.5)),
-      btn('−', 'Zoom out', () => this.zoomCenter(1 / 1.5)),
-      this.info);
-    const wrap = el('div', { class: 'grid-wrap' }, this.canvas, this.tip);
-    this.root = el('div', { class: 'grid-view' }, toolbar, wrap, legend);
+    const toolbar = element('div', { class: 'grid-toolbar' },
+      toolbarButton('Fit', 'Fit selected facility (or whole matrix)', () => this.fit()),
+      toolbarButton('All', 'Show all 2048 × 2048', () => { this.fitAll(); }),
+      toolbarButton('+', 'Zoom in', () => this.zoomCenter(1.5)),
+      toolbarButton('−', 'Zoom out', () => this.zoomCenter(1 / 1.5)),
+      this.information);
+    const wrap = element('div', { class: 'grid-wrap' }, this.canvas, this.tip);
+    this.root = element('div', { class: 'grid-view' }, toolbar, wrap, legend);
     this.bind(wrap);
     new ResizeObserver(() => this.resize(wrap)).observe(wrap);
     matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { this.readColors(); this.draw(); });
   }
 
-  private get n() { return this.store.portCount || 2048; }
-  private get plot(): Rect { return { x: GUTTER_L, y: GUTTER_T, w: this.w - GUTTER_L - 4, h: this.h - GUTTER_T - 4 }; }
+  private get portCount() { return this.store.portCount || 2048; }
+  private get plot(): Rectangle { return { left: GUTTER_LEFT, top: GUTTER_TOP, width: this.width - GUTTER_LEFT - 4, height: this.height - GUTTER_TOP - 4 }; }
 
   /** Reads the route colours from the theme. */
   private readColors() {
-    const cs = getComputedStyle(this.root);
-    const get = (n: string) => cs.getPropertyValue(n).trim() || '#888';
-    for (const k of ROUTE_KINDS) this.colors[k] = get(`--rk-${k}`);
-    for (const n of ['--grid-bg', '--grid-area', '--grid-fac', '--grid-line', '--grid-sel', '--grid-hover',
-      '--text', '--muted', '--accent']) this.colors[n] = get(n);
+    const style = getComputedStyle(this.root);
+    const get = (name: string) => style.getPropertyValue(name).trim() || '#888';
+    for (const kind of ROUTE_KINDS) this.colors[kind] = get(`--rk-${kind}`);
+    for (const name of ['--grid-bg', '--grid-area', '--grid-fac', '--grid-line', '--grid-sel', '--grid-hover',
+      '--text', '--muted', '--accent']) this.colors[name] = get(name);
   }
 
   /** Sizes the canvas to its box (device pixels). */
   private resize(wrap: HTMLElement) {
-    const r = wrap.getBoundingClientRect();
-    if (r.width < 10 || r.height < 10) return;
-    this.dpr = window.devicePixelRatio || 1;
-    this.w = r.width; this.h = r.height;
-    this.canvas.width = Math.round(r.width * this.dpr);
-    this.canvas.height = Math.round(r.height * this.dpr);
-    this.canvas.style.width = `${r.width}px`;
-    this.canvas.style.height = `${r.height}px`;
+    const bounds = wrap.getBoundingClientRect();
+    if (bounds.width < 10 || bounds.height < 10) return;
+    this.devicePixelRatio = window.devicePixelRatio || 1;
+    this.width = bounds.width; this.height = bounds.height;
+    this.canvas.width = Math.round(bounds.width * this.devicePixelRatio);
+    this.canvas.height = Math.round(bounds.height * this.devicePixelRatio);
+    this.canvas.style.width = `${bounds.width}px`;
+    this.canvas.style.height = `${bounds.height}px`;
     if (!this.fitted && this.store.ports.length) this.fit();
     this.readColors();
     this.drawNow();
@@ -96,123 +96,123 @@ export class GridView {
 
   /** Gives the view that fits the focused production, or the whole matrix. */
   private fitView(): Viewport {
-    const s = this.store.slice;
-    return this.facility >= 0 ? fitRange(this.plot, this.facility * s + 1, (this.facility + 1) * s)
-      : fitRange(this.plot, 1, this.n);
+    const slice = this.store.slice;
+    return this.facility >= 0 ? fitRange(this.plot, this.facility * slice + 1, (this.facility + 1) * slice)
+      : fitRange(this.plot, 1, this.portCount);
   }
 
   /** Fits the view to the focused production. */
   fit() {
-    if (!this.w) return;
+    if (!this.width) return;
     if (this.store.ports.length) this.fitted = true;
-    this.vp = this.fitView();
+    this.viewport = this.fitView();
     this.draw();
   }
 
   /** Fits the view to the whole matrix. */
   fitAll() {
-    this.vp = fitRange(this.plot, 1, this.n);
+    this.viewport = fitRange(this.plot, 1, this.portCount);
     this.draw();
   }
 
   /** Zooms about the centre of the plot. */
-  private zoomCenter(f: number) {
-    const p = this.plot;
-    this.vp = zoomAt(this.vp, p.x + p.w / 2, p.y + p.h / 2, f);
+  private zoomCenter(factor: number) {
+    const plot = this.plot;
+    this.viewport = zoomAt(this.viewport, plot.left + plot.width / 2, plot.top + plot.height / 2, factor);
     this.draw();
   }
 
-  /** Focuses production f (-1 = all). */
-  setFacility(f: number) {
-    this.facility = f;
+  /** Focuses production `facilityIndex` (-1 = all). */
+  setFacility(facilityIndex: number) {
+    this.facility = facilityIndex;
     this.fit();
   }
 
   /** Marks the selected station. */
-  setSelected(gid: number | null) {
-    this.selected = gid;
+  setSelected(globalPortId: number | null) {
+    this.selected = globalPortId;
     this.draw();
   }
 
   /** Binds the pointer, wheel, touch and keyboard input. */
   private bind(wrap: HTMLElement) {
-    const c = this.canvas;
-    c.addEventListener('wheel', e => {
-      e.preventDefault();
-      const r = c.getBoundingClientRect();
-      this.vp = zoomAt(this.vp, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015));
+    const canvas = this.canvas;
+    canvas.addEventListener('wheel', wheelEvent => {
+      wheelEvent.preventDefault();
+      const bounds = canvas.getBoundingClientRect();
+      this.viewport = zoomAt(this.viewport, wheelEvent.clientX - bounds.left, wheelEvent.clientY - bounds.top, Math.exp(-wheelEvent.deltaY * 0.0015));
       this.draw();
-      this.updateHover(e.clientX - r.left, e.clientY - r.top);
+      this.updateHover(wheelEvent.clientX - bounds.left, wheelEvent.clientY - bounds.top);
     }, { passive: false });
-    let drag: { x: number; y: number; moved: boolean; id: number } | null = null;
-    c.addEventListener('pointerdown', e => {
-      if (e.button !== 0) return;
-      drag = { x: e.clientX, y: e.clientY, moved: false, id: e.pointerId };
-      c.setPointerCapture(e.pointerId);
+    let drag: { pointerLeft: number; pointerTop: number; moved: boolean; id: number } | null = null;
+    canvas.addEventListener('pointerdown', pointerEvent => {
+      if (pointerEvent.button !== 0) return;
+      drag = { pointerLeft: pointerEvent.clientX, pointerTop: pointerEvent.clientY, moved: false, id: pointerEvent.pointerId };
+      canvas.setPointerCapture(pointerEvent.pointerId);
     });
-    c.addEventListener('pointermove', e => {
-      const r = c.getBoundingClientRect();
+    canvas.addEventListener('pointermove', pointerEvent => {
+      const bounds = canvas.getBoundingClientRect();
       if (drag) {
-        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-        if (drag.moved || Math.abs(dx) + Math.abs(dy) > 3) {
+        const horizontalDelta = pointerEvent.clientX - drag.pointerLeft, verticalDelta = pointerEvent.clientY - drag.pointerTop;
+        if (drag.moved || Math.abs(horizontalDelta) + Math.abs(verticalDelta) > 3) {
           drag.moved = true;
-          this.vp = pan(this.vp, dx, dy);
-          drag.x = e.clientX; drag.y = e.clientY;
-          c.classList.add('panning');
+          this.viewport = pan(this.viewport, horizontalDelta, verticalDelta);
+          drag.pointerLeft = pointerEvent.clientX; drag.pointerTop = pointerEvent.clientY;
+          canvas.classList.add('panning');
           this.tip.hidden = true;
           this.draw();
           return;
         }
       }
-      this.updateHover(e.clientX - r.left, e.clientY - r.top);
+      this.updateHover(pointerEvent.clientX - bounds.left, pointerEvent.clientY - bounds.top);
     });
-    c.addEventListener('pointerup', e => {
+    canvas.addEventListener('pointerup', pointerEvent => {
       if (!drag) return;
       const wasDrag = drag.moved;
       drag = null;
-      c.classList.remove('panning');
+      canvas.classList.remove('panning');
       if (wasDrag) return;
-      const r = c.getBoundingClientRect();
-      const x = e.clientX - r.left, y = e.clientY - r.top;
-      const hit = hitRoute(this.vp, x, y, this.n, this.store.routeIndex);
-      const cell = hit ? { src: hit.src } : cellAt(this.vp, x, y, this.n);
-      if (cell) this.onSelect(cell.src);
+      const bounds = canvas.getBoundingClientRect();
+      const pointerLeft = pointerEvent.clientX - bounds.left, pointerTop = pointerEvent.clientY - bounds.top;
+      const hit = hitRoute(this.viewport, pointerLeft, pointerTop, this.portCount, this.store.routeIndex);
+      const cell = hit ? { source: hit.source } : cellAt(this.viewport, pointerLeft, pointerTop, this.portCount);
+      if (cell) this.onSelect(cell.source);
     });
-    c.addEventListener('pointerleave', () => { this.hover = null; this.tip.hidden = true; this.draw(); });
-    c.addEventListener('keydown', e => {
+    canvas.addEventListener('pointerleave', () => { this.hover = null; this.tip.hidden = true; this.draw(); });
+    canvas.addEventListener('keydown', keyEvent => {
       const step = 40;
       const moves: Record<string, [number, number]> = {
         ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
-      if (moves[e.key]) { this.vp = pan(this.vp, ...moves[e.key]); this.draw(); e.preventDefault(); }
-      else if (e.key === '+' || e.key === '=') this.zoomCenter(1.25);
-      else if (e.key === '-') this.zoomCenter(0.8);
-      else if (e.key === 'f') this.fit();
+      if (moves[keyEvent.key]) { this.viewport = pan(this.viewport, ...moves[keyEvent.key]); this.draw(); keyEvent.preventDefault(); }
+      else if (keyEvent.key === '+' || keyEvent.key === '=') this.zoomCenter(1.25);
+      else if (keyEvent.key === '-') this.zoomCenter(0.8);
+      else if (keyEvent.key === 'f') this.fit();
     });
     void wrap;
   }
 
   /** Finds the route or cell under the pointer and shows its tooltip. */
-  private updateHover(x: number, y: number) {
-    const hit = hitRoute(this.vp, x, y, this.n, this.store.routeIndex);
-    const cell = cellAt(this.vp, x, y, this.n);
-    this.hover = hit ? { src: hit.src, dst: hit.dst } : cell;
+  private updateHover(pointerLeft: number, pointerTop: number) {
+    const hit = hitRoute(this.viewport, pointerLeft, pointerTop, this.portCount, this.store.routeIndex);
+    const cell = cellAt(this.viewport, pointerLeft, pointerTop, this.portCount);
+    this.hover = hit ? { source: hit.source, destination: hit.destination } : cell;
     if (!this.hover) { this.tip.hidden = true; this.draw(); return; }
-    const s = this.store;
-    const { src, dst } = this.hover;
+    const store = this.store;
+    const { source, destination } = this.hover;
     this.tip.replaceChildren();
-    this.tip.append(el('div', { class: 'tip-head' }, `${s.portName(src)} → ${s.portName(dst)}`));
+    this.tip.append(element('div', { class: 'tip-head' }, `${store.portName(source)} → ${store.portName(destination)}`));
     if (hit) {
-      this.tip.append(el('div', {},
-        el('i', { class: 'sw', style: `background:${kindColor(hit.kind)}` }), ` ${hit.kind}`,
-        el('span', { class: 'muted' }, `  gain ${hit.gain}`)));
-      this.tip.append(el('div', { class: 'muted' }, `via ${hit.via}`));
+      this.tip.append(element('div', {},
+        element('i', { class: 'sw', style: `background:${kindColor(hit.kind)}` }), ` ${hit.kind}`,
+        element('span', { class: 'muted' }, `  gain ${hit.gain}`)));
+      this.tip.append(element('div', { class: 'muted' }, `via ${hit.via}`));
     } else {
-      this.tip.append(el('div', { class: 'muted' }, 'no route'));
+      this.tip.append(element('div', { class: 'muted' }, 'no route'));
     }
     this.tip.hidden = false;
-    const tw = this.tip.offsetWidth, th = this.tip.offsetHeight;
-    this.tip.style.left = `${Math.min(x + 14, this.w - tw - 4)}px`;
-    this.tip.style.top = `${y + 16 + th > this.h ? y - th - 8 : y + 16}px`;
+    const tipWidth = this.tip.offsetWidth, tipHeight = this.tip.offsetHeight;
+    this.tip.style.left = `${Math.min(pointerLeft + 14, this.width - tipWidth - 4)}px`;
+    this.tip.style.top = `${pointerTop + 16 + tipHeight > this.height ? pointerTop - tipHeight - 8 : pointerTop + 16}px`;
     this.draw();
   }
 
@@ -225,200 +225,200 @@ export class GridView {
 
   /** Draws the grid now. */
   drawNow() {
-    const { ctx, vp, w, h, colors: C } = this;
-    if (!w) return;
-    if (!this.fitted && this.store.ports.length) { this.fitted = true; this.vp = this.fitView(); }
-    const n = this.n, slice = this.store.slice, s = vp.scale;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = C['--grid-bg'];
-    ctx.fillRect(0, 0, w, h);
-    const p = this.plot;
-    ctx.save();
-    ctx.beginPath(); ctx.rect(p.x, p.y, p.w, p.h); ctx.clip();
+    const { context, viewport, width, height, colors: palette } = this;
+    if (!width) return;
+    if (!this.fitted && this.store.ports.length) { this.fitted = true; this.viewport = this.fitView(); }
+    const portCount = this.portCount, slice = this.store.slice, scale = viewport.scale;
+    context.setTransform(this.devicePixelRatio, 0, 0, this.devicePixelRatio, 0, 0);
+    context.fillStyle = palette['--grid-bg'];
+    context.fillRect(0, 0, width, height);
+    const plot = this.plot;
+    context.save();
+    context.beginPath(); context.rect(plot.left, plot.top, plot.width, plot.height); context.clip();
     // Matrix area.
-    ctx.fillStyle = C['--grid-area'];
-    ctx.fillRect(vp.ox, vp.oy, n * s, n * s);
-    const [x0, x1] = visibleRange(vp, p, n, 'x');
-    const [y0, y1] = visibleRange(vp, p, n, 'y');
+    context.fillStyle = palette['--grid-area'];
+    context.fillRect(viewport.originLeft, viewport.originTop, portCount * scale, portCount * scale);
+    const [firstColumn, lastColumn] = visibleRange(viewport, plot, portCount, 'x');
+    const [firstRow, lastRow] = visibleRange(viewport, plot, portCount, 'y');
     // Fine port lines when zoomed in.
-    if (s >= 6) {
-      ctx.strokeStyle = C['--grid-line']; ctx.lineWidth = 1; ctx.beginPath();
-      for (let i = x0 - 1; i <= x1; i++) { const x = Math.round(vp.ox + i * s) + 0.5; ctx.moveTo(x, vp.oy + (y0 - 1) * s); ctx.lineTo(x, vp.oy + y1 * s); }
-      for (let i = y0 - 1; i <= y1; i++) { const y = Math.round(vp.oy + i * s) + 0.5; ctx.moveTo(vp.ox + (x0 - 1) * s, y); ctx.lineTo(vp.ox + x1 * s, y); }
-      ctx.stroke();
+    if (scale >= 6) {
+      context.strokeStyle = palette['--grid-line']; context.lineWidth = 1; context.beginPath();
+      for (let line = firstColumn - 1; line <= lastColumn; line++) { const left = Math.round(viewport.originLeft + line * scale) + 0.5; context.moveTo(left, viewport.originTop + (firstRow - 1) * scale); context.lineTo(left, viewport.originTop + lastRow * scale); }
+      for (let line = firstRow - 1; line <= lastRow; line++) { const top = Math.round(viewport.originTop + line * scale) + 0.5; context.moveTo(viewport.originLeft + (firstColumn - 1) * scale, top); context.lineTo(viewport.originLeft + lastColumn * scale, top); }
+      context.stroke();
     }
-    // Section boundaries in the productions (panels | IFB | remotes | util) when a production is large.
-    if (s * slice > 260 && this.store.profile) {
-      const cuts: number[] = []; let acc = 0;
-      for (const sec of this.store.profile.sections) { acc += sec.count; if (acc < slice) cuts.push(acc); }
-      ctx.strokeStyle = C['--grid-line']; ctx.setLineDash([3, 3]); ctx.beginPath();
-      for (let f = Math.floor((x0 - 1) / slice); f <= Math.floor((x1 - 1) / slice); f++)
-        for (const c of cuts) { const x = Math.round(vp.ox + (f * slice + c) * s) + 0.5; ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + p.h); }
-      for (let f = Math.floor((y0 - 1) / slice); f <= Math.floor((y1 - 1) / slice); f++)
-        for (const c of cuts) { const y = Math.round(vp.oy + (f * slice + c) * s) + 0.5; ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); }
-      ctx.stroke(); ctx.setLineDash([]);
+    // Section boundaries in the productions (panels | IFB (Interruptible Foldback) | remotes | utility) when a production is large.
+    if (scale * slice > 260 && this.store.profile) {
+      const cuts: number[] = []; let boundary = 0;
+      for (const section of this.store.profile.sections) { boundary += section.count; if (boundary < slice) cuts.push(boundary); }
+      context.strokeStyle = palette['--grid-line']; context.setLineDash([3, 3]); context.beginPath();
+      for (let facilityIndex = Math.floor((firstColumn - 1) / slice); facilityIndex <= Math.floor((lastColumn - 1) / slice); facilityIndex++)
+        for (const cut of cuts) { const left = Math.round(viewport.originLeft + (facilityIndex * slice + cut) * scale) + 0.5; context.moveTo(left, plot.top); context.lineTo(left, plot.top + plot.height); }
+      for (let facilityIndex = Math.floor((firstRow - 1) / slice); facilityIndex <= Math.floor((lastRow - 1) / slice); facilityIndex++)
+        for (const cut of cuts) { const top = Math.round(viewport.originTop + (facilityIndex * slice + cut) * scale) + 0.5; context.moveTo(plot.left, top); context.lineTo(plot.left + plot.width, top); }
+      context.stroke(); context.setLineDash([]);
     }
     // Production boundaries.
-    ctx.strokeStyle = C['--grid-fac']; ctx.lineWidth = 1; ctx.beginPath();
-    for (let f = 0; f <= n / slice; f++) {
-      const x = Math.round(vp.ox + f * slice * s) + 0.5, y = Math.round(vp.oy + f * slice * s) + 0.5;
-      ctx.moveTo(x, vp.oy); ctx.lineTo(x, vp.oy + n * s);
-      ctx.moveTo(vp.ox, y); ctx.lineTo(vp.ox + n * s, y);
+    context.strokeStyle = palette['--grid-fac']; context.lineWidth = 1; context.beginPath();
+    for (let facilityIndex = 0; facilityIndex <= portCount / slice; facilityIndex++) {
+      const left = Math.round(viewport.originLeft + facilityIndex * slice * scale) + 0.5, top = Math.round(viewport.originTop + facilityIndex * slice * scale) + 0.5;
+      context.moveTo(left, viewport.originTop); context.lineTo(left, viewport.originTop + portCount * scale);
+      context.moveTo(viewport.originLeft, top); context.lineTo(viewport.originLeft + portCount * scale, top);
     }
-    ctx.stroke();
+    context.stroke();
     // Focused production block.
     if (this.facility >= 0) {
-      ctx.strokeStyle = C['--accent']; ctx.lineWidth = 1.5;
-      const a = this.facility * slice * s;
-      ctx.strokeRect(vp.ox + a, vp.oy + a, slice * s, slice * s);
+      context.strokeStyle = palette['--accent']; context.lineWidth = 1.5;
+      const offset = this.facility * slice * scale;
+      context.strokeRect(viewport.originLeft + offset, viewport.originTop + offset, slice * scale, slice * scale);
     }
     // Selected station: row + column.
-    const band = (gid: number, color: string) => {
-      const k = Math.max(s, 2), off = (k - s) / 2;
-      ctx.fillStyle = color;
-      ctx.fillRect(vp.ox, vp.oy + (gid - 1) * s - off, n * s, k);
-      ctx.fillRect(vp.ox + (gid - 1) * s - off, vp.oy, k, n * s);
+    const band = (globalPortId: number, color: string) => {
+      const thickness = Math.max(scale, 2), off = (thickness - scale) / 2;
+      context.fillStyle = color;
+      context.fillRect(viewport.originLeft, viewport.originTop + (globalPortId - 1) * scale - off, portCount * scale, thickness);
+      context.fillRect(viewport.originLeft + (globalPortId - 1) * scale - off, viewport.originTop, thickness, portCount * scale);
     };
-    if (this.selected) band(this.selected, C['--grid-sel']);
+    if (this.selected) band(this.selected, palette['--grid-sel']);
     if (this.hover) {
-      ctx.fillStyle = C['--grid-hover'];
-      const k = Math.max(s, 1);
-      ctx.fillRect(vp.ox, vp.oy + (this.hover.src - 1) * s, n * s, k);
-      ctx.fillRect(vp.ox + (this.hover.dst - 1) * s, vp.oy, k, n * s);
+      context.fillStyle = palette['--grid-hover'];
+      const thickness = Math.max(scale, 1);
+      context.fillRect(viewport.originLeft, viewport.originTop + (this.hover.source - 1) * scale, portCount * scale, thickness);
+      context.fillRect(viewport.originLeft + (this.hover.destination - 1) * scale, viewport.originTop, thickness, portCount * scale);
     }
     // Routes, in batches by kind.
-    const size = Math.max(s * (s >= 6 ? 0.76 : 1), 2.2);
-    const off = (s - size) / 2;
+    const size = Math.max(scale * (scale >= 6 ? 0.76 : 1), 2.2);
+    const off = (scale - size) / 2;
     const groups = new Map<string, Route[]>();
-    for (const r of this.store.routes) {
-      if (r.dst < x0 || r.dst > x1 || r.src < y0 || r.src > y1) continue;
-      let g = groups.get(r.kind); if (!g) groups.set(r.kind, g = []); g.push(r);
+    for (const route of this.store.routes) {
+      if (route.destination < firstColumn || route.destination > lastColumn || route.source < firstRow || route.source > lastRow) continue;
+      let members = groups.get(route.kind); if (!members) groups.set(route.kind, members = []); members.push(route);
     }
     for (const kind of ROUTE_KINDS) {
-      const g = groups.get(kind);
-      if (!g) continue;
-      ctx.fillStyle = ctx.strokeStyle = C[kind];
-      for (const r of g) {
-        const x = vp.ox + (r.dst - 1) * s + off, y = vp.oy + (r.src - 1) * s + off;
-        if (r.gain <= 0) {             // Muted (listen/mute while talking): hollow.
-          ctx.globalAlpha = 0.9; ctx.lineWidth = 1;
-          ctx.strokeRect(x + 0.5, y + 0.5, Math.max(size - 1, 1.5), Math.max(size - 1, 1.5));
+      const members = groups.get(kind);
+      if (!members) continue;
+      context.fillStyle = context.strokeStyle = palette[kind];
+      for (const route of members) {
+        const left = viewport.originLeft + (route.destination - 1) * scale + off, top = viewport.originTop + (route.source - 1) * scale + off;
+        if (route.gain <= 0) {             // Muted (listen/mute while talking): hollow.
+          context.globalAlpha = 0.9; context.lineWidth = 1;
+          context.strokeRect(left + 0.5, top + 0.5, Math.max(size - 1, 1.5), Math.max(size - 1, 1.5));
         } else {
-          ctx.globalAlpha = r.gain >= 1 ? 1 : 0.35 + 0.6 * r.gain;
-          ctx.fillRect(x, y, size, size);
+          context.globalAlpha = route.gain >= 1 ? 1 : 0.35 + 0.6 * route.gain;
+          context.fillRect(left, top, size, size);
         }
       }
     }
-    ctx.globalAlpha = 1;
-    ctx.restore();
-    this.drawGutters(x0, x1, y0, y1);
-    this.info.textContent = `${Math.round(s * 100) / 100} px/port · ${x1 - x0 + 1}×${y1 - y0 + 1} visible`;
+    context.globalAlpha = 1;
+    context.restore();
+    this.drawGutters(firstColumn, lastColumn, firstRow, lastRow);
+    this.information.textContent = `${Math.round(scale * 100) / 100} px/port · ${lastColumn - firstColumn + 1}×${lastRow - firstRow + 1} visible`;
   }
 
   /** Gives the connections of the selected station: the ports it feeds (by destination) and the ports that feed it. */
-  private connections(): { out: Map<number, string>; inn: Map<number, string> } {
-    const out = new Map<number, string>(), inn = new Map<number, string>();
-    const sel = this.selected;
-    if (sel) {
-      for (const r of this.store.routes) {
-        if (r.gain <= 0) continue;
-        if (r.src === sel && !out.has(r.dst)) out.set(r.dst, r.kind);
-        if (r.dst === sel && !inn.has(r.src)) inn.set(r.src, r.kind);
+  private connections(): { out: Map<number, string>; incoming: Map<number, string> } {
+    const out = new Map<number, string>(), incoming = new Map<number, string>();
+    const selected = this.selected;
+    if (selected) {
+      for (const route of this.store.routes) {
+        if (route.gain <= 0) continue;
+        if (route.source === selected && !out.has(route.destination)) out.set(route.destination, route.kind);
+        if (route.destination === selected && !incoming.has(route.source)) incoming.set(route.source, route.kind);
       }
     }
-    return { out, inn };
+    return { out, incoming };
   }
 
   /** Gives the label of a port for the gutters. */
-  private portText(g: number): string {
-    const port = this.store.port(g);
+  private portText(globalPortId: number): string {
+    const port = this.store.port(globalPortId);
     if (!port) return '';
-    const mn = port.mnemonic.trim();
-    return `${port.label.split(' ').slice(1).join(' ')}${mn ? ' ' + mn : ''}`;
+    const mnemonic = port.mnemonic.trim();
+    return `${port.label.split(' ').slice(1).join(' ')}${mnemonic ? ' ' + mnemonic : ''}`;
   }
 
   /** Draws the gutters: production labels, port labels or sash ticks. */
-  private drawGutters(x0: number, x1: number, y0: number, y1: number) {
-    const { ctx, vp, colors: C } = this;
-    const slice = this.store.slice, s = vp.scale, p = this.plot;
+  private drawGutters(firstColumn: number, lastColumn: number, firstRow: number, lastRow: number) {
+    const { context, viewport, colors: palette } = this;
+    const slice = this.store.slice, scale = viewport.scale, plot = this.plot;
     const mono = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    const { out, inn } = this.connections();
-    const sel = this.selected, hov = this.hover;
-    const labelColor = (g: number, link: Map<number, string>, hovered: boolean) =>
-      g === sel ? C['--accent'] : link.has(g) ? C[link.get(g)!] : hovered ? C['--text'] : C['--muted'];
-    ctx.font = `10px ${mono}`;
-    ctx.textBaseline = 'middle';
+    const { out, incoming } = this.connections();
+    const selected = this.selected, hovered = this.hover;
+    const labelColor = (globalPortId: number, link: Map<number, string>, isHovered: boolean) =>
+      globalPortId === selected ? palette['--accent'] : link.has(globalPortId) ? palette[link.get(globalPortId)!] : isHovered ? palette['--text'] : palette['--muted'];
+    context.font = `10px ${mono}`;
+    context.textBaseline = 'middle';
     // ---- Top gutter: production labels, destination labels or sash ticks -------------------------
-    const fs = slice * s;
-    const every = fs >= 30 ? 1 : fs >= 14 ? 2 : fs >= 7 ? 4 : 8;
-    ctx.save();
-    ctx.beginPath(); ctx.rect(p.x, 0, p.w, GUTTER_T); ctx.clip();
-    ctx.textAlign = 'left';
-    for (let f = Math.floor((x0 - 1) / slice); f <= Math.floor((x1 - 1) / slice); f++) {
-      if (f % every) continue;
-      const x = vp.ox + f * fs;
-      ctx.fillStyle = f === this.facility ? C['--accent'] : C['--muted'];
-      ctx.fillText(fmtF(f), Math.max(x + 2, p.x + 2), 8);
+    const facilitySize = slice * scale;
+    const every = facilitySize >= 30 ? 1 : facilitySize >= 14 ? 2 : facilitySize >= 7 ? 4 : 8;
+    context.save();
+    context.beginPath(); context.rect(plot.left, 0, plot.width, GUTTER_TOP); context.clip();
+    context.textAlign = 'left';
+    for (let facilityIndex = Math.floor((firstColumn - 1) / slice); facilityIndex <= Math.floor((lastColumn - 1) / slice); facilityIndex++) {
+      if (facilityIndex % every) continue;
+      const left = viewport.originLeft + facilityIndex * facilitySize;
+      context.fillStyle = facilityIndex === this.facility ? palette['--accent'] : palette['--muted'];
+      context.fillText(formatFacility(facilityIndex), Math.max(left + 2, plot.left + 2), 8);
     }
-    if (s >= 9) {                       // Rotated destination labels (one for each column).
-      ctx.font = `${Math.min(10, Math.floor(s))}px ${mono}`;
-      ctx.textAlign = 'left';            // Rotated -90°: the text goes up from the matrix edge.
-      for (let g = x0; g <= x1; g++) {
-        const txt = this.portText(g);
-        if (!txt) continue;
-        ctx.save();
-        ctx.translate(vp.ox + (g - 0.5) * s, GUTTER_T - 3);
-        ctx.rotate(-Math.PI / 2);
-        ctx.fillStyle = labelColor(g, out, hov?.dst === g);
-        ctx.font = `${g === sel || out.has(g) ? 'bold ' : ''}${Math.min(10, Math.floor(s))}px ${mono}`;
-        ctx.fillText(txt, 0, 0);
-        ctx.restore();
+    if (scale >= 9) {                       // Rotated destination labels (one for each column).
+      context.font = `${Math.min(10, Math.floor(scale))}px ${mono}`;
+      context.textAlign = 'left';            // Rotated -90°: the text goes up from the matrix edge.
+      for (let globalPortId = firstColumn; globalPortId <= lastColumn; globalPortId++) {
+        const text = this.portText(globalPortId);
+        if (!text) continue;
+        context.save();
+        context.translate(viewport.originLeft + (globalPortId - 0.5) * scale, GUTTER_TOP - 3);
+        context.rotate(-Math.PI / 2);
+        context.fillStyle = labelColor(globalPortId, out, hovered?.destination === globalPortId);
+        context.font = `${globalPortId === selected || out.has(globalPortId) ? 'bold ' : ''}${Math.min(10, Math.floor(scale))}px ${mono}`;
+        context.fillText(text, 0, 0);
+        context.restore();
       }
     } else {                            // Zoomed out: sash ticks where the selected station connects.
-      for (const [g, kind] of out) {
-        if (g < x0 || g > x1) continue;
-        ctx.fillStyle = C[kind];
-        ctx.fillRect(vp.ox + (g - 1) * s + s / 2 - 1.5, GUTTER_T - 14, 3, 12);
+      for (const [globalPortId, kind] of out) {
+        if (globalPortId < firstColumn || globalPortId > lastColumn) continue;
+        context.fillStyle = palette[kind];
+        context.fillRect(viewport.originLeft + (globalPortId - 1) * scale + scale / 2 - 1.5, GUTTER_TOP - 14, 3, 12);
       }
-      if (sel && sel >= x0 && sel <= x1) {
-        ctx.fillStyle = C['--accent'];
-        ctx.fillRect(vp.ox + (sel - 1) * s + s / 2 - 1.5, GUTTER_T - 20, 3, 18);
+      if (selected && selected >= firstColumn && selected <= lastColumn) {
+        context.fillStyle = palette['--accent'];
+        context.fillRect(viewport.originLeft + (selected - 1) * scale + scale / 2 - 1.5, GUTTER_TOP - 20, 3, 18);
       }
     }
-    ctx.restore();
+    context.restore();
     // ---- Left gutter: production labels, source labels or sash ticks -----------------------------
-    ctx.save();
-    ctx.beginPath(); ctx.rect(0, p.y, GUTTER_L, p.h); ctx.clip();
-    ctx.textAlign = 'left';
-    for (let f = Math.floor((y0 - 1) / slice); f <= Math.floor((y1 - 1) / slice); f++) {
-      if (f % every || s >= 9) continue;
-      const y = vp.oy + f * fs;
-      ctx.fillStyle = f === this.facility ? C['--accent'] : C['--muted'];
-      ctx.fillText(fmtF(f), 3, Math.max(y + 7, p.y + 7));
+    context.save();
+    context.beginPath(); context.rect(0, plot.top, GUTTER_LEFT, plot.height); context.clip();
+    context.textAlign = 'left';
+    for (let facilityIndex = Math.floor((firstRow - 1) / slice); facilityIndex <= Math.floor((lastRow - 1) / slice); facilityIndex++) {
+      if (facilityIndex % every || scale >= 9) continue;
+      const top = viewport.originTop + facilityIndex * facilitySize;
+      context.fillStyle = facilityIndex === this.facility ? palette['--accent'] : palette['--muted'];
+      context.fillText(formatFacility(facilityIndex), 3, Math.max(top + 7, plot.top + 7));
     }
-    if (s >= 9) {
-      for (let g = y0; g <= y1; g++) {
-        const txt = this.portText(g);
-        if (!txt) continue;
-        ctx.fillStyle = labelColor(g, inn, hov?.src === g);
-        ctx.font = `${g === sel || inn.has(g) ? 'bold ' : ''}${Math.min(10, Math.floor(s))}px ${mono}`;
-        ctx.fillText(txt, 2, vp.oy + (g - 0.5) * s);
+    if (scale >= 9) {
+      for (let globalPortId = firstRow; globalPortId <= lastRow; globalPortId++) {
+        const text = this.portText(globalPortId);
+        if (!text) continue;
+        context.fillStyle = labelColor(globalPortId, incoming, hovered?.source === globalPortId);
+        context.font = `${globalPortId === selected || incoming.has(globalPortId) ? 'bold ' : ''}${Math.min(10, Math.floor(scale))}px ${mono}`;
+        context.fillText(text, 2, viewport.originTop + (globalPortId - 0.5) * scale);
       }
     } else {
-      for (const [g, kind] of inn) {
-        if (g < y0 || g > y1) continue;
-        ctx.fillStyle = C[kind];
-        ctx.fillRect(GUTTER_L - 14, vp.oy + (g - 1) * s + s / 2 - 1.5, 12, 3);
+      for (const [globalPortId, kind] of incoming) {
+        if (globalPortId < firstRow || globalPortId > lastRow) continue;
+        context.fillStyle = palette[kind];
+        context.fillRect(GUTTER_LEFT - 14, viewport.originTop + (globalPortId - 1) * scale + scale / 2 - 1.5, 12, 3);
       }
-      if (sel && sel >= y0 && sel <= y1) {
-        ctx.fillStyle = C['--accent'];
-        ctx.fillRect(GUTTER_L - 20, vp.oy + (sel - 1) * s + s / 2 - 1.5, 18, 3);
+      if (selected && selected >= firstRow && selected <= lastRow) {
+        context.fillStyle = palette['--accent'];
+        context.fillRect(GUTTER_LEFT - 20, viewport.originTop + (selected - 1) * scale + scale / 2 - 1.5, 18, 3);
       }
     }
-    ctx.restore();
-    ctx.fillStyle = C['--muted'];
-    ctx.font = `10px ${mono}`;
-    ctx.textAlign = 'left';
-    ctx.fillText('src↓ dst→', 2, 8);
+    context.restore();
+    context.fillStyle = palette['--muted'];
+    context.font = `10px ${mono}`;
+    context.textAlign = 'left';
+    context.fillText('src↓ dst→', 2, 8);
   }
 }

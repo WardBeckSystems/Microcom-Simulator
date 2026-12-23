@@ -9,7 +9,7 @@
  *
  * Why a separate file: the faceplate drawing is one job. `view.ts` builds the panel with it.
  */
-import { defs, keyMode, micBlock, r2, RACK_W, rackEars, svg, U } from '../matrix/panelSvg';
+import { definitions, keyMode, microphoneBlock, roundToHundredths, RACK_WIDTH, rackEars, svg, RACK_UNIT } from '../matrix/panelSvg';
 import type { Station, StationKey } from '../matrix/types';
 import { keyLegend, ledChars, type KeyLegend } from './labels';
 
@@ -47,7 +47,7 @@ export function m2026Keys(st: Station): StationKey[] {
 /** Gives the layout of the faceplate (pure geometry): 4 U for a station, 5 U for a producer (with a talent strip). */
 export function layoutM2026(st: Station, producer: boolean): M26Layout {
   const units = producer ? 5 : 4;
-  const H = units * U;
+  const H = units * RACK_UNIT;
   const off = producer ? 46 : 0;
   const pitch = (KX1 - KX0) / PER_ROW;
   const kw = pitch - 1.6;
@@ -102,14 +102,14 @@ let clipSeq = 0;
 export function ledLine(text: string, x: number, y: number, w: number, fs: number, cls: string, scroll: boolean, anchor: 'start' | 'middle' | 'end' = 'middle'): SVGElement {
   if (!scroll) {
     const ax = anchor === 'middle' ? x + w / 2 : anchor === 'end' ? x + w : x;
-    return svg('text', { x: r2(ax), y: r2(y), class: cls, 'font-size': fs, 'text-anchor': anchor }, text);
+    return svg('text', { x: roundToHundredths(ax), y: roundToHundredths(y), class: cls, 'font-size': fs, 'text-anchor': anchor }, text);
   }
   const id = `m26c${++clipSeq}`;
   const tw = Array.from(text).length * fs * 0.6;
   const g = svg('g', { 'clip-path': `url(#${id})` },
-    svg('clipPath', { id }, svg('rect', { x: r2(x), y: r2(y - fs), width: r2(w), height: r2(fs * 1.4) })));
-  const t = svg('text', { x: r2(x), y: r2(y), class: `${cls} m26-mq`, 'font-size': fs, 'text-anchor': 'start',
-    style: `--dx:${r2(-(tw - w + 0.6))}px;--dur:${r2(Math.max(3, tw / 4))}s` }, text);
+    svg('clipPath', { id }, svg('rect', { x: roundToHundredths(x), y: roundToHundredths(y - fs), width: roundToHundredths(w), height: roundToHundredths(fs * 1.4) })));
+  const t = svg('text', { x: roundToHundredths(x), y: roundToHundredths(y), class: `${cls} m26-mq`, 'font-size': fs, 'text-anchor': 'start',
+    style: `--dx:${roundToHundredths(-(tw - w + 0.6))}px;--dur:${roundToHundredths(Math.max(3, tw / 4))}s` }, text);
   g.append(t);
   return g;
 }
@@ -121,7 +121,7 @@ export function legendGroup(b: KeyCell, lg: KeyLegend): SVGGElement {
   const g = svg('g', { class: 'm26-legend' });
   g.append(
     ledLine(lg.top, x + 1, y + 5, w - 2, fs * 0.92, 'm26-led m26-mn', false, 'end'),
-    ...(lg.emoji ? [svg('text', { x: r2(x + 3.4), y: r2(y + 5.1), class: 'm26-emoji', 'font-size': 3.4 }, lg.emoji)] : []),
+    ...(lg.emoji ? [svg('text', { x: roundToHundredths(x + 3.4), y: roundToHundredths(y + 5.1), class: 'm26-emoji', 'font-size': 3.4 }, lg.emoji)] : []),
     ledLine(lg.name, x + 0.6, y + 10.4, w - 1.2, fs, 'm26-led m26-name', lg.scrollName),
     ledLine(lg.role, x + 0.6, y + 15.3, w - 1.2, fs * 0.84, 'm26-led m26-role', lg.scrollRole));
   return g;
@@ -136,15 +136,15 @@ function keyCell(b: KeyCell, lg: KeyLegend, title: string): { g: SVGGElement; le
   const p = b.paddle;
   const legend = legendGroup(b, lg);
   g.append(svg('title', {}, title),
-    svg('rect', { x: r2(x - 0.4), y: r2(y - 0.4), width: r2(w + 0.8), height: r2(h + 0.8), rx: 1, class: 'm26-bezel' }),
-    svg('rect', { x: r2(x), y: r2(y), width: r2(w), height: r2(h), rx: 0.7, class: 'm26-win' }),
-    svg('rect', { x: r2(x + 0.9), y: r2(y + 1.2), width: 2, height: 2, class: 'wb-sled' }),
+    svg('rect', { x: roundToHundredths(x - 0.4), y: roundToHundredths(y - 0.4), width: roundToHundredths(w + 0.8), height: roundToHundredths(h + 0.8), rx: 1, class: 'm26-bezel' }),
+    svg('rect', { x: roundToHundredths(x), y: roundToHundredths(y), width: roundToHundredths(w), height: roundToHundredths(h), rx: 0.7, class: 'm26-win' }),
+    svg('rect', { x: roundToHundredths(x + 0.9), y: roundToHundredths(y + 1.2), width: 2, height: 2, class: 'wb-sled' }),
     legend,
-    svg('rect', { x: r2(p.x - 0.6), y: r2(p.y - 0.6), width: r2(p.w + 1.2), height: r2(p.h + 1.2), rx: 0.8, fill: '#0b0b0c' }),
-    svg('path', { class: 'wb-paddle', d: `M ${r2(p.x)} ${r2(p.y + 2)} L ${r2(p.x + p.w)} ${r2(p.y + 2)} ` +
-      `L ${r2(p.x + p.w - 0.8)} ${r2(p.y + p.h)} L ${r2(p.x + 0.8)} ${r2(p.y + p.h)} Z` }),
-    svg('rect', { class: 'wb-paddle-top', x: r2(p.x), y: r2(p.y), width: r2(p.w), height: 4, rx: 0.6 }),
-    svg('text', { x: r2(p.x + p.w / 2), y: r2(p.y + p.h + 4.2), class: 'wb-silk wb-num', 'text-anchor': 'middle' },
+    svg('rect', { x: roundToHundredths(p.x - 0.6), y: roundToHundredths(p.y - 0.6), width: roundToHundredths(p.w + 1.2), height: roundToHundredths(p.h + 1.2), rx: 0.8, fill: '#0b0b0c' }),
+    svg('path', { class: 'wb-paddle', d: `M ${roundToHundredths(p.x)} ${roundToHundredths(p.y + 2)} L ${roundToHundredths(p.x + p.w)} ${roundToHundredths(p.y + 2)} ` +
+      `L ${roundToHundredths(p.x + p.w - 0.8)} ${roundToHundredths(p.y + p.h)} L ${roundToHundredths(p.x + 0.8)} ${roundToHundredths(p.y + p.h)} Z` }),
+    svg('rect', { class: 'wb-paddle-top', x: roundToHundredths(p.x), y: roundToHundredths(p.y), width: roundToHundredths(p.w), height: 4, rx: 0.6 }),
+    svg('text', { x: roundToHundredths(p.x + p.w / 2), y: roundToHundredths(p.y + p.h + 4.2), class: 'wb-silk wb-num', 'text-anchor': 'middle' },
       String(b.n), svg('tspan', { class: 'wb-fn', dx: 0.8 }, keyMode(k))));
   return { g, legend };
 }
@@ -154,8 +154,8 @@ function knob(g: SVGGElement, kx: number, ky: number, lbl: string) {
   g.append(svg('text', { x: kx, y: ky - 7, class: 'wb-silk', 'text-anchor': 'middle' }, lbl));
   for (let i = 0; i <= 10; i++) {
     const a = (-135 + i * 27) * Math.PI / 180;
-    g.append(svg('line', { x1: r2(kx + Math.sin(a) * 5.6), y1: r2(ky - Math.cos(a) * 5.6),
-      x2: r2(kx + Math.sin(a) * 6.6), y2: r2(ky - Math.cos(a) * 6.6), stroke: '#2a2c2f', 'stroke-width': 0.35 }));
+    g.append(svg('line', { x1: roundToHundredths(kx + Math.sin(a) * 5.6), y1: roundToHundredths(ky - Math.cos(a) * 5.6),
+      x2: roundToHundredths(kx + Math.sin(a) * 6.6), y2: roundToHundredths(ky - Math.cos(a) * 6.6), stroke: '#2a2c2f', 'stroke-width': 0.35 }));
   }
   g.append(svg('circle', { cx: kx, cy: ky, r: 4.6, fill: 'url(#wb-knob)', stroke: '#070707', 'stroke-width': 0.5 }),
     svg('line', { x1: kx, y1: ky - 3.8, x2: kx + 1.2, y2: ky - 1.9, stroke: '#eee', 'stroke-width': 0.7, 'stroke-linecap': 'round' }));
@@ -164,8 +164,8 @@ function knob(g: SVGGElement, kx: number, ky: number, lbl: string) {
 /** Screen bezel: dark glass framed by the old vent slots (a nod to the grille it replaces). */
 /** Draws a screen bezel. */
 function bezel(g: SVGGElement, b: Box, cls: string) {
-  g.append(svg('rect', { x: r2(b.x - 1.6), y: r2(b.y - 1.6), width: r2(b.w + 3.2), height: r2(b.h + 3.2), rx: 2.2, class: 'm26-frame' }),
-    svg('rect', { x: r2(b.x - 0.5), y: r2(b.y - 0.5), width: r2(b.w + 1), height: r2(b.h + 1), rx: 1.2, class: `m26-glass ${cls}` }));
+  g.append(svg('rect', { x: roundToHundredths(b.x - 1.6), y: roundToHundredths(b.y - 1.6), width: roundToHundredths(b.w + 3.2), height: roundToHundredths(b.h + 3.2), rx: 2.2, class: 'm26-frame' }),
+    svg('rect', { x: roundToHundredths(b.x - 0.5), y: roundToHundredths(b.y - 0.5), width: roundToHundredths(b.w + 1), height: roundToHundredths(b.h + 1), rx: 1.2, class: `m26-glass ${cls}` }));
 }
 
 /** Draws the faceplate and gives the elements to update. Why: `view.ts` builds the panel with it. */
@@ -174,16 +174,16 @@ export function renderFace(st: Station, producer: boolean, legendOf: (k: Station
   const L = layoutM2026(st, producer);
   const H = L.height;
   const model = producer ? 'M2026P' : 'M2026';
-  const root = svg('svg', { viewBox: `0 0 ${RACK_W} ${r2(H)}`, class: `wb-panel m26-panel${producer ? ' m26-producer' : ''}`,
-    role: 'group', 'aria-label': `${model} ${st.mnemonic}`, preserveAspectRatio: 'xMidYMin meet' }, defs());
+  const root = svg('svg', { viewBox: `0 0 ${RACK_WIDTH} ${roundToHundredths(H)}`, class: `wb-panel m26-panel${producer ? ' m26-producer' : ''}`,
+    role: 'group', 'aria-label': `${model} ${st.mnemonic}`, preserveAspectRatio: 'xMidYMin meet' }, definitions());
   root.querySelector('defs')!.append(
     svg('pattern', { id: 'm26-slots', width: 9, height: 4.2, patternUnits: 'userSpaceOnUse' },
       svg('rect', { x: 1, y: 1, width: 7, height: 2.2, rx: 1.1, fill: '#3d4044', opacity: 0.55 })),
     svg('radialGradient', { id: 'm26-sea', cx: 0.42, cy: 0.38, r: 0.7 },
       svg('stop', { offset: 0, 'stop-color': '#0f2c3a' }), svg('stop', { offset: 1, 'stop-color': '#04121a' })));
   const g = svg('g', { class: 'wb-unit wb-rack' });
-  g.append(svg('rect', { x: 0, y: 0, width: RACK_W, height: H, rx: 1.6, fill: 'url(#wb-face)', stroke: '#7d8185', 'stroke-width': 0.7 }),
-    svg('rect', { x: 0, y: 0, width: RACK_W, height: H, fill: 'url(#wb-brush)', opacity: 0.5 }));
+  g.append(svg('rect', { x: 0, y: 0, width: RACK_WIDTH, height: H, rx: 1.6, fill: 'url(#wb-face)', stroke: '#7d8185', 'stroke-width': 0.7 }),
+    svg('rect', { x: 0, y: 0, width: RACK_WIDTH, height: H, fill: 'url(#wb-brush)', opacity: 0.5 }));
   rackEars(g, 0, H);
   // The vent-slot texture around the screen (the grille that it replaced).
   g.append(svg('rect', { x: L.screen.x - 4, y: 2.5, width: L.screen.w + 8, height: L.screen.h + 9, fill: 'url(#m26-slots)', opacity: 0.6 }));
@@ -195,7 +195,7 @@ export function renderFace(st: Station, producer: boolean, legendOf: (k: Station
   const screen = svg('svg', { x: L.screen.x, y: L.screen.y, width: L.screen.w, height: L.screen.h,
     viewBox: `0 0 ${L.screen.w} ${L.screen.h}`, class: 'm26-screen', overflow: 'hidden' });
   const map = svg('svg', { x: L.map.x, y: L.map.y, width: L.map.w, height: L.map.h,
-    viewBox: `0 0 ${L.map.w} ${r2(L.map.h)}`, class: 'm26-map', overflow: 'hidden' });
+    viewBox: `0 0 ${L.map.w} ${roundToHundredths(L.map.h)}`, class: 'm26-map', overflow: 'hidden' });
   const talent = L.talent ? svg('g', { class: 'm26-talent' }) : null;
   const ticker = svg('g', { class: 'm26-ticker' });
   const prod = svg('g', { class: 'm26-prod' });
@@ -203,7 +203,7 @@ export function renderFace(st: Station, producer: boolean, legendOf: (k: Station
   g.append(screen, map, ticker, prod, ident);
   if (talent) g.append(talent);
   // Identity, mic, keypad, knobs, badge.
-  micBlock(g, L.micY);
+  microphoneBlock(g, L.micY);
   const pad = new Map<string, SVGGElement>();
   PAD.forEach(([lbl, act], i) => {
     const px = L.pad.x + (i % 4) * 11.8, py = L.pad.y + Math.floor(i / 4) * 11.8;

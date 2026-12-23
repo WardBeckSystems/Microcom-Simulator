@@ -8,9 +8,9 @@ import type { PortTuple, RouteTuple, Snapshot } from '../../src/matrix/types';
 /** Gives a small snapshot: 2 facilities × 64 ports (128 ports). Why: the store and the views need a full snapshot. */
 export function snapshot(routes: RouteTuple[] = []): Snapshot {
   const ports: PortTuple[] = [];
-  for (let gid = 1; gid <= 128; gid++) {
-    const f = Math.floor((gid - 1) / 64), local = ((gid - 1) % 64) + 1;
-    ports.push([gid, local <= 24 ? 'panel' : 'util', `F0${f + 1} P${String(local).padStart(2, '0')}`,
+  for (let globalPortId = 1; globalPortId <= 128; globalPortId++) {
+    const facilityIndex = Math.floor((globalPortId - 1) / 64), local = ((globalPortId - 1) % 64) + 1;
+    ports.push([globalPortId, local <= 24 ? 'panel' : 'util', `F0${facilityIndex + 1} P${String(local).padStart(2, '0')}`,
       local === 1 ? 'DIR ' : '', '', local <= 24 ? '1' : '', local <= 24 ? 1 : 0]);
   }
   return {

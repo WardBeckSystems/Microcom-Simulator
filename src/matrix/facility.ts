@@ -1,38 +1,38 @@
 /**
- * The production (facility) panel: relays, external triggers, the IFB table, the EPC list, and the serial link status
- * with fault injection.
+ * The production (facility) panel: relays, external triggers, the IFB (Interruptible Foldback) table, the EPC
+ * (Electronic Pegboard (the MicroCOM event and crosspoint list)) list, and the serial link status with fault injection.
  *
  * Why a separate file: the panel is one view of the matrix page (`main.ts`).
  */
-import { el, fmtF, fmtTime } from './dom';
+import { element, formatFacility, formatTime } from './dom';
 import type { Store } from './store';
 import type { EpcEntry } from './types';
 import type { MatrixClient } from './ws';
 
 /** Gives true for a bus number (not 0 and not 0xff). */
-const isBus = (b: number) => !!b && b !== 0xff;
+const isBus = (bus: number) => !!bus && bus !== 0xff;
 
-/** Gives the name of an EPC type: PERM, INHIBIT, XTnn, EVnn with its mode, or the hex type. */
-export function epcTypeName(e: EpcEntry): string {
-  const t = e.type;
-  if (t === 0x40) return 'PERM';
-  if (t === 0x41) return 'INHIBIT';
-  if (t === 0x42) return `XT${String(e.ext).padStart(2, '0')}`;
-  if ((t & 0x06) === 0x04) {
-    const mode = (t & 0x40 ? 'T' : '') + (t & 0x80 ? 'L' : '') + (t & 0x20 ? 'M' : '');
-    return `EV${String(e.ext).padStart(2, '0')} ${mode}`;
+/** Gives the name of an EPC type: PERM, INHIBIT, XTnn, EVnn with its mode, or the hexadecimal type. */
+export function epcTypeName(entry: EpcEntry): string {
+  const type = entry.type;
+  if (type === 0x40) return 'PERM';
+  if (type === 0x41) return 'INHIBIT';
+  if (type === 0x42) return `XT${String(entry.ext).padStart(2, '0')}`;
+  if ((type & 0x06) === 0x04) {
+    const mode = (type & 0x40 ? 'T' : '') + (type & 0x80 ? 'L' : '') + (type & 0x20 ? 'M' : '');
+    return `EV${String(entry.ext).padStart(2, '0')} ${mode}`;
   }
-  return `type ${t.toString(16).toUpperCase().padStart(2, '0')}`;
+  return `type ${type.toString(16).toUpperCase().padStart(2, '0')}`;
 }
 
 /** The live state of an IFB. */
 export type IfbState = 'normal' | 'interrupted' | 'off';
 
 /** Gives the live IFB state from the program-feed route (gain 1 = normal, dimmed = interrupted). */
-export function ifbState(store: Store, pgmGid: number, busGid: number): IfbState {
-  const r = store.route(pgmGid, busGid);
-  if (!r || r.kind !== 'pgm') return 'off';
-  return r.gain >= 1 ? 'normal' : 'interrupted';
+export function ifbState(store: Store, programmeGlobalPortId: number, busGlobalPortId: number): IfbState {
+  const route = store.route(programmeGlobalPortId, busGlobalPortId);
+  if (!route || route.kind !== 'pgm') return 'off';
+  return route.gain >= 1 ? 'normal' : 'interrupted';
 }
 
 /** The production panel of the matrix page. */
@@ -40,131 +40,131 @@ export class FacilityView {
   readonly root: HTMLElement;
   private title: HTMLElement;
   private relays: HTMLElement;
-  private xts: HTMLElement;
+  private externalTriggers: HTMLElement;
   private ifb: HTMLElement;
   private epc: HTMLElement;
   private link: HTMLElement;
   private faultOffline: HTMLInputElement;
   private faultBusy: HTMLInputElement;
-  private faultNak: HTMLInputElement;
+  private faultNegativeAcknowledge: HTMLInputElement;
   facility = 0;
 
   /** Makes the sections and the fault controls. */
   constructor(private store: Store, private client: MatrixClient) {
-    this.title = el('div', { class: 'fac-title' });
-    this.relays = el('div', { class: 'relays' });
-    this.xts = el('div', { class: 'xts' });
-    this.ifb = el('div', { class: 'scroll short' });
-    this.epc = el('div', { class: 'scroll short' });
-    this.link = el('div', { class: 'link-status' });
-    this.faultOffline = el('input', { type: 'checkbox' });
-    this.faultBusy = el('input', { type: 'checkbox' });
-    this.faultNak = el('input', { type: 'number', min: '0', max: '99', class: 'inp num', value: '0', 'aria-label': 'NAK every n blocks' });
+    this.title = element('div', { class: 'fac-title' });
+    this.relays = element('div', { class: 'relays' });
+    this.externalTriggers = element('div', { class: 'xts' });
+    this.ifb = element('div', { class: 'scroll short' });
+    this.epc = element('div', { class: 'scroll short' });
+    this.link = element('div', { class: 'link-status' });
+    this.faultOffline = element('input', { type: 'checkbox' });
+    this.faultBusy = element('input', { type: 'checkbox' });
+    this.faultNegativeAcknowledge = element('input', { type: 'number', min: '0', max: '99', class: 'inp num', value: '0', 'aria-label': 'NAK every n blocks' });
     const sendFaults = () => this.client.send({ t: 'fault', facility: this.facility, faults: {
       offline: this.faultOffline.checked, busy: this.faultBusy.checked,
-      nak_every: Math.max(0, Math.min(99, Number(this.faultNak.value) || 0)) } });
+      nak_every: Math.max(0, Math.min(99, Number(this.faultNegativeAcknowledge.value) || 0)) } });
     this.faultOffline.addEventListener('change', sendFaults);
     this.faultBusy.addEventListener('change', sendFaults);
-    this.faultNak.addEventListener('change', sendFaults);
-    this.xts.addEventListener('click', e => {
-      const b = (e.target as HTMLElement).closest('button');
-      if (!b?.dataset.n) return;
-      const n = Number(b.dataset.n);
-      this.client.send({ t: 'xt', facility: this.facility, n, on: !this.store.xtOn(this.facility, n) });
+    this.faultNegativeAcknowledge.addEventListener('change', sendFaults);
+    this.externalTriggers.addEventListener('click', clickEvent => {
+      const clicked = (clickEvent.target as HTMLElement).closest('button');
+      if (!clicked?.dataset.n) return;
+      const triggerNumber = Number(clicked.dataset.n);
+      this.client.send({ t: 'xt', facility: this.facility, n: triggerNumber, on: !this.store.externalTriggerOn(this.facility, triggerNumber) });
     });
-    const sub = (t: string, ...c: HTMLElement[]) => el('div', { class: 'fac-sec' }, el('h3', {}, t), ...c);
-    this.root = el('div', { class: 'facility' },
+    const sub = (heading: string, ...children: HTMLElement[]) => element('div', { class: 'fac-sec' }, element('h3', {}, heading), ...children);
+    this.root = element('div', { class: 'facility' },
       this.title,
-      el('div', { class: 'fac-grid' },
+      element('div', { class: 'fac-grid' },
         sub('Relays', this.relays),
         sub('Serial link', this.link,
-          el('div', { class: 'row gap faults' },
-            el('label', { class: 'chk' }, this.faultOffline, 'offline'),
-            el('label', { class: 'chk' }, this.faultBusy, 'busy (DC1)'),
-            el('label', { class: 'chk' }, 'NAK every', this.faultNak)))),
-      sub('External triggers', this.xts),
+          element('div', { class: 'row gap faults' },
+            element('label', { class: 'chk' }, this.faultOffline, 'offline'),
+            element('label', { class: 'chk' }, this.faultBusy, 'busy (DC1)'),
+            element('label', { class: 'chk' }, 'NAK every', this.faultNegativeAcknowledge)))),
+      sub('External triggers', this.externalTriggers),
       sub('IFB', this.ifb),
       sub('EPC', this.epc));
   }
 
-  /** Shows production f. */
-  setFacility(f: number) {
-    this.facility = f;
+  /** Shows production `facilityIndex`. */
+  setFacility(facilityIndex: number) {
+    this.facility = facilityIndex;
     this.render();
   }
 
   /** Draws the whole panel. */
   render() {
-    const s = this.store, f = this.facility;
-    const cfg = s.facilities[f];
-    this.title.replaceChildren(el('b', {}, fmtF(f)),
-      el('span', { class: 'muted' }, cfg ? ` ${cfg.configured ? 'configured' : 'unconfigured'} · size ${cfg.size} · IFB mode ${cfg.ifbMode} · PGM limit ${cfg.pgmLimit}` : ''));
+    const store = this.store, facilityIndex = this.facility;
+    const configuration = store.facilities[facilityIndex];
+    this.title.replaceChildren(element('b', {}, formatFacility(facilityIndex)),
+      element('span', { class: 'muted' }, configuration ? ` ${configuration.configured ? 'configured' : 'unconfigured'} · size ${configuration.size} · IFB mode ${configuration.ifbMode} · PGM limit ${configuration.pgmLimit}` : ''));
     this.renderLive();
     this.renderLink();
   }
 
   /** Draws the parts that change with each routes broadcast. */
   renderLive() {
-    const s = this.store, f = this.facility;
-    const cfg = s.facilities[f];
-    if (!cfg) return;
-    this.relays.replaceChildren(...Array.from({ length: 12 }, (_, i) => {
-      const out = cfg.relayOut[i];
-      const closed = s.relayClosed(f, i + 1);
-      const cls = !isBus(out) ? 'relay unused' : closed ? 'relay closed' : 'relay';
-      return el('div', { class: cls, title: isBus(out) ? `relay ${i + 1} follows talk into ${s.portName(s.gid(f, out))}` : 'not assigned' },
-        el('i', { class: 'lamp' }), el('span', {}, `R${i + 1}`),
-        el('span', { class: 'muted small' }, isBus(out) ? s.port(s.gid(f, out))?.mnemonic || String(out) : '—'));
+    const store = this.store, facilityIndex = this.facility;
+    const configuration = store.facilities[facilityIndex];
+    if (!configuration) return;
+    this.relays.replaceChildren(...Array.from({ length: 12 }, (_, index) => {
+      const out = configuration.relayOut[index];
+      const closed = store.relayClosed(facilityIndex, index + 1);
+      const className = !isBus(out) ? 'relay unused' : closed ? 'relay closed' : 'relay';
+      return element('div', { class: className, title: isBus(out) ? `relay ${index + 1} follows talk into ${store.portName(store.globalPortId(facilityIndex, out))}` : 'not assigned' },
+        element('i', { class: 'lamp' }), element('span', {}, `R${index + 1}`),
+        element('span', { class: 'muted small' }, isBus(out) ? store.port(store.globalPortId(facilityIndex, out))?.mnemonic || String(out) : '—'));
     }));
-    this.xts.replaceChildren(...Array.from({ length: 24 }, (_, i) => {
-      const n = i + 1;
-      const used = cfg.epc.some(e => e.type === 0x42 && e.ext === n);
-      return el('button', { type: 'button', class: `xt${s.xtOn(f, n) ? ' on' : ''}${used ? ' used' : ''}`,
-        'data-n': n, 'aria-pressed': String(s.xtOn(f, n)), title: used ? 'used by EPC' : 'not used by EPC' },
-        `XT${String(n).padStart(2, '0')}`);
+    this.externalTriggers.replaceChildren(...Array.from({ length: 24 }, (_, index) => {
+      const triggerNumber = index + 1;
+      const used = configuration.epc.some(entry => entry.type === 0x42 && entry.ext === triggerNumber);
+      return element('button', { type: 'button', class: `xt${store.externalTriggerOn(facilityIndex, triggerNumber) ? ' on' : ''}${used ? ' used' : ''}`,
+        'data-n': triggerNumber, 'aria-pressed': String(store.externalTriggerOn(facilityIndex, triggerNumber)), title: used ? 'used by EPC' : 'not used by EPC' },
+        `XT${String(triggerNumber).padStart(2, '0')}`);
     }));
     const ifbRows: HTMLElement[] = [];
-    for (let i = 0; i < 48; i++) {
-      const bus = cfg.ifbBus[i], pgm = cfg.ifbPgm[i];
-      if (!isBus(bus) && !isBus(pgm)) continue;
-      const bg = s.gid(f, bus), pg = s.gid(f, pgm);
-      const st = isBus(bus) && isBus(pgm) ? ifbState(s, pg, bg) : 'off';
-      ifbRows.push(el('tr', {},
-        el('td', { class: 'mono' }, `IFB${String(i + 1).padStart(2, '0')}`),
-        el('td', {}, isBus(bus) ? s.portName(bg) : '—'),
-        el('td', {}, isBus(pgm) ? s.portName(pg) : '—'),
-        el('td', {}, el('span', { class: `state ${st}` }, st))));
+    for (let index = 0; index < 48; index++) {
+      const bus = configuration.ifbBus[index], programme = configuration.ifbPgm[index];
+      if (!isBus(bus) && !isBus(programme)) continue;
+      const busGlobalPortId = store.globalPortId(facilityIndex, bus), programmeGlobalPortId = store.globalPortId(facilityIndex, programme);
+      const state = isBus(bus) && isBus(programme) ? ifbState(store, programmeGlobalPortId, busGlobalPortId) : 'off';
+      ifbRows.push(element('tr', {},
+        element('td', { class: 'mono' }, `IFB${String(index + 1).padStart(2, '0')}`),
+        element('td', {}, isBus(bus) ? store.portName(busGlobalPortId) : '—'),
+        element('td', {}, isBus(programme) ? store.portName(programmeGlobalPortId) : '—'),
+        element('td', {}, element('span', { class: `state ${state}` }, state))));
     }
     this.ifb.replaceChildren(ifbRows.length
-      ? el('table', { class: 'tbl' }, el('thead', {}, el('tr', {}, ...['IFB', 'Bus', 'Program', 'Live'].map(h => el('th', {}, h)))),
-        el('tbody', {}, ...ifbRows))
-      : el('div', { class: 'muted' }, 'No IFBs programmed.'));
-    const epcRows = cfg.epc.map(e => {
-      const src = s.gid(f, e.in), dst = s.gid(f, e.out);
-      const r = s.route(src, dst) ?? s.route(dst, src);
-      const live = e.type === 0x41 ? !s.route(src, dst) : !!r && r.via.includes('EPC');
-      return el('tr', {},
-        el('td', {}, s.portName(src)), el('td', {}, '→'), el('td', {}, s.portName(dst)),
-        el('td', { class: 'mono' }, epcTypeName(e)),
-        el('td', {}, el('i', { class: `lamp${live ? ' on' : ''}` })),
-        el('td', { class: 'muted' }, e.comment));
+      ? element('table', { class: 'tbl' }, element('thead', {}, element('tr', {}, ...['IFB', 'Bus', 'Program', 'Live'].map(heading => element('th', {}, heading)))),
+        element('tbody', {}, ...ifbRows))
+      : element('div', { class: 'muted' }, 'No IFBs programmed.'));
+    const epcRows = configuration.epc.map(entry => {
+      const source = store.globalPortId(facilityIndex, entry.in), destination = store.globalPortId(facilityIndex, entry.out);
+      const route = store.route(source, destination) ?? store.route(destination, source);
+      const live = entry.type === 0x41 ? !store.route(source, destination) : !!route && route.via.includes('EPC');
+      return element('tr', {},
+        element('td', {}, store.portName(source)), element('td', {}, '→'), element('td', {}, store.portName(destination)),
+        element('td', { class: 'mono' }, epcTypeName(entry)),
+        element('td', {}, element('i', { class: `lamp${live ? ' on' : ''}` })),
+        element('td', { class: 'muted' }, entry.comment));
     });
     this.epc.replaceChildren(epcRows.length
-      ? el('table', { class: 'tbl' }, el('thead', {}, el('tr', {}, ...['In', '', 'Out', 'Type', 'Live', 'Comment'].map(h => el('th', {}, h)))),
-        el('tbody', {}, ...epcRows))
-      : el('div', { class: 'muted' }, 'No EPC entries.'));
+      ? element('table', { class: 'tbl' }, element('thead', {}, element('tr', {}, ...['In', '', 'Out', 'Type', 'Live', 'Comment'].map(heading => element('th', {}, heading)))),
+        element('tbody', {}, ...epcRows))
+      : element('div', { class: 'muted' }, 'No EPC entries.'));
   }
 
   /** Draws the serial link status and the fault controls. */
   renderLink() {
-    const l = this.store.links.get(this.facility);
-    if (!l) { this.link.replaceChildren(el('span', { class: 'muted' }, 'no link')); return; }
+    const link = this.store.links.get(this.facility);
+    if (!link) { this.link.replaceChildren(element('span', { class: 'muted' }, 'no link')); return; }
     this.link.replaceChildren(
-      el('span', { class: `lamp${l.connected ? ' on' : ''}` }),
-      el('span', {}, l.connected ? 'MCOM connected' : 'waiting for MCOM'),
-      el('span', { class: 'muted' }, ` tcp ${l.port} · ${l.blocks} blocks${l.lastRx ? ` · last ${fmtTime(l.lastRx)}` : ''}`));
-    if (document.activeElement !== this.faultNak) this.faultNak.value = String(l.faults.nak_every ?? 0);
-    this.faultOffline.checked = !!l.faults.offline;
-    this.faultBusy.checked = !!l.faults.busy;
+      element('span', { class: `lamp${link.connected ? ' on' : ''}` }),
+      element('span', {}, link.connected ? 'MCOM connected' : 'waiting for MCOM'),
+      element('span', { class: 'muted' }, ` tcp ${link.port} · ${link.blocks} blocks${link.lastRx ? ` · last ${formatTime(link.lastRx)}` : ''}`));
+    if (document.activeElement !== this.faultNegativeAcknowledge) this.faultNegativeAcknowledge.value = String(link.faults.nak_every ?? 0);
+    this.faultOffline.checked = !!link.faults.offline;
+    this.faultBusy.checked = !!link.faults.busy;
   }
 }

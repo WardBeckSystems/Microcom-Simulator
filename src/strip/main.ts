@@ -16,8 +16,8 @@
  * file is the entry of the page.
  */
 import './style.css';
-import { el } from '../matrix/dom';
-import { HOLD_MS } from '../matrix/keypanel';
+import { element } from '../matrix/dom';
+import { HOLD_MILLISECONDS } from '../matrix/keypanel';
 import { Store } from '../matrix/store';
 import { TALK_KINDS } from '../matrix/types';
 import { MatrixClient } from '../matrix/ws';
@@ -26,10 +26,10 @@ import { Voice } from '../panel/voice';
 import { chooseStation, DEFAULT_KEYS, keysThatFit, panelPorts, STATION_KEY, stationName, stripKeys, type StripKey } from './model';
 import { isFrameToStrip, parentOrigin, stripMessage, type StripToFrame } from './wire';
 
-/** The URL parameters (?p=, ?keys=). Why: a link picks the station and the key count. */
+/** The URL (Uniform Resource Locator) parameters (?p=, ?keys=). Why: a link picks the station and the key count. */
 const params = new URLSearchParams(location.search);
-/** The maximum number of keys (1 … 64, default DEFAULT_KEYS). Why: the strip shows max. this many. */
-const maxKeys = Math.max(1, Math.min(64, Number(params.get('keys')) || DEFAULT_KEYS));
+/** The maximum number of keys (1 … 64, default DEFAULT_KEYS). Why: the strip shows maximum this many. */
+const maximumKeys = Math.max(1, Math.min(64, Number(params.get('keys')) || DEFAULT_KEYS));
 
 /** The state of the page. Why: the strip reads the station and the routes. */
 const store = new Store();
@@ -40,14 +40,14 @@ const voice = new Voice(store, client);
 /** The root element. Why: the strip draws into it and measures its width. */
 const app = document.getElementById('app')!;
 
-/** The gid of the station of the strip. Why: the keys act on it. */
-let gid: number | null = null;
-/** The room that the frame gives, in px (null = no limit). Why: `renderKeys` fits the keys into it. */
+/** The global port id of the station of the strip. Why: the keys act on it. */
+let stationGlobalPortId: number | null = null;
+/** The room that the frame gives, in pixels (null = no limit). Why: `renderKeys` fits the keys into it. */
 let room: number | null = null;
 /** The keys that the strip shows. Why: the lamps and the calling count use them. */
 let keys: StripKey[] = [];
 /** The button of each key slot. Why: `updateLamps` sets their classes. */
-const keyEls = new Map<number, HTMLButtonElement>();
+const keyElements = new Map<number, HTMLButtonElement>();
 /** The slots that are held (momentary). Why: their lamps show 'press' before the engine answers. */
 const held = new Set<number>();
 
@@ -57,31 +57,31 @@ const remembered = () => { try { return localStorage.getItem(STATION_KEY); } cat
 const remember = (label: string) => { try { localStorage.setItem(STATION_KEY, label); } catch { /* Private window. */ } };
 
 /** The station picker. Why: the user picks the panel of the keys. */
-const picker = el('select', { class: 'st-pick', title: 'Your station — the panel these keys are on' }) as HTMLSelectElement;
+const picker = element('select', { class: 'st-pick', title: 'Your station — the panel these keys are on' }) as HTMLSelectElement;
 picker.addEventListener('change', () => {
-  const g = Number(picker.value);
-  const p = store.port(g);
-  if (!p) return;
-  remember(p.label);
-  setStation(g);
+  const globalPortId = Number(picker.value);
+  const port = store.port(globalPortId);
+  if (!port) return;
+  remember(port.label);
+  setStation(globalPortId);
 });
 /** The row of the keys. Why: `renderKeys` fills it. */
-const row = el('div', { class: 'st-keys' });
+const row = element('div', { class: 'st-keys' });
 /** The 🎧 button: join or leave the intercom audio. Why: the user talks and listens through the strip. */
-const audio = el('button', { type: 'button', class: 'st-btn', title: 'Join the intercom audio: your microphone into this station, what the matrix routes to it out of your speakers' }, '🎧') as HTMLButtonElement;
-audio.addEventListener('click', () => (voice.state === 'on' ? voice.leave() : gid !== null && void voice.join(gid)));
+const audio = element('button', { type: 'button', class: 'st-btn', title: 'Join the intercom audio: your microphone into this station, what the matrix routes to it out of your speakers' }, '🎧') as HTMLButtonElement;
+audio.addEventListener('click', () => (voice.state === 'on' ? voice.leave() : stationGlobalPortId !== null && void voice.join(stationGlobalPortId)));
 /** The ⤢ button: open the full panel. Why: the strip shows only some keys. */
-const open = el('button', { type: 'button', class: 'st-btn', title: 'Open the full panel' }, '⤢') as HTMLButtonElement;
+const open = element('button', { type: 'button', class: 'st-btn', title: 'Open the full panel' }, '⤢') as HTMLButtonElement;
 open.addEventListener('click', () => {
-  const p = gid !== null ? store.port(gid) : null;
-  if (!p) return;
+  const port = stationGlobalPortId !== null ? store.port(stationGlobalPortId) : null;
+  if (!port) return;
   // In a frame, the frame decides where the panel opens. Alone, the strip opens the panel page.
-  if (window.parent !== window) tell({ open: 'panel', p: p.label.replace(' ', '/') });
-  else location.href = panelHref(p.label);
+  if (window.parent !== window) tell({ open: 'panel', p: port.label.replace(' ', '/') });
+  else location.href = panelHref(port.label);
 });
 /** The connection lamp. Why: the user sees the state of the link. */
-const conn = el('span', { class: 'st-conn off', title: 'connecting to the matrix…' });
-app.replaceChildren(el('div', { class: 'strip' }, conn, picker, row, audio, open));
+const connectionLamp = element('span', { class: 'st-conn off', title: 'connecting to the matrix…' });
+app.replaceChildren(element('div', { class: 'strip' }, connectionLamp, picker, row, audio, open));
 
 /** The origin of the framing page. Why: `tell` posts only to it. */
 const PARENT = parentOrigin((location as Location & { ancestorOrigins?: ArrayLike<string> }).ancestorOrigins, document.referrer);
@@ -92,27 +92,27 @@ const PARENT = parentOrigin((location as Location & { ancestorOrigins?: ArrayLik
  */
 function tell(extra: Pick<StripToFrame, 'open' | 'p'> = {}) {
   if (window.parent === window) return;
-  const p = gid !== null ? store.port(gid) : null;
-  const calling = keys.filter(k => isCalling(k)).length;
-  window.parent.postMessage(stripMessage(Math.ceil(app.scrollWidth), p?.label ?? null, calling, extra), PARENT);
+  const port = stationGlobalPortId !== null ? store.port(stationGlobalPortId) : null;
+  const calling = keys.filter(key => isCalling(key)).length;
+  window.parent.postMessage(stripMessage(Math.ceil(app.scrollWidth), port?.label ?? null, calling, extra), PARENT);
 }
 
 /** Fills the station picker with the panels. Why: a snapshot can change the ports. */
 function fillPicker() {
   const panels = panelPorts(store.ports.filter(Boolean));
-  picker.replaceChildren(...panels.map(p => el('option', { value: p.gid }, stationName(p))));
-  if (gid !== null) picker.value = String(gid);
+  picker.replaceChildren(...panels.map(port => element('option', { value: port.gid }, stationName(port))));
+  if (stationGlobalPortId !== null) picker.value = String(stationGlobalPortId);
 }
 
 /**
  * Changes the station of the strip and asks the engine for its keys. Why: the picker and the first snapshot set it.
  */
-function setStation(g: number) {
-  if (voice.state === 'on' && voice.gid !== g) voice.leave();
-  gid = g;
-  picker.value = String(g);
-  row.replaceChildren(el('span', { class: 'st-wait' }, '…'));
-  client.requestStation(g);
+function setStation(globalPortId: number) {
+  if (voice.state === 'on' && voice.globalPortId !== globalPortId) voice.leave();
+  stationGlobalPortId = globalPortId;
+  picker.value = String(globalPortId);
+  row.replaceChildren(element('span', { class: 'st-wait' }, '…'));
+  client.requestStation(globalPortId);
 }
 
 /**
@@ -120,19 +120,19 @@ function setStation(g: number) {
  * the keys.
  */
 function renderKeys() {
-  const st = store.station;
-  if (!st || st.gid !== gid) return;
+  const station = store.station;
+  if (!station || station.gid !== stationGlobalPortId) return;
   // The width of all but the keys: the width of the strip minus the width of the key row.
   const chrome = Math.ceil(app.scrollWidth - row.scrollWidth) + 8;
-  keys = stripKeys(st, keysThatFit(room, chrome, maxKeys), x => store.portName(x));
-  keyEls.clear();
-  row.replaceChildren(...keys.map(k => {
-    const b = el('button', { type: 'button', class: 'st-key', title: k.title }, el('span', { class: 'led' }), el('span', { class: 'lg' }, k.legend)) as HTMLButtonElement;
-    bindKey(b, k.slot);
-    keyEls.set(k.slot, b);
-    return b;
+  keys = stripKeys(station, keysThatFit(room, chrome, maximumKeys), globalPortId => store.portName(globalPortId));
+  keyElements.clear();
+  row.replaceChildren(...keys.map(key => {
+    const control = element('button', { type: 'button', class: 'st-key', title: key.title }, element('span', { class: 'led' }), element('span', { class: 'lg' }, key.legend)) as HTMLButtonElement;
+    bindKey(control, key.slot);
+    keyElements.set(key.slot, control);
+    return control;
   }));
-  if (!keys.length) row.replaceChildren(el('span', { class: 'st-wait' }, 'no keys'));
+  if (!keys.length) row.replaceChildren(element('span', { class: 'st-wait' }, 'no keys'));
   updateLamps();
 }
 
@@ -140,57 +140,57 @@ function renderKeys() {
  * Connects a key button: a click latches; a hold longer than HOLD_MS is momentary and releases when let go (as on the
  * panel page). Why: the same key action as the panel page.
  */
-function bindKey(b: HTMLButtonElement, slot: number) {
+function bindKey(control: HTMLButtonElement, slot: number) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let pressed = false;
   let down = false;
-  b.addEventListener('pointerdown', ev => {
-    if (ev.button !== 0 || gid === null) return;
-    ev.preventDefault();
-    b.setPointerCapture(ev.pointerId);
+  control.addEventListener('pointerdown', pointerEvent => {
+    if (pointerEvent.button !== 0 || stationGlobalPortId === null) return;
+    pointerEvent.preventDefault();
+    control.setPointerCapture(pointerEvent.pointerId);
     down = true;
     pressed = false;
-    const g = gid;
+    const globalPortId = stationGlobalPortId;
     timer = setTimeout(() => {
       pressed = true;
       held.add(slot);
-      client.key(g, slot, 'press');
+      client.key(globalPortId, slot, 'press');
       updateLamps();
-    }, HOLD_MS);
+    }, HOLD_MILLISECONDS);
   });
   const end = (cancel: boolean) => {
-    if (!down || gid === null) return;
+    if (!down || stationGlobalPortId === null) return;
     down = false;
     if (timer) clearTimeout(timer);
     timer = null;
     if (pressed) {
       held.delete(slot);
-      client.key(gid, slot, 'release');
-    } else if (!cancel) client.key(gid, slot, 'toggle');
+      client.key(stationGlobalPortId, slot, 'release');
+    } else if (!cancel) client.key(stationGlobalPortId, slot, 'toggle');
     pressed = false;
     updateLamps();
   };
-  b.addEventListener('pointerup', () => end(false));
-  b.addEventListener('pointercancel', () => end(true));
+  control.addEventListener('pointerup', () => end(false));
+  control.addEventListener('pointercancel', () => end(true));
 }
 
 /** Tells if the target of a key talks to this station now. Why: a calling key glows amber. */
-function isCalling(k: StripKey): boolean {
-  if (gid === null || k.target === null) return false;
-  const r = store.route(k.target, gid);
-  return !!r && r.gain > 0 && TALK_KINDS.has(r.kind);
+function isCalling(key: StripKey): boolean {
+  if (stationGlobalPortId === null || key.target === null) return false;
+  const route = store.route(key.target, stationGlobalPortId);
+  return !!route && route.gain > 0 && TALK_KINDS.has(route.kind);
 }
 
 /** Sets the lamp classes of the keys and tells the frame. Why: the routes change the lamps. */
 function updateLamps() {
-  if (gid === null) return;
-  for (const k of keys) {
-    const b = keyEls.get(k.slot);
-    if (!b) continue;
-    const on = held.has(k.slot) ? 'press' : store.isActive(gid, k.slot);
-    b.classList.toggle('latch', on === 'latch');
-    b.classList.toggle('press', on === 'press');
-    b.classList.toggle('calling', isCalling(k));
+  if (stationGlobalPortId === null) return;
+  for (const key of keys) {
+    const control = keyElements.get(key.slot);
+    if (!control) continue;
+    const on = held.has(key.slot) ? 'press' : store.isActive(stationGlobalPortId, key.slot);
+    control.classList.toggle('latch', on === 'latch');
+    control.classList.toggle('press', on === 'press');
+    control.classList.toggle('calling', isCalling(key));
   }
   tell();
 }
@@ -207,26 +207,26 @@ store.subscribe(topic => {
   switch (topic) {
     case 'snapshot': {
       fillPicker();
-      if (gid === null) {
-        const p = chooseStation(store.ports.filter(Boolean), params.get('p'), remembered());
-        if (p) setStation(p.gid);
-        else row.replaceChildren(el('span', { class: 'st-wait' }, 'no panels'));
-      } else client.requestStation(gid);
+      if (stationGlobalPortId === null) {
+        const port = chooseStation(store.ports.filter(Boolean), params.get('p'), remembered());
+        if (port) setStation(port.gid);
+        else row.replaceChildren(element('span', { class: 'st-wait' }, 'no panels'));
+      } else client.requestStation(stationGlobalPortId);
       break;
     }
     case 'station': renderKeys(); break;
     case 'routes': updateLamps(); break;
     case 'conn':
-      conn.className = `st-conn ${store.connected ? 'on' : 'off'}`;
-      conn.title = store.connected ? 'live' : 'reconnecting…';
+      connectionLamp.className = `st-conn ${store.connected ? 'on' : 'off'}`;
+      connectionLamp.title = store.connected ? 'live' : 'reconnecting…';
       break;
   }
 });
 addEventListener('resize', () => tell());
-addEventListener('message', ev => {
-  if (ev.source !== window.parent || !isFrameToStrip(ev.data)) return;
-  if (room === ev.data.room) return;
-  room = ev.data.room;
+addEventListener('message', messageEvent => {
+  if (messageEvent.source !== window.parent || !isFrameToStrip(messageEvent.data)) return;
+  if (room === messageEvent.data.room) return;
+  room = messageEvent.data.room;
   renderKeys();
 });
 void resolveEngine().then(() => client.connect());

@@ -169,6 +169,6 @@ describe('static-site panel routes', () => {
     expect(panelRoutePath(loc('/sim/panel.html', '', '#PROD32/1'))).toBe('/panel/PROD32/1');
     expect(panelRoutePath(loc('/sim/panel.html'))).toBe('/panels');
     expect(panelRoutePath(loc('/panel/F01/PNL01'))).toBe('/panel/F01/PNL01');
-    expect(resolvePanel(panelRoutePath(loc('/x/panel.html', '?p=PROD01/PNL02')), ports as never)).toEqual({ kind: 'panel', gid: 2 });
+    expect(resolvePanel(panelRoutePath(loc('/x/panel.html', '?p=PROD01/PNL02')), ports as never)).toEqual({ kind: 'panel', globalPortId: 2 });
   });
 });
