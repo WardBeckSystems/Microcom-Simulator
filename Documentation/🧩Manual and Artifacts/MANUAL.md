@@ -68,7 +68,7 @@ The next three pictures come from the older build that TRUNK-CASTER serves (comm
 
 ![MicroCOM III title screen](../%F0%9F%93%B8Shots/mc3.png)
 
-![Emulator before MCOM.EXE is loaded](../%F0%9F%93%B8Shots/emu.png)
+![Emulator before you load MCOM.EXE](../%F0%9F%93%B8Shots/emu.png)
 
 ## Troubleshooting
 
