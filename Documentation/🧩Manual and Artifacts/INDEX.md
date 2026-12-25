@@ -9,5 +9,6 @@ How to use it and how it is built.
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Architecture — microcom-sim |
 | [INTERFACES.md](INTERFACES.md) | microcom-sim — interfaces and deployment |
+| [MANUAL.md](MANUAL.md) | Manual: MicroCOM Simulator |
 | [SMOKE.md](SMOKE.md) | Smoke test — microcom-sim |
 <!-- /wiki:index -->

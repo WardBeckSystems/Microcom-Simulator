@@ -7,12 +7,14 @@ The Ward-Beck Systems MicroCOM II intercom matrix (1988–93), running in a web 
 | Page | What |
 |---|---|
 | [Emulator](https://wardbecksystems.github.io/Microcom-Simulator/emu.html) | The original MicroCOM II Assignment Software (MCOM.EXE v3.20), unmodified, on an 8086 PC emulated in TypeScript (`src/emu/`). You supply MCOM.EXE; it is not hosted here. COM1 can go to a simple simulated frame or to the matrix simulator. |
-| [Matrix simulator](https://wardbecksystems.github.io/Microcom-Simulator/matrix.html) | A 2048-port matrix engine (32 productions × 64 ports) with routing and live audio (`src/matrix/`), running in a SharedWorker so all your tabs share one matrix. |
+| [Matrix simulator](https://wardbecksystems.github.io/Microcom-Simulator/matrix.html) | A matrix engine (150 venue productions × 64 ports; classic 32 × 64) with routing and live audio (`src/matrix/`), running in a SharedWorker so all your tabs share one matrix. |
 | [Panels](https://wardbecksystems.github.io/Microcom-Simulator/panel.html) | M7880 key panels, talent turrets, and the MicroCOM 2026 station and producer panels (`src/panel/`, `src/m2026/`). Panels in different tabs hear each other. |
 | [MicroCOM III](https://wardbecksystems.github.io/Microcom-Simulator/mc3.html) | The assignment software in the MicroCOM II look, for the large virtual matrix (`src/mc3/`). |
 | `strip.html` | One station's keys in a single row, small enough for a taskbar (`src/strip/`). `strip.html?p=PROD01/PNL02&keys=12`; framed, it reports its width and station to its parent with `{ source: 'microcom-strip', v, … }` (typed in `src/strip/wire.ts`). The APK.audio OS footer frames it. Not linked from the landing page. |
 
 `index.html` is the landing page of the static build.
+
+**Docs:** [Manual](Documentation/%F0%9F%A7%A9Manual%20and%20Artifacts/MANUAL.md) · [Contracts](Documentation/%F0%9F%A4%9DStandards%20and%20Protocols/CONTRACTS.md) · [Character](Documentation/%F0%9F%8F%9BPhilosophy/CHARACTER.md) · [Development ideas](Documentation/%F0%9F%92%A1Notes%20and%20Ideas/DEVELOPMENT-IDEAS.md)
 
 ## Where the engine runs
 

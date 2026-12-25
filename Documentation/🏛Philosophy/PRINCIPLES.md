@@ -14,8 +14,9 @@ What the public MicroCOM simulator keeps, each with the code that keeps it.
 
 ## Where it does not hold
 
-- **This repo is a copy.** Everything but `README.md`, `.github/` and `Documentation/` is written by the private archive's
-  `tools/publish-sim.sh`; an edit made here directly is overwritten or (now) blocks the next publish until carried back.
+- **The page script tags are absolute URLs** to the published site (commit b96db55), so a local or CI static build contains no application script. This conflicts with "Static first".
+- **This repo is no longer only a copy.** Recent work (venues, deltas, Rust engine) was committed here; the archive does not have it. The original design said: everything but `README.md`, `.github/` and `Documentation/` is written by the private archive's
+  `tools/publish-sim.sh`, which now refuses to run; an edit made here directly is overwritten or (now) blocks the next publish until carried back.
 - **The strip still posts to `'*'` when the browser names no framing origin** (no `ancestorOrigins`, no referrer).
 - **6 tests skip here** — the CPU-diff test needs MCOM.EXE, and the parity test's MCOM sample-setup import needs the
   original MCOMFILE.*; neither is public. The engine parity itself runs in CI against the recorded trace.
