@@ -8,6 +8,9 @@
 | `?engine=local` / `remote` | all | force the engine place | `src/local/mode.ts` |
 | `?p=PROD01/PNL01` or `#PROD01/PNL01` | panel, strip | choose a station | `src/panel/route.ts`, `src/strip/main.ts:211` |
 | `?keys=N` | strip | 1 to 64 keys | `src/strip/main.ts:32` |
+| `?k=TOKEN` | panel, matrix, m2026 | panel-link token, sent on to the engine and to clip addresses | `src/matrix/ws.ts:21`, `src/local/socket.ts:79` |
+| `?prod=N` | MicroCOM III | production, else the last one stored | `src/mc3/web.ts:23` |
+| `?com1=prodNN`, `none`, `sim[:offline,busy,nak=N]` | emulator | what the emulated COM1 connects to | `src/emu/main.ts:63-70`, `src/emu/sim.ts:52-55` |
 
 Without a parameter the engine is local on `*.github.io` and `file:`. Elsewhere the page probes `GET /api/state` (2.5 s): JSON or 403 means a remote engine (`src/local/mode.ts`).
 
@@ -54,9 +57,21 @@ Keys `name, facilityPrefix, ports, slice, sections, mcomSize, tcpBase, httpPort,
 
 An idle connection is dropped after 150 s (`rust/src/host.rs:31`); a later request gives 404. State file `microcom.json` holds only a patch keyed by venue (`rust/src/stable.rs`, `difference.rs`).
 
+## Calls to other parts
+
+| Request | Use | Kept by |
+|---|---|---|
+| `GET /api/clip/<id>.wav[?k=]` | a recorded talk segment from the Python server; the local engine gives a `blob:` address | `src/local/mode.ts:98` |
+| `GET`, `POST /api/statebase` `{"microcom.venues": […]}` | the Tap engine keeps and restores the active venues, through the plugin registry | `rust/src/kept.rs:44-58` |
+| `GET /api/bitspitters` | the Tap engine finds the flow that plays SWEEP DN | `rust/src/audio.rs:301-306` |
+
 ## Command line
 
-`npm test`, `npm run typecheck`, `npm run build`, `npm run build:static`, `npm run dev`, `npm run mc3 [-- --url ws://... --prod N]`; `tools/venues.mjs [--check] [--placements DIR]` writes `data/venues.json`.
+`npm test`, `npm run typecheck`, `npm run build`, `npm run build:static`, `npm run dev`, `npm run mc3 [-- --url ws://... --prod N]`; `tools/venues.mjs [--check] [--dry-run] [--placements DIR]` writes `data/venues.json`.
+
+`bin/mc3.mjs [--url ws://…] [--prod N] [--print-dir DIR]`: `--url` defaults to `MC3_URL`, else `ws://127.0.0.1:8048/ws`; `--prod` defaults to `MC3_PROD`, else 1 (`bin/mc3.mjs:32-34`).
+
+Test variables: `PLACEMENTS`, `PARITY_RECORD`, `EMU_TRACE_N`, `EMU_DUMP`, `MCOM_ORIGINAL`, `MCOM_PYTHON`, `MICROCOM_TRACE_OUT`.
 
 ## CI (`.github/workflows/pages.yml`)
 
