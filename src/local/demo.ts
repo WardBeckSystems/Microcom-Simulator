@@ -208,3 +208,28 @@ export function masterControlKeys(profile: Profile, configurations: FacilityConf
     return { label: mnemonic || `P${pad2(bus)}`, targets: [profile.globalPortId(facility, bus)!], talk: true, listen: true };
   });
 }
+
+/**
+ * Names the crew ports of every venue from a list of [mnemonic, title] (null: the built-in crew). A port past the end of
+ * the list is a spare again. Gives the productions that changed. Why: the CREW EDITOR of the XTM (Ward-Beck XTM
+ * console) sends its rows to the engine of the page.
+ */
+export function nameCrew(profile: Profile, facilities: FacilityConfiguration[], crew: [string, string][] | null): number[] {
+  const changed: number[] = [];
+  for (let facility = 0; facility < profile.facilities; facility++) {
+    const venue = VENUES[facility], configuration = facilities[facility];
+    if (!venue || !configuration) continue;
+    let touched = false;
+    for (const port of profile.portList.slice(facility * profile.slice + CREW_PORT - 1, (facility + 1) * profile.slice)) {
+      const [crewMnemonic, title] = (crew ?? CREW)[port.local - CREW_PORT] ?? ['', ''];
+      const mnemonic = padMnemonic(title ? crewMnemonic || '----' : port.kind === 'remote' ? `R${pad2(port.local - 32)}` : port.kind === 'util' ? `U${pad2(port.local - 48)}` : `$${pad3(port.local)}`);
+      const description = `${venue.name} ${title || port.kind}`;
+      if (configuration.mnemonic[port.local] === mnemonic && configuration.desc[port.local] === description) continue;
+      configuration.mnemonic[port.local] = mnemonic;
+      configuration.desc[port.local] = description;
+      touched = true;
+    }
+    if (touched) changed.push(facility);
+  }
+  return changed;
+}

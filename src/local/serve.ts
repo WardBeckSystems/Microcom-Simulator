@@ -96,6 +96,7 @@ export function servePorts(hostPromise: Promise<Host>) {
         }
         case 'ltx': page.links.get(message.id)?.send(message.bytes); break;
         case 'lclose': page.links.get(message.id)?.close(); page.links.delete(message.id); break;
+        case 'crew': host.engine.setCrew(message.crew); break;
         case 'bye': drop(page); break;
         case 'ping': break;
       }

@@ -68,3 +68,14 @@ describe('the venues matrix', () => {
     expect(last.patch.meta[key].who).toBe('old');
   });
 });
+
+describe('the edited crew', () => {
+  it('names the crew ports, frees the ports past its end, and comes back to the built-in crew', async () => {
+    const host = await make();
+    const at = (port: number) => host.engine.facilities[0].mnemonic[port].trim();
+    host.engine.setCrew([['BOSS', 'DIRECTOR']]);
+    expect([at(35), at(36)]).toEqual(['BOSS', 'R04']);
+    host.engine.setCrew(null);
+    expect([at(35), at(36)]).toEqual(['CDIR', 'SWIT']);
+  });
+});

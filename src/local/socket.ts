@@ -39,8 +39,26 @@ function getPort(): MessagePort {
   port.start();
   setInterval(() => post({ k: 'ping' }), 3000);
   addEventListener('pagehide', () => post({ k: 'bye' }));
+  // the crew now, and again when this tab or another edits it
+  queueMicrotask(sendCrew);
+  addEventListener('xtm-crew', sendCrew);
+  addEventListener('storage', event => { if (event.key === CREW_ROWS_KEY) sendCrew(); });
   return port;
 }
+
+/** Where the XTM (Ward-Beck XTM console) keeps the edited crew rows: a worker cannot read it, so the page sends them. */
+const CREW_ROWS_KEY = 'xtm.crew.groups.v1';
+
+/** Gives the edited crew as [mnemonic, title] in port order, or null when nothing is edited. */
+function keptCrew(): [string, string][] | null {
+  try {
+    const rows = JSON.parse(localStorage.getItem(CREW_ROWS_KEY) ?? 'null') as { positions: { mnemonic: string; title: string }[] }[] | null;
+    return rows ? rows.flatMap(row => row.positions).filter(position => position.title).map((position): [string, string] => [position.mnemonic, position.title]) : null;
+  } catch { return null; }
+}
+
+/** Sends the crew to the engine. */
+const sendCrew = () => post({ k: 'crew', crew: keptCrew() });
 
 /** Sends a message to the engine. */
 function post(message: ToEngine, transfer: Transferable[] = []) { getPort().postMessage(message, transfer); }

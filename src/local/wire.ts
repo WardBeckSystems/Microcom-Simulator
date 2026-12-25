@@ -13,6 +13,7 @@ export type ToEngine =
   | { k: 'link'; id: number; facility: number }
   | { k: 'ltx'; id: number; bytes: Uint8Array }
   | { k: 'lclose'; id: number }
+  | { k: 'crew'; crew: [string, string][] | null }
   | { k: 'ping' }
   | { k: 'bye' };
 

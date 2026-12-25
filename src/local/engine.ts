@@ -5,7 +5,7 @@
  * Why a separate file: the state of the matrix and its changes are one job. `host.ts` calls it for each request.
  * The Rust copy is rust/src/engine.rs (with its views in rust/src/views.rs).
  */
-import { masterControlKeys } from './demo';
+import { masterControlKeys, nameCrew } from './demo';
 import { masterControl } from './venues';
 import { FacilityConfiguration, KEY_LABELS, TERMINALS, phantomName, type FacilityJson, type McomFiles, type Pending } from './config';
 import { Profile } from './profile';
@@ -174,6 +174,12 @@ export class Engine {
     this.facilities[facilityIndex] = FacilityConfiguration.fromMcomFiles(files);
     this.log('upload', `imported setup ${setup} from ${from}`, facilityIndex);
     this.changedConfiguration(facilityIndex);
+  }
+
+  /** Puts an edited crew on the crew ports of every venue. Why: the `crew` message of a page. */
+  setCrew(crew: [string, string][] | null) {
+    if (!this.profile.venues) return;
+    for (const facility of nameCrew(this.profile, this.facilities, crew)) this.changedConfiguration(facility);
   }
 
   // ---- Live control ------------------------------------------------------------------------
