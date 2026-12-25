@@ -16,7 +16,13 @@ Without a parameter the engine is local on `*.github.io` and `file:`. Elsewhere 
 
 ## Engine message set (`src/matrix/types.ts`)
 
-`PROTOCOL = 2` (`:15`): a configuration change sends `cfgdelta` messages, not a whole snapshot. A page can ask for people with `{t:'getmeta', facility}`. Binary audio frames are 16 kHz mono int16. The local engine and the Rust engine use the same set.
+`PROTOCOL = 2` (`:15`): a configuration change sends `cfgdelta` messages, not a whole snapshot. A page can ask for people with `{t:'getmeta', facility}`. Binary audio frames are 16 kHz mono int16. The local engine and the Rust engine use the same set, but the Rust (Tap) engine refuses `history, heard, near, panellink, fault, import` with `{t:'error', message:'not in the Tap engine'}` (`rust/src/host.rs:39`, `:330-332`).
+
+Server messages (`src/matrix/types.ts:175-192`): `snapshot, cfgdelta, routes, levels, event, links, station, error, hello, panellink, audio, meta, facmeta, history, said, blip, near`. Client messages (`:195-210`): `key{gid,slot,action}, xt{facility,n,on}, clear, station{gid}, extkeys{gid,keys}, panelmodel{gid,model}, panellink{gid}, audio{on,gid?}, talent{gid,mic?,cough?}, fault{facility,faults}, meta{gid,meta}, facmeta{facility,meta}, history{gid}, heard{gid,blip,emitter,snr}, near`, and `getmeta` (`src/local/host.ts:252`). Tuples: route `[src, dst, kind, gain, via]`, port `[gid, kind, label, mnemonic, overlay, termType, hasKeys]` (`types.ts:26-35`).
+
+## Page to local engine (SharedWorker port)
+
+To the engine: `{k:'open', id, token, page}`, `msg{id,data}`, `close{id}`, `clip{id,token,clip}`, `link{id,facility}`, `ltx{id,bytes}`, `lclose{id}`, `ping` (every 3 s), `bye`. From the engine: `open`, `msg`, `closed{id,reason?}`, `clip{id,wav}`, `lrx{id,bytes}` (`src/local/wire.ts:8-25`, `socket.ts:40-41`). A page silent for 150 s is dropped (`src/local/serve.ts:13`, `:54`). IndexedDB keys: `secret` and `state` (`serve.ts:17-27`). Without `SharedWorker` the engine runs in the page (`socket.ts:19-34`).
 
 ## Panel routes (`src/panel/route.ts`)
 
@@ -38,6 +44,7 @@ Without a parameter the engine is local on `*.github.io` and `file:`. Elsewhere 
 | `microcom.strip.station` | last station of the strip | `src/strip/model.ts:14` |
 | `mcom-matrix-ui` | facility filter and selection | `src/matrix/main.ts:28` |
 | `mc3.prod` | last production in MicroCOM III | `src/mc3/web.ts:21` |
+| `m26-seen-<gid>` | the last 400 seen said items of a 2026 panel | `src/m2026/screen.ts` |
 
 SharedWorker name: `mcom-engine` (`src/local/socket.ts:28`).
 
@@ -55,7 +62,7 @@ Keys `name, facilityPrefix, ports, slice, sections, mcomSize, tcpBase, httpPort,
 | `GET /api/microcom/poll?id=n` | — | `{msgs}` |
 | `POST /api/microcom/close` | `{id}` | `{ok:true}` |
 
-An idle connection is dropped after 150 s (`rust/src/host.rs:31`); a later request gives 404. State file `microcom.json` holds only a patch keyed by venue (`rust/src/stable.rs`, `difference.rs`).
+`GET /api/microcom` gives `{ok, ports, productions, slice, clients, routes, active, proto, dsp}` (`rust/src/lib.rs:15`). Errors: 400 (bad body or no id), 404 (unknown connection) (`rust/src/plugin.rs:44-84`). Each connection queues at most 500 messages (`host.rs:34`). An idle connection is dropped after 150 s (`rust/src/host.rs:31`); a later request gives 404. State file `microcom.json` holds `{base: "venues-1", layout: "venue", patch}`: only the changes from the built programming, written through `microcom.json.tmp` (`rust/src/host.rs:160-170`, `:282`; `stable.rs`, `difference.rs`). A file without that `base` is set aside as `microcom.classic.json` (`host.rs:228-232`). Audio flows are `wbs-microcom-<port>` out and `wbs-microcom-rx-<port>` in (`rust/src/lib.rs`). The Tap registers plugin `microcom`, app model `M7003`, domain Intercom (`rust/src/plugin.rs:91-99`).
 
 ## Calls to other parts
 
@@ -76,3 +83,7 @@ Test variables: `PLACEMENTS`, `PARITY_RECORD`, `EMU_TRACE_N`, `EMU_DUMP`, `MCOM_
 ## CI (`.github/workflows/pages.yml`)
 
 On push to `main`: `npm ci`, the venues check against Placements.WBSps.ca, `npm test`, `npm run build:static`, deploy to GitHub Pages.
+
+## Audit coverage
+
+Read line by line: `src/local/socket.ts`, `wire.ts`, `serve.ts`, `rust/src/plugin.rs`, `kept.rs`, `rust/Cargo.toml`, `.github/workflows/pages.yml`, `src/strip/wire.ts` (in the sibling copy, checked equal in shape), this page. Read in part: `src/matrix/types.ts` (declarations, not comments), `rust/src/host.rs` (lines 25 to 290), `rust/src/lib.rs` (head). Searched only: the rest of `src/` (`emu/`, `local/`, `matrix/`, `m2026/`, `mc3/`, `panel/`, `strip/`), the rest of `rust/src/`, `test/`. Sample only: `data/venues.json`. NOT read: `tools/venues.mjs`, `bin/mc3.mjs` (searched), HTML pages, CSS, `vite.config.ts`, `package.json`, `MATRIX.md`, `MC3.md`, `TEST.md`, `README.md`, `vendor/`. No test was run.
