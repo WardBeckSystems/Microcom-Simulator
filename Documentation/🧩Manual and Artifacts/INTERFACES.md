@@ -16,7 +16,14 @@ Do not edit by hand. A value built at run time does not appear here.
 
 | Path | In |
 |---|---|
+| `/api/bitspitters` | [`rust/src/audio.rs`](../../rust/src/audio.rs) |
+| `/api/microcom` | [`rust/src/host.rs`](../../rust/src/host.rs) |
+| `/api/microcom/close` | [`rust/src/plugin.rs`](../../rust/src/plugin.rs) |
+| `/api/microcom/open` | [`rust/src/host.rs`](../../rust/src/host.rs) |
+| `/api/microcom/poll` | [`rust/src/plugin.rs`](../../rust/src/plugin.rs) |
+| `/api/microcom/send` | [`rust/src/plugin.rs`](../../rust/src/plugin.rs) |
 | `/api/state` | [`src/local/mode.ts`](../../src/local/mode.ts) |
+| `/api/statebase` | [`rust/src/kept.rs`](../../rust/src/kept.rs) |
 
 ## Web pages
 
