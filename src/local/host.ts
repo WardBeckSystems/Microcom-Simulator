@@ -75,7 +75,9 @@ export interface Out { json(message: EngineMessage): void; binary(frame: ArrayBu
 export interface Connection { message(data: string | ArrayBuffer): void; close(): void }
 
 /** The name of the base of the saved patch: this version of the venues' programming (BASE in rust/src/host.rs). */
-export const BASE = 'venues-1';
+export const BASE = 'venues-2';
+/** An older base whose patches still apply: venues-2 added the crew and its keys, so a patch of the user's changes keeps. */
+const KEPT_BASE = 'venues-1';
 
 /** The requests that a panel-link client can send. */
 const STATION_OPERATIONS = new Set(['key', 'station', 'panellink', 'talent', 'meta', 'history', 'heard', 'near']);
@@ -111,7 +113,7 @@ export class Host {
       const stored = state as { base?: string; layout?: string; patch?: unknown } | null;
       // A patch keyed by venue (layout "venue", stable.ts), or an older one keyed by production number.
       const byVenue = !!stored && stored.layout === LAYOUT;
-      if (stored && stored.base === BASE) {
+      if (stored && (stored.base === BASE || stored.base === KEPT_BASE)) {
         const st = byVenue
           ? listed(apply(this.base, stored.patch ?? {}) as Record<string, unknown>, this.venueKeys, profile.slice, profile.facilities)
           : facilitiesListed(apply(facilitiesKeyed(built), stored.patch ?? {}) as Record<string, unknown>, profile.facilities);

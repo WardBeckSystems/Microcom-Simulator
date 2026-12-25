@@ -15,7 +15,7 @@ import { FacilityConfiguration, KEY_LABELS } from './config';
 import type { Profile } from './profile';
 import type { ExtensionKey } from './routing';
 import { pad2, pad3 } from './profile';
-import { AUXILIARY, SUB_MICROPHONE, VENUES, masterControl } from './venues';
+import { AUXILIARY, CREW, CREW_PORT, FRONT_ROW, SUB_MICROPHONE, VENUES, masterControl } from './venues';
 
 export { buildMeta, type Meta } from './people';
 
@@ -153,6 +153,7 @@ export function buildVenues(profile: Profile): [FacilityConfiguration[], Record<
       if (venue && bus <= 32) { const [panelMnemonic, role] = venue.ports[bus - 1]; mnemonic = panelMnemonic; description = `${venue.name} ${role || panelMnemonic}`; }
       else if (venue && bus === SUB_MICROPHONE) { mnemonic = 'SUBM'; description = `${venue.name} SUB MIC`; }
       else if (venue && bus === AUXILIARY) { mnemonic = 'AUX'; description = `${venue.name} AUX`; }
+      else if (venue && CREW[bus - CREW_PORT]) { const [crewMnemonic, title] = CREW[bus - CREW_PORT]; mnemonic = crewMnemonic; description = `${venue.name} ${title}`; }
       else {
         if (port.kind === 'panel') mnemonic = `P${pad3(bus)}`;
         else if (port.kind === 'ifb') mnemonic = `IF${pad2(bus - 24)}`;
@@ -171,7 +172,10 @@ export function buildVenues(profile: Profile): [FacilityConfiguration[], Record<
     for (let bus = 1; bus <= 24; bus++) {
       const terminalType = types[bus] ?? '1';
       configuration.term[bus] = terminalType;
-      const targets = (venue.keys[venue.ports[bus - 1][0]] ?? []).map(mnemonic => busOf.get(mnemonic)).filter((target): target is number => target !== undefined);
+      // Of the crew, a panel reaches the control room's front row only: those keys come first.
+      const frontRow = FRONT_ROW.map(position => CREW_PORT + position);
+      const targets = [...frontRow, ...(venue.keys[venue.ports[bus - 1][0]] ?? []).map(mnemonic => busOf.get(mnemonic)).filter((target): target is number => target !== undefined && !frontRow.includes(target))];
+      configuration.groups[bus] = [...frontRow, ...Array(24 - frontRow.length).fill(0)];
       const slots = KEY_LABELS[terminalType].map((label, slot) => (label ? slot : -1)).filter(slot => slot >= 0);
       const keys = Array.from({ length: 40 }, () => [0, 0]);
       for (let entry = 0; entry < Math.min(slots.length, targets.length); entry++) keys[slots[entry]] = [targets[entry], TL];

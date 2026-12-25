@@ -16,7 +16,7 @@
 use crate::configuration::{key_labels, Epc, FacilityConfiguration};
 use crate::profile::{pad2, pad3, Profile};
 use crate::routing::ExtendedKey;
-use crate::venues::{self, AUXILIARY, SUB_MICROPHONE};
+use crate::venues::{self, AUXILIARY, CREW, CREW_PORT, FRONT_ROW, SUB_MICROPHONE};
 use std::collections::BTreeMap;
 
 pub use crate::people::{build_meta, Meta};
@@ -202,6 +202,10 @@ pub fn build_venues(profile: &Profile) -> Demo {
                 }
                 (Some(venue), SUB_MICROPHONE) => ("SUBM".into(), format!("{} SUB MIC", venue.name)),
                 (Some(venue), AUXILIARY) => ("AUX".into(), format!("{} AUX", venue.name)),
+                (Some(venue), _) if (CREW_PORT..CREW_PORT + CREW.len() as i64).contains(&bus) => {
+                    let (mnemonic, title) = CREW[(bus - CREW_PORT) as usize];
+                    (mnemonic.into(), format!("{} {}", venue.name, title))
+                }
                 _ => {
                     let mnemonic = match port.kind {
                         "panel" => format!("P{}", pad3(bus)),
@@ -229,7 +233,13 @@ pub fn build_venues(profile: &Profile) -> Demo {
             let type_code = types.iter().find(|(number, _)| *number == bus).map(|(_, type_code)| *type_code).unwrap_or("1");
             configuration.term.insert(bus, type_code.into());
             let mnemonic = &venue.ports[(bus - 1) as usize].0;
-            let targets: Vec<i64> = venue.keys.get(mnemonic).map(|names| names.iter().filter_map(|target| bus_of.get(target).copied()).collect()).unwrap_or_default();
+            // Of the crew, a panel reaches the control room's front row only: those keys come first.
+            let front_row: Vec<i64> = FRONT_ROW.iter().map(|position| CREW_PORT + position).collect();
+            let mut targets = front_row.clone();
+            targets.extend(venue.keys.get(mnemonic).map(|names| names.iter().filter_map(|target| bus_of.get(target).copied()).filter(|target| !front_row.contains(target)).collect::<Vec<i64>>()).unwrap_or_default());
+            let mut groups = front_row.clone();
+            groups.resize(24, 0);
+            configuration.groups.insert(bus, groups);
             let labels = key_labels(type_code).unwrap_or_default();
             let slots: Vec<usize> = labels.iter().enumerate().filter(|(_, label)| !label.is_empty()).map(|(index, _)| index).collect();
             let mut keys = vec![[0i64, 0i64]; 40];

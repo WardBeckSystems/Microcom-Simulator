@@ -82,3 +82,40 @@ pub fn all() -> &'static [Venue] {
 pub fn master_control() -> Option<usize> {
     all().iter().position(|venue| venue.key == MASTER_CONTROL)
 }
+
+/// The first port of the crew: the positions of the control, replay and acquisitions rooms, one port each.
+pub const CREW_PORT: i64 = 35;
+/// The crew of each production: (mnemonic, title), in port order. The same as src/local/venues.ts.
+pub const CREW: [(&str, &str); 29] = [
+    ("CDIR", "DIRECTOR"),
+    ("SWIT", "SWITCHER"),
+    ("CGFX", "GRAPHICS"),
+    ("SHAD", "CAMERA SHADING"),
+    ("CPRD", "PRODUCER"),
+    ("MGFX", "GRAPHICS"),
+    ("SPRD", "PRODUCER"),
+    ("EXEC", "EXECUTIVE"),
+    ("SDIR", "DIRECTOR"),
+    ("RPL1", "REPLAY OPERATOR 1"),
+    ("RPL2", "REPLAY OPERATOR 2"),
+    ("RPL3", "REPLAY OPERATOR 3"),
+    ("RPL4", "REPLAY OPERATOR 4"),
+    ("PLY1", "PLAYOUT 1"),
+    ("PLY2", "PLAYOUT 2"),
+    ("PLY3", "PLAYOUT 3"),
+    ("PLY4", "PLAYOUT 4"),
+    ("RPRD", "PRODUCER"),
+    ("RDIR", "DIRECTOR"),
+    ("ING1", "INGEST 1"),
+    ("ING2", "INGEST 2"),
+    ("ING3", "INGEST 3"),
+    ("ING4", "INGEST 4"),
+    ("FED1", "REMOTE FEED 1"),
+    ("FED2", "REMOTE FEED 2"),
+    ("SAT1", "SATELLITE FEED 1"),
+    ("SAT2", "SATELLITE FEED 2"),
+    ("APRD", "PRODUCER"),
+    ("AENG", "ENGINEER"),
+];
+/// The control room's front row, as places in CREW: the only crew that panels and turrets have keys for.
+pub const FRONT_ROW: [i64; 4] = [0, 1, 2, 3];

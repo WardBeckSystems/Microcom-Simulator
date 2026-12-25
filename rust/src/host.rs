@@ -167,7 +167,9 @@ impl SaveJob {
 
 /// The name of the base of the patch in microcom.json: this version of the venues' programming.
 /// Why: a patch against another base must not be applied.
-pub const BASE: &str = "venues-1";
+pub const BASE: &str = "venues-2";
+/// An older base whose patches still apply: venues-2 added the crew and its keys, so a patch of the user's changes keeps.
+const KEPT_BASE: &str = "venues-1";
 
 /// Makes an error message {t: 'error', message}. Why: the client shows this message.
 fn error_message(message: impl Into<String>) -> Value {
@@ -208,7 +210,7 @@ impl Host {
         let mut fresh = true;
         let mut convert = false;
         match saved {
-            Some(saved_file) if saved_file.get("base").and_then(|base_name| base_name.as_str()) == Some(BASE) => {
+            Some(saved_file) if saved_file.get("base").and_then(|base_name| base_name.as_str()).is_some_and(|name| name == BASE || name == KEPT_BASE) => {
                 let patch = saved_file.get("patch").cloned().unwrap_or(json!({}));
                 // A patch keyed by venue (layout "venue"), or an older one keyed by production number.
                 let by_venue = saved_file.get("layout").and_then(|layout| layout.as_str()) == Some(stable::LAYOUT);
@@ -916,7 +918,7 @@ mod tests {
     }
 
     /// The shape of the venues' programming that BASE "venues-1" names.
-    const BASE_SHAPE: u64 = 1_130_993_202_199_627_466;
+    const BASE_SHAPE: u64 = 10840223715721850800;
 
     #[test]
     fn base_names_the_shape_of_the_venues() {
