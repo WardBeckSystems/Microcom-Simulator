@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -29,12 +29,13 @@ describe.skipIf(!placements)('data/venues.json against the placements', () => {
 
   it('puts a new placement at the end, and --check sees it first', () => {
     const temporary = mkdtempSync(join(tmpdir(), 'venues-'));
-    cpSync(join(placements!, 'placements'), join(temporary, 'placements'), { recursive: true });
+    cpSync(join(placements!, 'Places'), join(temporary, 'Places'), { recursive: true });
     const index = JSON.parse(readFileSync(join(placements!, 'index.json'), 'utf8'));
     const first = index.sports.order[0];
     index.sports.order.unshift('zznew');
-    const place = JSON.parse(readFileSync(join(temporary, 'placements', `sports.${first}.json`), 'utf8'));
-    writeFileSync(join(temporary, 'placements', 'sports.zznew.json'), JSON.stringify({ ...place, name: 'NEW PLACE' }));
+    const place = JSON.parse(readFileSync(join(temporary, 'Places', first.toUpperCase(), `sports.${first}.json`), 'utf8'));
+    mkdirSync(join(temporary, 'Places', 'ZZNEW'));
+    writeFileSync(join(temporary, 'Places', 'ZZNEW', 'sports.zznew.json'), JSON.stringify({ ...place, name: 'NEW PLACE' }));
     writeFileSync(join(temporary, 'index.json'), JSON.stringify(index));
     const out = join(temporary, 'venues.json');
     writeFileSync(out, readFileSync(data, 'utf8'));
