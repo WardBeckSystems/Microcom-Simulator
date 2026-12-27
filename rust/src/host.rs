@@ -55,7 +55,7 @@ pub const ADMIN: Role = Role { admin: true, global_port_id: None };
 /// Gives the ports that a panel can see: its own port, or its whole production for a producer panel.
 /// Why: `station_view` filters the messages to these ports.
 pub fn view_scope(engine: &Engine, global_port_id: i64) -> HashSet<i64> {
-    if engine.panel_models.get(&global_port_id).map(|model| PRODUCER_MODELS.contains(&model.as_str())).unwrap_or(false) {
+    if engine.settings.panel_models.get(&global_port_id).map(|model| PRODUCER_MODELS.contains(&model.as_str())).unwrap_or(false) {
         if let Ok(port) = engine.profile.port(global_port_id) {
             let slice_length = engine.profile.slice;
             let facility = port.facility as i64;
@@ -197,11 +197,11 @@ impl Host {
         let mut engine = Engine::new(profile, None);
         let (configurations, extended, models) = demo::build(&engine.profile);
         engine.facilities = configurations;
-        engine.extended_keys = extended;
-        engine.panel_models = models;
+        engine.settings.extended_keys = extended;
+        engine.settings.panel_models = models;
         let (meta, facility_metadata) = demo::build_meta(&engine.profile, &engine.facilities);
-        engine.meta = meta;
-        engine.facility_metadata = facility_metadata;
+        engine.settings.meta = meta;
+        engine.settings.facility_metadata = facility_metadata;
         let venue_keys = stable::venue_keys();
         let slice = engine.profile.slice;
         let built = engine.state();
@@ -223,7 +223,7 @@ impl Host {
                 engine.set_talent_state(state.get("talent"));
                 fresh = false;
                 if !by_venue {
-                    engine.log("config", "microcom.json keyed by production number: saved again keyed by venue", None);
+                    engine.notices.log("config", "microcom.json keyed by production number: saved again keyed by venue", None);
                     convert = true;
                 }
             }
@@ -231,12 +231,12 @@ impl Host {
                 if let Some(path) = &store {
                     let _ = std::fs::write(path.with_file_name("microcom.classic.json"), saved_file.to_string());
                 }
-                engine.log("config", "an older whole microcom.json set aside as microcom.classic.json", None);
+                engine.notices.log("config", "an older whole microcom.json set aside as microcom.classic.json", None);
             }
             None => {}
         }
         if fresh {
-            engine.log("config", "venue programming loaded for every production", None);
+            engine.notices.log("config", "venue programming loaded for every production", None);
         }
         engine.recompute(false);
         engine.changed_all();
@@ -264,8 +264,8 @@ impl Host {
             "matrix up: {} ports, {} productions x {}; running in the Ward-Beck Audio Tap",
             profile.ports, profile.facilities, profile.slice
         );
-        host.engine.log("system", &text, None);
-        host.engine.outbox.clear();
+        host.engine.notices.log("system", &text, None);
+        host.engine.notices.outbox.clear();
         host
     }
 
@@ -275,7 +275,7 @@ impl Host {
     /// Why: `save` writes it, and the whole-console .WBS file holds it.
     pub fn saved(&mut self) -> Value {
         let slice = self.engine.profile.slice;
-        for production in std::mem::take(&mut self.engine.changed) {
+        for production in std::mem::take(&mut self.engine.save.changed) {
             let (Some(part), Some(slot)) = (self.base_parts.get(production), self.patches.get_mut(production)) else { continue };
             let now = stable::keyed_production(&self.engine.production_state(production), production, &self.production_keys, slice);
             *slot = difference::difference(&now, part);
@@ -406,7 +406,7 @@ impl Host {
     /// Puts each message that the engine published into the queue of each connection.
     /// Why: each operator must get each broadcast.
     pub fn distribute(&mut self) {
-        let published = std::mem::take(&mut self.engine.outbox);
+        let published = std::mem::take(&mut self.engine.notices.outbox);
         if published.is_empty() {
             return;
         }
@@ -779,14 +779,14 @@ mod tests {
         let engine = &host.engine;
         let venue_list = crate::venues::all();
         assert!(venue_list.len() > 100 && venue_list.len() <= 150, "{} venues", venue_list.len());
-        assert_eq!(engine.facility_metadata[&0]["name"], json!(venue_list[0].name));
+        assert_eq!(engine.settings.facility_metadata[&0]["name"], json!(venue_list[0].name));
         assert_eq!(engine.facilities[0].mnemonic[&1].trim(), venue_list[0].ports[0].0);
-        assert_eq!(engine.facility_metadata[&149]["name"], "SPARE 150");
+        assert_eq!(engine.settings.facility_metadata[&149]["name"], "SPARE 150");
         // `SUB MIC` and `AUX`: in each venue, with the descending sweep as source, routed nowhere.
         for production in 0..venue_list.len() as i64 {
             assert_eq!(engine.facilities[production as usize].mnemonic[&33].trim(), "SUBM");
             assert_eq!(engine.facilities[production as usize].mnemonic[&34].trim(), "AUX");
-            assert_eq!(engine.meta[&(production * 64 + 33)]["source"], "SWEEP DN");
+            assert_eq!(engine.settings.meta[&(production * 64 + 33)]["source"], "SWEEP DN");
         }
         assert!(engine.routes.is_empty(), "no audio routed to any venue");
         // The saved file holds only the changes: nothing yet.
@@ -798,10 +798,10 @@ mod tests {
         let mut host = host();
         let master = crate::venues::master_control().unwrap() as i64;
         let master_control_port = master * 64 + 1;
-        assert_eq!(host.engine.extended_keys[&master_control_port][0].targets, vec![1]);
+        assert_eq!(host.engine.settings.extended_keys[&master_control_port][0].targets, vec![1]);
         host.request(&json!({"t": "mcrvenue", "facility": 3}));
-        assert_eq!(host.engine.extended_keys[&master_control_port][0].targets, vec![3 * 64 + 1]);
-        assert_eq!(host.engine.facility_metadata[&master]["controls"], 3);
+        assert_eq!(host.engine.settings.extended_keys[&master_control_port][0].targets, vec![3 * 64 + 1]);
+        assert_eq!(host.engine.settings.facility_metadata[&master]["controls"], 3);
         let saved = host.saved().to_string();
         assert!(saved.len() < 4000, "the patch is small: {saved}");
         assert!(host.request(&json!({"t": "mcrvenue", "facility": 150})).is_some());
@@ -826,14 +826,14 @@ mod tests {
         assert!(host.request(&json!({"t": "talent", "gid": 2 * 64 + 25, "mic": false, "cough": true})).is_none());
         host.save();
         let again = Host::new(Some(path.clone()));
-        assert_eq!(again.engine.panel_models.get(&3).map(String::as_str), Some("M7864"));
-        assert_eq!(again.engine.meta[&7]["name"], "Pat Q");
-        assert_eq!(again.engine.facility_metadata[&master]["controls"], 5, "MASTER CONTROL's venue");
-        assert_eq!(again.engine.extended_keys[&(master * 64 + 1)][0].targets, vec![5 * 64 + 1]);
-        assert_eq!(again.engine.extended_keys[&(2 * 64 + 2)][0].label, "TEST");
+        assert_eq!(again.engine.settings.panel_models.get(&3).map(String::as_str), Some("M7864"));
+        assert_eq!(again.engine.settings.meta[&7]["name"], "Pat Q");
+        assert_eq!(again.engine.settings.facility_metadata[&master]["controls"], 5, "MASTER CONTROL's venue");
+        assert_eq!(again.engine.settings.extended_keys[&(master * 64 + 1)][0].targets, vec![5 * 64 + 1]);
+        assert_eq!(again.engine.settings.extended_keys[&(2 * 64 + 2)][0].label, "TEST");
         assert_eq!(again.engine.facilities[2].mnemonic[&13].trim(), "XPT1");
         assert_eq!(again.engine.facilities[2].keys[&1], vec![[2, 3]]);
-        let talent = again.engine.talent_state(2 * 64 + 25);
+        let talent = again.engine.settings.talent_state(2 * 64 + 25);
         assert_eq!((talent.microphone, talent.cough), (false, true), "the talent's MIC and COUGH");
         for part in ["facilities", "extKeys", "panelModels", "talent", "meta", "facMeta"] {
             if let (Some(reloaded), Some(original)) =
@@ -862,7 +862,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&folder);
         std::fs::write(&path, json!({"base": BASE, "patch": {"meta": {"7": {"name": {"$": null}, "who": "old"}}}}).to_string()).unwrap();
         let again = Host::new(Some(path.clone()));
-        assert_eq!(again.engine.meta[&7]["who"], "old");
+        assert_eq!(again.engine.settings.meta[&7]["who"], "old");
         let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(file["layout"], "venue");
         assert_eq!(file["patch"]["meta"][&venue_port]["who"], "old");
@@ -960,12 +960,12 @@ mod tests {
             host.request(edit);
             assert_eq!(host.saved(), host.saved_full(), "after {edit}");
         }
-        assert_eq!(host.engine.facility_metadata[&master]["controls"], 0);
-        assert!(host.engine.changed.is_empty(), "saved() took the changed productions");
+        assert_eq!(host.engine.settings.facility_metadata[&master]["controls"], 0);
+        assert!(host.engine.save.changed.is_empty(), "saved() took the changed productions");
         // A load marks every production.
         let state = host.engine.state();
         host.engine.load(&state);
-        assert_eq!(host.engine.changed.len(), 150);
+        assert_eq!(host.engine.save.changed.len(), 150);
         assert_eq!(host.saved(), host.saved_full());
     }
 
@@ -991,7 +991,7 @@ mod tests {
         let (saved_time, _) = timed(|| host.saved());
         host.request(&json!({"t": "meta", "gid": 3 * 64 + 5, "meta": {"name": "Pat Q"}}));
         host.tick();
-        host.engine.save_due = 1.0;
+        host.engine.save.save_due = 1.0;
         let (tick_time, job) = timed(|| host.tick_job());
         let (id, first) = host.open();
         let opened: usize = first.iter().map(|message| message.to_string().len()).sum();

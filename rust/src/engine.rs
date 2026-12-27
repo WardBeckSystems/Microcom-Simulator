@@ -74,6 +74,101 @@ impl LogEntry {
     }
 }
 
+/// What waits to be saved and to be broadcast after a change of configuration.
+#[derive(Default)]
+pub struct SaveState {
+    dirty_configuration: bool,
+    /// The productions whose configuration changed since the last broadcast (Microcom-Simulator#1).
+    /// Why: `flush` sends a `cfgdelta` of each, not a whole snapshot.
+    configuration_changed: BTreeSet<usize>,
+    /// The time when a save is due (0: none is).
+    pub save_due: f64,
+    /// The productions whose saved state changed since the host last made its patch (Microcom-Simulator#1).
+    /// Why: the save makes the patch again for these productions only, not for all 150.
+    pub changed: BTreeSet<usize>,
+}
+
+impl SaveState {
+    /// Marks the configuration of `production` as changed. Why: the next tick sends one broadcast for many changes.
+    pub fn changed_configuration(&mut self, production: usize) {
+        self.dirty_configuration = true;
+        self.configuration_changed.insert(production);
+    }
+
+    /// Gives the productions whose configuration changed, and forgets them (None: nothing to broadcast).
+    fn take_configuration_changes(&mut self) -> Option<BTreeSet<usize>> {
+        std::mem::take(&mut self.dirty_configuration).then(|| std::mem::take(&mut self.configuration_changed))
+    }
+
+    /// Sets the save time to `SAVE_DELAY_SECONDS` from now. Why: each change must be saved, but not at once.
+    pub fn save_soon(&mut self) {
+        self.save_due = now() + SAVE_DELAY_SECONDS;
+    }
+
+    /// Gives true once when the save time has passed at `time`.
+    fn take_due(&mut self, time: f64) -> bool {
+        let due = self.save_due != 0.0 && time > self.save_due;
+        if due {
+            self.save_due = 0.0;
+        }
+        due
+    }
+}
+
+/// The event log and the messages that wait for the connections.
+#[derive(Default)]
+pub struct EventOutbox {
+    pub events: Vec<LogEntry>,
+    pub sequence: u64,
+    /// The messages published since the host last collected them. Each connection hears them.
+    pub outbox: Vec<Value>,
+}
+
+impl EventOutbox {
+    /// Adds an entry to the event log and publishes it. Why: the operators see each change.
+    pub fn log(&mut self, kind: &str, text: &str, facility: Option<i64>) {
+        self.sequence += 1;
+        let entry = LogEntry { id: self.sequence, time: now(), kind: kind.into(), text: text.into(), facility };
+        let message = json!({"t": "event", "e": entry.json()});
+        self.events.push(entry);
+        if self.events.len() > 1000 {
+            self.events.remove(0);
+        }
+        self.publish(message);
+    }
+
+    /// Puts a message in the outbox. Why: the host gives the outbox to each connection.
+    pub fn publish(&mut self, message: Value) {
+        self.outbox.push(message);
+    }
+}
+
+/// What the operators set on the panels, the people and the places. microcom.json keeps it.
+#[derive(Default)]
+pub struct PanelSettings {
+    pub extended_keys: BTreeMap<i64, Vec<ExtendedKey>>,
+    pub panel_models: BTreeMap<i64, String>,
+    pub talent: BTreeMap<i64, Talent>,
+    pub meta: BTreeMap<i64, Map<String, Value>>,
+    pub facility_metadata: BTreeMap<i64, Map<String, Value>>,
+}
+
+impl PanelSettings {
+    /// Takes the maps of a saved state, on a matrix of `ports` ports. The talent state is not one of them
+    /// (`set_talent_state` sets it).
+    fn load(&mut self, saved: &Value, ports: i64) {
+        self.extended_keys = integer_map(saved.get("extKeys"), |value| extended_keys_of(value, ports).ok());
+        self.panel_models = integer_map(saved.get("panelModels"), |value| value.as_str().map(String::from));
+        self.meta = integer_map(saved.get("meta"), |value| value.as_object().cloned());
+        self.facility_metadata = integer_map(saved.get("facMeta"), |value| value.as_object().cloned());
+    }
+
+    /// Gives the talent state of port `global_port_id` (default: `MIC` on, no COUGH). Why: the routing and the station view use it.
+    pub fn talent_state(&self, global_port_id: i64) -> Talent {
+        self.talent.get(&global_port_id).copied().unwrap_or_default()
+    }
+}
+
 /// The matrix engine. Why: one value holds the whole state of the matrix.
 pub struct Engine {
     pub profile: Profile,
@@ -81,25 +176,11 @@ pub struct Engine {
     pub active: Active,
     /// The external triggers that are on: (facility, number).
     pub external_triggers: HashSet<(i64, i64)>,
-    pub extended_keys: BTreeMap<i64, Vec<ExtendedKey>>,
-    pub panel_models: BTreeMap<i64, String>,
-    pub talent: BTreeMap<i64, Talent>,
-    pub meta: BTreeMap<i64, Map<String, Value>>,
-    pub facility_metadata: BTreeMap<i64, Map<String, Value>>,
+    pub settings: PanelSettings,
     pub routes: Routes,
     pub relays: Relays,
-    pub events: Vec<LogEntry>,
-    pub sequence: u64,
-    /// The messages published since the host last collected them. Each connection hears them.
-    pub outbox: Vec<Value>,
-    dirty_configuration: bool,
-    /// The productions whose configuration changed since the last broadcast (Microcom-Simulator#1).
-    /// Why: `flush` sends a `cfgdelta` of each, not a whole snapshot.
-    configuration_changed: BTreeSet<usize>,
-    pub save_due: f64,
-    /// The productions whose saved state changed since the host last made its patch (Microcom-Simulator#1).
-    /// Why: the save makes the patch again for these productions only, not for all 150.
-    pub changed: BTreeSet<usize>,
+    pub notices: EventOutbox,
+    pub save: SaveState,
     /// The venues that hold a DSP (Digital Signal Processing) chunk (Tap #17). Why: only a visited venue costs DSP.
     pub chunks: Chunks,
     /// The crosspoint gains of the active venues, made again after each change (Tap #17). Why: the mix engine reads it.
@@ -154,20 +235,11 @@ impl Engine {
             facilities: vec![FacilityConfiguration::default(); production_count],
             active: Active::new(),
             external_triggers: HashSet::new(),
-            extended_keys: BTreeMap::new(),
-            panel_models: BTreeMap::new(),
-            talent: BTreeMap::new(),
-            meta: BTreeMap::new(),
-            facility_metadata: BTreeMap::new(),
+            settings: PanelSettings::default(),
             routes: Routes::new(),
             relays: Relays::new(),
-            events: Vec::new(),
-            sequence: 0,
-            outbox: Vec::new(),
-            dirty_configuration: false,
-            configuration_changed: BTreeSet::new(),
-            save_due: 0.0,
-            changed: BTreeSet::new(),
+            notices: EventOutbox::default(),
+            save: SaveState::default(),
             chunks: Chunks::new(production_count),
             mix: MixTable::default(),
         };
@@ -189,29 +261,26 @@ impl Engine {
             }
         }
         let ports = self.profile.ports;
-        self.extended_keys = integer_map(saved.get("extKeys"), |value| extended_keys_of(value, ports).ok());
-        self.panel_models = integer_map(saved.get("panelModels"), |value| value.as_str().map(String::from));
-        self.meta = integer_map(saved.get("meta"), |value| value.as_object().cloned());
-        self.facility_metadata = integer_map(saved.get("facMeta"), |value| value.as_object().cloned());
+        self.settings.load(saved, ports);
         self.changed_all();
     }
 
     /// Marks `production` as changed for the save. Why: the save makes the patch again only for marked productions.
     pub fn changed_production(&mut self, production: usize) {
-        self.changed.insert(production);
+        self.save.changed.insert(production);
     }
 
     /// Marks the production of port `global_port_id` as changed for the save. Why: the port maps (people, keys) are saved by port.
     fn changed_port(&mut self, global_port_id: i64) {
         if let Ok(port) = self.profile.port(global_port_id) {
             let facility = port.facility;
-            self.changed.insert(facility);
+            self.save.changed.insert(facility);
         }
     }
 
     /// Marks every production as changed for the save. Why: a load replaces the whole state.
     pub fn changed_all(&mut self) {
-        self.changed.extend(0..self.facilities.len());
+        self.save.changed.extend(0..self.facilities.len());
     }
 
     /// Gives the saved state of `production` alone: `facilities` is its configuration (or null), `facMeta` its place,
@@ -226,12 +295,12 @@ impl Engine {
         }
         let facility_configuration = if production < self.facilities.len() && self.configured(production) { self.facilities[production].to_json() } else { Value::Null };
         let facility_metadata: Map<String, Value> =
-            self.facility_metadata.get(&(production as i64)).map(|map| (production.to_string(), Value::Object(map.clone()))).into_iter().collect();
+            self.settings.facility_metadata.get(&(production as i64)).map(|map| (production.to_string(), Value::Object(map.clone()))).into_iter().collect();
         json!({"facilities": facility_configuration,
-            "extKeys": of(&self.extended_keys, &ports, |keys| Value::Array(keys.iter().map(ExtendedKey::json).collect())),
-            "panelModels": of(&self.panel_models, &ports, |map| json!(map)),
-            "talent": of(&self.talent, &ports, |talent| json!({"mic": talent.microphone, "cough": talent.cough})),
-            "meta": of(&self.meta, &ports, |map| Value::Object(map.clone())), "facMeta": facility_metadata})
+            "extKeys": of(&self.settings.extended_keys, &ports, |keys| Value::Array(keys.iter().map(ExtendedKey::json).collect())),
+            "panelModels": of(&self.settings.panel_models, &ports, |map| json!(map)),
+            "talent": of(&self.settings.talent, &ports, |talent| json!({"mic": talent.microphone, "cough": talent.cough})),
+            "meta": of(&self.settings.meta, &ports, |map| Value::Object(map.clone())), "facMeta": facility_metadata})
     }
 
     /// Gives the state to save (microcom.json). Why: the host makes the patch from it.
@@ -245,7 +314,7 @@ impl Engine {
 
     /// Sets the talent `MIC` and COUGH from a saved state. Why: the venues' patch carries them.
     pub fn set_talent_state(&mut self, state: Option<&Value>) {
-        self.talent = integer_map(state, |value| {
+        self.settings.talent = integer_map(state, |value| {
             let object = value.as_object()?;
             let flag = |name: &str| object.get(name).map(crate::javascript::truthy);
             Some(Talent { microphone: flag("mic").unwrap_or(true), cough: flag("cough").unwrap_or(false) })
@@ -264,13 +333,13 @@ impl Engine {
         self.visit(production as usize);
         let keys = crate::demo::master_control_keys(&self.profile, &self.facilities, production as usize);
         self.set_extended_keys(master_control_port, keys)?;
-        let mut current = self.facility_metadata.get(&(master as i64)).cloned().unwrap_or_default();
+        let mut current = self.settings.facility_metadata.get(&(master as i64)).cloned().unwrap_or_default();
         current.insert("controls".into(), json!(production));
-        self.facility_metadata.insert(master as i64, current.clone());
+        self.settings.facility_metadata.insert(master as i64, current.clone());
         self.changed_production(master);
-        self.publish(json!({"t": "facmeta", "facility": master, "meta": current}));
-        self.log("config", &format!("MASTER CONTROL controls {}", self.facility_metadata.get(&production).and_then(|metadata| metadata.get("name")).and_then(|name| name.as_str()).unwrap_or("?")), Some(master as i64));
-        self.save_soon();
+        self.notices.publish(json!({"t": "facmeta", "facility": master, "meta": current}));
+        self.notices.log("config", &format!("MASTER CONTROL controls {}", self.settings.facility_metadata.get(&production).and_then(|metadata| metadata.get("name")).and_then(|name| name.as_str()).unwrap_or("?")), Some(master as i64));
+        self.save.save_soon();
         Ok(())
     }
 
@@ -281,47 +350,20 @@ impl Engine {
     }
 
     // ---- Events and publish ----------------------------------------------------------------
-    /// Adds an entry to the event log and publishes it. Why: the operators see each change.
-    pub fn log(&mut self, kind: &str, text: &str, facility: Option<i64>) {
-        self.sequence += 1;
-        let entry = LogEntry { id: self.sequence, time: now(), kind: kind.into(), text: text.into(), facility };
-        let message = json!({"t": "event", "e": entry.json()});
-        self.events.push(entry);
-        if self.events.len() > 1000 {
-            self.events.remove(0);
-        }
-        self.publish(message);
-    }
-
-    /// Puts a message in the outbox. Why: the host gives the outbox to each connection.
-    pub fn publish(&mut self, message: Value) {
-        self.outbox.push(message);
-    }
-
-    /// Marks the configuration of `production` as changed. Why: the next tick sends one broadcast for many changes.
-    pub fn changed_configuration(&mut self, production: usize) {
-        self.dirty_configuration = true;
-        self.configuration_changed.insert(production);
-    }
-
     /// Sends the collected configuration broadcast (the first half of a tick): it recomputes the routes, then sends a
     /// `cfgdelta` of each changed production, or one whole snapshot when more than `DELTA_MAXIMUM` changed.
     /// Why: many changes in one tick give one broadcast, and one key edit must not send all 150 productions
     /// (Microcom-Simulator#1: 1719 kilobytes before).
     pub fn flush(&mut self) -> bool {
-        if !self.dirty_configuration {
-            return false;
-        }
-        self.dirty_configuration = false;
+        let Some(changed) = self.save.take_configuration_changes() else { return false };
         self.recompute(true);
-        let changed = std::mem::take(&mut self.configuration_changed);
         if changed.len() > DELTA_MAXIMUM {
             let state = self.snapshot();
-            self.publish(json!({"t": "snapshot", "state": state}));
+            self.notices.publish(json!({"t": "snapshot", "state": state}));
         } else {
             for production in changed {
                 let delta = self.configuration_delta(production);
-                self.publish(delta);
+                self.notices.publish(delta);
             }
         }
         true
@@ -332,18 +374,9 @@ impl Engine {
     pub fn tick(&mut self) -> bool {
         self.release_idle(now());
         if self.flush() {
-            self.save_due = now() + SAVE_DELAY_SECONDS;
+            self.save.save_soon();
         }
-        if self.save_due != 0.0 && now() > self.save_due {
-            self.save_due = 0.0;
-            return true;
-        }
-        false
-    }
-
-    /// Sets the save time to `SAVE_DELAY_SECONDS` from now. Why: each change must be saved, but not at once.
-    fn save_soon(&mut self) {
-        self.save_due = now() + SAVE_DELAY_SECONDS;
+        self.save.take_due(now())
     }
 
     // ---- Live control ------------------------------------------------------------------------
@@ -369,7 +402,7 @@ impl Engine {
         let after = self.active.contains_key(&key_place);
         if after != before {
             let label = self.key_label(global_port_id, slot);
-            self.log(
+            self.notices.log(
                 "key",
                 &format!("{} {} {}", port.label, label, if after { "ON" } else { "off" }),
                 Some(port.facility as i64),
@@ -388,7 +421,7 @@ impl Engine {
             } else {
                 self.external_triggers.remove(&trigger);
             }
-            self.log("xt", &format!("external trigger XT{} {}", pad2(number), if on { "ON" } else { "off" }), Some(production));
+            self.notices.log("xt", &format!("external trigger XT{} {}", pad2(number), if on { "ON" } else { "off" }), Some(production));
             self.recompute(true);
         }
     }
@@ -403,7 +436,7 @@ impl Engine {
             Claim::Granted => {}
             Claim::Refused => {
                 let text = format!("{}: no DSP for the intercom (budget of {} venues spent)", self.profile.facility_name(production as i64), self.chunks.budget());
-                self.log("fault", &text, Some(production as i64));
+                self.notices.log("fault", &text, Some(production as i64));
             }
         }
     }
@@ -422,7 +455,7 @@ impl Engine {
     pub fn clear(&mut self) {
         self.active.clear();
         self.external_triggers.clear();
-        self.log("key", "all keys and triggers cleared", None);
+        self.notices.log("key", "all keys and triggers cleared", None);
         self.recompute(true);
     }
 
@@ -430,16 +463,16 @@ impl Engine {
     pub fn set_extended_keys(&mut self, global_port_id: i64, keys: Vec<ExtendedKey>) -> Result<(), String> {
         let label = self.profile.port(global_port_id)?.label.clone();
         let key_count = keys.len();
-        self.extended_keys.insert(global_port_id, keys);
+        self.settings.extended_keys.insert(global_port_id, keys);
         self.changed_port(global_port_id);
         let facility = self.profile.port(global_port_id)?.facility;
         let drop: Vec<(i64, i64)> = self.active.keys().filter(|(port, slot)| *port == global_port_id && *slot >= 100).copied().collect();
         for key_place in drop {
             self.active.remove(&key_place);
         }
-        self.log("config", &format!("{label}: {key_count} extended keys"), None);
-        self.changed_configuration(facility);
-        self.save_soon();
+        self.notices.log("config", &format!("{label}: {key_count} extended keys"), None);
+        self.save.changed_configuration(facility);
+        self.save.save_soon();
         Ok(())
     }
 
@@ -453,19 +486,14 @@ impl Engine {
         let port = self.profile.port(global_port_id)?.clone();
         let what = model.clone().unwrap_or_else(|| "from MCOM terminal type".into());
         match model {
-            Some(model) => self.panel_models.insert(global_port_id, model),
-            None => self.panel_models.remove(&global_port_id),
+            Some(model) => self.settings.panel_models.insert(global_port_id, model),
+            None => self.settings.panel_models.remove(&global_port_id),
         };
         self.changed_port(global_port_id);
-        self.log("config", &format!("{}: panel {what}", port.label), Some(port.facility as i64));
-        self.changed_configuration(port.facility);
-        self.save_soon();
+        self.notices.log("config", &format!("{}: panel {what}", port.label), Some(port.facility as i64));
+        self.save.changed_configuration(port.facility);
+        self.save.save_soon();
         Ok(())
-    }
-
-    /// Gives the talent state of port `global_port_id` (default: `MIC` on, no COUGH). Why: the routing and the station view use it.
-    pub fn talent_state(&self, global_port_id: i64) -> Talent {
-        self.talent.get(&global_port_id).copied().unwrap_or_default()
     }
 
     /// Sets `MIC` and COUGH of a talent port. Why: the `talent` request of a turret or the screen.
@@ -474,7 +502,7 @@ impl Engine {
         if port.kind != "ifb" {
             return Err(format!("{} is not a talent (IFB/Mic) position", port.label));
         }
-        let before = self.talent_state(global_port_id);
+        let before = self.settings.talent_state(global_port_id);
         let mut state = before;
         if let Some(microphone_on) = microphone {
             state.microphone = microphone_on;
@@ -485,14 +513,14 @@ impl Engine {
         if state == before {
             return Ok(());
         }
-        self.talent.insert(global_port_id, state);
+        self.settings.talent.insert(global_port_id, state);
         self.changed_port(global_port_id);
         let facility = Some(port.facility as i64);
         if state.microphone != before.microphone {
-            self.log("talent", &format!("{} mic {}", port.label, if state.microphone { "ON" } else { "OFF" }), facility);
+            self.notices.log("talent", &format!("{} mic {}", port.label, if state.microphone { "ON" } else { "OFF" }), facility);
         }
         if state.cough != before.cough {
-            self.log("talent", &format!("{} cough {}", port.label, if state.cough { "down" } else { "up" }), facility);
+            self.notices.log("talent", &format!("{} cough {}", port.label, if state.cough { "down" } else { "up" }), facility);
         }
         self.recompute(true);
         Ok(())
@@ -502,7 +530,7 @@ impl Engine {
     /// Sets the person and place of port `global_port_id`. Why: the `meta` request of the MicroCOM 2026 panels.
     pub fn set_meta(&mut self, global_port_id: i64, meta: &Value) -> Result<(), String> {
         self.profile.port(global_port_id)?;
-        let mut current = self.meta.get(&global_port_id).cloned().unwrap_or_default();
+        let mut current = self.settings.meta.get(&global_port_id).cloned().unwrap_or_default();
         for (key, value) in object_of(Some(meta)) {
             if !META_FIELDS.contains(&key.as_str()) {
                 return Err(format!("unknown field '{key}'"));
@@ -529,10 +557,10 @@ impl Engine {
                 current.insert(key, Value::String(python_string(&value).chars().take(64).collect()));
             }
         }
-        self.meta.insert(global_port_id, current.clone());
+        self.settings.meta.insert(global_port_id, current.clone());
         self.changed_port(global_port_id);
-        self.publish(json!({"t": "meta", "gid": global_port_id, "meta": current}));
-        self.save_soon();
+        self.notices.publish(json!({"t": "meta", "gid": global_port_id, "meta": current}));
+        self.save.save_soon();
         Ok(())
     }
 
@@ -541,17 +569,17 @@ impl Engine {
         if !(production >= 0 && production < self.profile.facilities as i64) {
             return Err("no such production".into());
         }
-        let mut current = self.facility_metadata.get(&production).cloned().unwrap_or_default();
+        let mut current = self.settings.facility_metadata.get(&production).cloned().unwrap_or_default();
         for (key, value) in object_of(Some(meta)) {
             if !FACILITY_FIELDS.contains(&key.as_str()) {
                 return Err(format!("unknown field '{key}'"));
             }
             current.insert(key, normalise(value));
         }
-        self.facility_metadata.insert(production, current.clone());
+        self.settings.facility_metadata.insert(production, current.clone());
         self.changed_production(production as usize);
-        self.publish(json!({"t": "facmeta", "facility": production, "meta": current}));
-        self.save_soon();
+        self.notices.publish(json!({"t": "facmeta", "facility": production, "meta": current}));
+        self.save.save_soon();
         Ok(())
     }
 
@@ -580,16 +608,16 @@ impl Engine {
             self.facilities[index].set_field(field, value, true)?;
         }
         let names: Vec<&str> = changed_fields.keys().map(String::as_str).collect();
-        self.log("config", &format!("{} configuration changed: {}", self.profile.facility_name(production), names.join(", ")), Some(production));
-        self.changed_configuration(index);
+        self.notices.log("config", &format!("{} configuration changed: {}", self.profile.facility_name(production), names.join(", ")), Some(production));
+        self.save.changed_configuration(index);
         Ok(())
     }
 
     /// Computes the routes and relays again and publishes them (and logs the change when `log`).
     /// Why: each change of keys or configuration changes the routes.
     pub fn recompute(&mut self, log: bool) {
-        let muted: HashSet<i64> = self.talent.iter().filter(|(_, talent)| !talent.microphone || talent.cough).map(|(port, _)| *port).collect();
-        let (routes, relays) = compute(&self.profile, &self.facilities, &self.active, &self.external_triggers, &self.extended_keys, &muted);
+        let muted: HashSet<i64> = self.settings.talent.iter().filter(|(_, talent)| !talent.microphone || talent.cough).map(|(port, _)| *port).collect();
+        let (routes, relays) = compute(&self.profile, &self.facilities, &self.active, &self.external_triggers, &self.settings.extended_keys, &muted);
         if log {
             let changes: Vec<(i64, i64, bool)> = relays
                 .entries()
@@ -597,7 +625,7 @@ impl Engine {
                 .map(|(key, closed)| (key.0, key.1, *closed))
                 .collect();
             for (facility, relay, closed) in changes {
-                self.log("relay", &format!("relay {relay} {}", if closed { "CLOSED" } else { "open" }), Some(facility));
+                self.notices.log("relay", &format!("relay {relay} {}", if closed { "CLOSED" } else { "open" }), Some(facility));
             }
         }
         self.routes = routes;
@@ -605,7 +633,7 @@ impl Engine {
         self.mix = MixTable::build(&self.profile, &self.routes, &self.chunks);
         let message = json!({"t": "routes", "routes": self.routes_json(), "relays": self.relay_json(),
             "active": self.active_json(), "xt": self.external_triggers_json(), "talent": self.talent_json()});
-        self.publish(message);
+        self.notices.publish(message);
     }
 }
 
