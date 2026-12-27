@@ -641,3 +641,44 @@ impl Engine {
 pub fn counts(engine: &Engine) -> (usize, usize) {
     (engine.routes.entry_count(), engine.active.entry_count())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn engine() -> Engine {
+        Engine::new(Profile::classic(), None)
+    }
+
+    #[test]
+    fn a_change_is_saved_once_after_the_delay() {
+        let mut engine = engine();
+        assert!(!engine.tick(), "nothing changed: no save");
+        engine.save.changed_configuration(0);
+        let before = now();
+        assert!(!engine.tick(), "the save waits for the delay");
+        assert!(engine.save.save_due >= before + SAVE_DELAY_SECONDS, "the broadcast of a change asks for a save");
+        engine.save.save_due = now() - 1.0;
+        assert!(engine.tick(), "the save is due");
+        assert!(!engine.tick(), "one change gives one save");
+    }
+
+    #[test]
+    fn a_change_of_configuration_is_broadcast_once() {
+        let mut engine = engine();
+        engine.save.changed_configuration(0);
+        assert!(engine.flush());
+        assert!(!engine.flush(), "the broadcast forgets the change");
+    }
+
+    #[test]
+    fn the_event_log_is_numbered_and_keeps_1000_entries() {
+        let mut outbox = EventOutbox::default();
+        for _ in 0..1001 {
+            outbox.log("config", "entry", None);
+        }
+        assert_eq!(outbox.sequence, 1001);
+        assert_eq!(outbox.events.len(), 1000);
+        assert_eq!((outbox.events[0].id, outbox.events[999].id), (2, 1001), "the oldest entry goes first");
+    }
+}
