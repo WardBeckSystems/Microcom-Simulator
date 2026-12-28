@@ -14,7 +14,7 @@ impl Engine {
     /// Gives the label of key `slot` of panel `global_port_id`. Why: the event log names the key.
     pub fn key_label(&self, global_port_id: i64, slot: i64) -> String {
         if slot >= 100 {
-            let extended = self.extended_keys.get(&global_port_id).map(Vec::as_slice).unwrap_or(&[]);
+            let extended = self.settings.extended_keys.get(&global_port_id).map(Vec::as_slice).unwrap_or(&[]);
             return match extended.get((slot - 100) as usize) {
                 Some(key) => key.label.clone(),
                 None => format!("X{}", slot - 99),
@@ -74,17 +74,17 @@ impl Engine {
                 out.push(Value::Object(object));
             }
         }
-        for (index, key) in self.extended_keys.get(&global_port_id).map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
+        for (index, key) in self.settings.extended_keys.get(&global_port_id).map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
             out.push(json!({"slot": 100 + index, "label": format!("X{}", index + 1), "kind": "ext", "name": key.label,
                 "targets": key.targets, "on": on(100 + index as i64)}));
         }
-        let model = self.panel_models.get(&global_port_id).cloned();
+        let model = self.settings.panel_models.get(&global_port_id).cloned();
         let mut talent = Value::Null;
         if port.kind == "ifb" {
             let ifb_number = configuration.ifb_number_of(port.local);
             let program_bus = if ifb_number > 0 { configuration.ifb_program.get((ifb_number - 1) as usize).copied().unwrap_or(0) } else { 0 };
             let program_port = if ifb_number > 0 && program_bus != 0 && program_bus != 0xff { self.profile.global_port_id(port.facility as i64, program_bus) } else { None };
-            let talent_state = self.talent_state(global_port_id);
+            let talent_state = self.settings.talent_state(global_port_id);
             talent = json!({"mic": talent_state.microphone, "cough": talent_state.cough, "ifb": ifb_number, "pgm": program_port});
         }
         let capacity = model.as_deref().and_then(panel_capacity).unwrap_or(0);
@@ -100,7 +100,7 @@ impl Engine {
     /// `cfgdelta` send ports in this form.
     fn port_json(&self, port: &crate::profile::Port) -> Value {
         let configuration = &self.facilities[port.facility];
-        let has = configuration.keys.get(&port.local).map(|keys| !keys.is_empty()).unwrap_or(false) || self.extended_keys.contains_key(&port.global_port_id);
+        let has = configuration.keys.get(&port.local).map(|keys| !keys.is_empty()).unwrap_or(false) || self.settings.extended_keys.contains_key(&port.global_port_id);
         json!([
             port.global_port_id,
             port.kind,
@@ -141,11 +141,12 @@ impl Engine {
         let list: Vec<Value> =
             self.profile.port_list.iter().skip(production * slice_length as usize).take(slice_length as usize).map(|port| self.port_json(port)).collect();
         let extended: Map<String, Value> = self
+            .settings
             .extended_keys
             .range(ports.clone())
             .map(|(port, keys)| (port.to_string(), Value::Array(keys.iter().map(ExtendedKey::json).collect())))
             .collect();
-        let models: Map<String, Value> = self.panel_models.range(ports).map(|(port, model)| (port.to_string(), json!(model))).collect();
+        let models: Map<String, Value> = self.settings.panel_models.range(ports).map(|(port, model)| (port.to_string(), json!(model))).collect();
         json!({"t": "cfgdelta", "facility": production, "ports": list, "fac": self.facility_json(production), "extKeys": extended,
             "panelModels": models})
     }
@@ -177,14 +178,14 @@ impl Engine {
     /// Gives the talent state by port. Why: the snapshot sends it.
     pub fn talent_json(&self) -> Value {
         Value::Object(
-            self.talent.iter().map(|(port, talent)| (port.to_string(), json!({"mic": talent.microphone, "cough": talent.cough}))).collect(),
+            self.settings.talent.iter().map(|(port, talent)| (port.to_string(), json!({"mic": talent.microphone, "cough": talent.cough}))).collect(),
         )
     }
 
     /// Gives the extended keys by port. Why: the snapshot sends them.
     pub fn extended_keys_json(&self) -> Value {
         Value::Object(
-            self.extended_keys
+            self.settings.extended_keys
                 .iter()
                 .map(|(port, keys)| (port.to_string(), Value::Array(keys.iter().map(ExtendedKey::json).collect())))
                 .collect(),
@@ -193,12 +194,12 @@ impl Engine {
 
     /// Gives the panel models by port. Why: the snapshot sends them.
     pub fn panel_models_json(&self) -> Value {
-        Value::Object(self.panel_models.iter().map(|(port, model)| (port.to_string(), json!(model))).collect())
+        Value::Object(self.settings.panel_models.iter().map(|(port, model)| (port.to_string(), json!(model))).collect())
     }
 
     /// Gives the people by port. Why: the snapshot sends them.
     pub fn meta_json(&self) -> Value {
-        Value::Object(self.meta.iter().map(|(port, person)| (port.to_string(), Value::Object(person.clone()))).collect())
+        Value::Object(self.settings.meta.iter().map(|(port, person)| (port.to_string(), Value::Object(person.clone()))).collect())
     }
 
     /// Gives the people of the ports of `production`, keyed by port. Why: the `getmeta` reply sends them, as the
@@ -206,12 +207,12 @@ impl Engine {
     pub fn meta_of(&self, production: i64) -> Value {
         let slice_length = self.profile.slice;
         let ports = (production * slice_length + 1)..=((production + 1) * slice_length);
-        Value::Object(self.meta.range(ports).map(|(port, person)| (port.to_string(), Value::Object(person.clone()))).collect())
+        Value::Object(self.settings.meta.range(ports).map(|(port, person)| (port.to_string(), Value::Object(person.clone()))).collect())
     }
 
     /// Gives the places by production. Why: the snapshot sends them.
     pub fn facility_metadata_json(&self) -> Value {
-        Value::Object(self.facility_metadata.iter().map(|(production, place)| (production.to_string(), Value::Object(place.clone()))).collect())
+        Value::Object(self.settings.facility_metadata.iter().map(|(production, place)| (production.to_string(), Value::Object(place.clone()))).collect())
     }
 
     /// Gives the whole state as one snapshot, with the last 300 events. Why: a new client gets it after hello.
@@ -223,7 +224,7 @@ impl Engine {
     /// people of a production with `getmeta`. Why: the people of 150 productions are 1021 kilobytes of the 1719 kilobyte snapshot,
     /// and the MicroCOM III screen shows one production (Microcom-Simulator#1).
     pub fn snapshot_with(&self, people: bool) -> Value {
-        let recent_events = &self.events[self.events.len().saturating_sub(300)..];
+        let recent_events = &self.notices.events[self.notices.events.len().saturating_sub(300)..];
         let mut snapshot = json!({"profile": self.profile.describe(), "ports": self.ports_json(), "facilities": self.facilities_json(),
             "links": [], "routes": self.routes_json(), "relays": self.relay_json(), "active": self.active_json(),
             "xt": self.external_triggers_json(), "events": recent_events.iter().map(LogEntry::json).collect::<Vec<_>>(),

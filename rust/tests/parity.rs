@@ -34,12 +34,12 @@ fn stripped_snapshot(host: &Host) -> Value {
 /// Why: the test compares these three parts with the trace.
 fn run(steps: &[Value]) -> (Value, Vec<Value>, Value) {
     let mut host = Host::with_profile(None, wbs_microcom::profile::Profile::classic());
-    host.engine.events.clear();
-    host.engine.outbox.clear();
+    host.engine.notices.events.clear();
+    host.engine.notices.outbox.clear();
     let initial = stripped_snapshot(&host);
     let mut out = Vec::new();
     for step in steps {
-        host.engine.outbox.clear();
+        host.engine.notices.outbox.clear();
         let mut reply = Value::Null;
         if let Some(global_port_id) = step.get("view").and_then(|view| view.as_i64()) {
             let mut view =
@@ -59,7 +59,7 @@ fn run(steps: &[Value]) -> (Value, Vec<Value>, Value) {
                 Err(_) => json!({"t": "error"}),
             };
         }
-        let published: Vec<Value> = std::mem::take(&mut host.engine.outbox)
+        let published: Vec<Value> = std::mem::take(&mut host.engine.notices.outbox)
             .into_iter()
             .map(|message| match message["t"].as_str() {
                 Some("event") => json!({"t": "event", "e": [message["e"]["kind"], message["e"]["text"], message["e"]["facility"]]}),

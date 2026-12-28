@@ -46,11 +46,11 @@ fn presets_come_back_after_export_import_restart() {
     std::fs::write(import_folder.join("microcom.json"), text).unwrap();
     let mut again = Host::new(Some(import_folder.join("microcom.json")));
     assert_eq!(again.engine.state(), host.engine.state(), "the whole state comes back");
-    assert_eq!(again.engine.facility_metadata[&master]["controls"], 4, "MASTER CONTROL's venue");
-    assert_eq!(again.engine.extended_keys[&(4 * 64 + 2)][0].label, "DIR", "an edited key");
+    assert_eq!(again.engine.settings.facility_metadata[&master]["controls"], 4, "MASTER CONTROL's venue");
+    assert_eq!(again.engine.settings.extended_keys[&(4 * 64 + 2)][0].label, "DIR", "an edited key");
     assert_eq!(again.engine.facilities[4].mnemonic[&14].trim(), "XPT2", "a name");
-    assert_eq!(again.engine.meta[&ifb]["name"], "Sam T", "a talent's name");
-    assert!(!again.engine.talent_state(ifb).microphone, "a talent's MIC");
+    assert_eq!(again.engine.settings.meta[&ifb]["name"], "Sam T", "a talent's name");
+    assert!(!again.engine.settings.talent_state(ifb).microphone, "a talent's MIC");
     assert_eq!(again.saved(), host.saved());
     let _ = std::fs::remove_dir_all(&export_folder);
     let _ = std::fs::remove_dir_all(&import_folder);
