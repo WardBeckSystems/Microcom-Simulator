@@ -1,22 +1,24 @@
 [package]
 name = "wbs-microcom"
 description = "MICROCOM: the MicroCOM intercom matrix engine (9600 ports, 150 productions, one a venue), sessions over HTTP"
-version.workspace = true
-edition.workspace = true
-license-file.workspace = true
-publish.workspace = true
+version = "26.12.22"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
 
 [lib]
 name = "wbs_microcom"
 
+# The shared crates come from Ward-Beck-Module-Core by tag, so that a clone of this repository builds alone; the
+# Audio Tap patches that address to its core/ folder (WardBeckSystems/Ward-Beck-Audio-Tap#101).
 [dependencies]
 # exact floats in microcom.json (coordinates read back to the last bit)
-serde_json = { workspace = true, features = ["float_roundtrip"] }
-wbs-common.workspace = true
-wbs-log.workspace = true
-wbs-mxl.workspace = true
-wbs-plugin.workspace = true
-wbs-rackio.workspace = true
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+wbs-common = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", tag = "v1.0.0" }
+wbs-log = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", tag = "v1.0.0" }
+wbs-mxl = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", tag = "v1.0.0" }
+wbs-plugin = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", tag = "v1.0.0" }
+wbs-rackio = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", tag = "v1.0.0" }
 
 [build-dependencies]
-wbs-plugin-build.workspace = true
+wbs-plugin-build = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", tag = "v1.0.0" }
