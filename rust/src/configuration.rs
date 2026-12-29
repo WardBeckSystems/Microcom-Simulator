@@ -167,14 +167,6 @@ pub const FIELDS: [&str; 21] = [
     "keys",
     "groups",
 ];
-/// The fields that are maps {bus: value}. Why: `set_field` merges these fields.
-pub const MAPS: [&str; 7] = ["mnemonic", "attr", "term", "desc", "overlay", "keys", "groups"];
-/// The fields that are lists. Why: `set_field` replaces these fields whole.
-pub const LISTS: [&str; 11] =
-    ["keypad", "phantom", "relay_out", "relay_mask", "ifb_bus", "ifb_pgm", "cam", "cam_flags", "iso", "call", "epc"];
-/// The fields that are numbers. Why: `set_field` replaces these fields.
-pub const SCALARS: [&str; 3] = ["size", "ifb_mode", "pgm_limit"];
-
 /// Gives a map as a JSON object with string keys. Why: JSON keys are strings.
 fn map_json<Entry, ToJson: Fn(&Entry) -> Value>(map: &BTreeMap<i64, Entry>, to_json: ToJson) -> Value {
     Value::Object(map.iter().map(|(key, entry)| (key.to_string(), to_json(entry))).collect())
@@ -227,6 +219,88 @@ fn epc_of(value: &Value) -> Result<Epc, String> {
     })
 }
 
+/// One change of a field: its name (for the refusals), the new value, and whether it merges (see `set_field`).
+struct Change<'change> {
+    field: &'change str,
+    value: &'change Value,
+    merge: bool,
+}
+
+/// Sets one field of a configuration.
+type FieldSetter = fn(&mut FacilityConfiguration, Change) -> Result<(), String>;
+
+/// The setter of each field, by its name, in the order of `FIELDS`. Why: `set_field` looks the name up here.
+const FIELD_SETTERS: [(&str, FieldSetter); 21] = [
+    ("size", |configuration, change| set_number(&mut configuration.size, change)),
+    ("mnemonic", |configuration, change| set_map(&mut configuration.mnemonic, change, string_of)),
+    ("attr", |configuration, change| set_map(&mut configuration.attribute, change, integer_of)),
+    ("term", |configuration, change| set_map(&mut configuration.term, change, string_of)),
+    ("desc", |configuration, change| set_map(&mut configuration.description, change, string_of)),
+    ("overlay", |configuration, change| set_map(&mut configuration.overlay, change, string_of)),
+    ("keypad", |configuration, change| set_list(&mut configuration.keypad, change, string_of)),
+    ("phantom", |configuration, change| set_list(&mut configuration.phantom, change, string_of)),
+    ("relay_out", |configuration, change| set_list(&mut configuration.relay_out, change, integer_of)),
+    ("relay_mask", |configuration, change| set_list(&mut configuration.relay_mask, change, string_of)),
+    ("ifb_bus", |configuration, change| set_list(&mut configuration.ifb_bus, change, integer_of)),
+    ("ifb_pgm", |configuration, change| set_list(&mut configuration.ifb_program, change, integer_of)),
+    ("ifb_mode", |configuration, change| set_number(&mut configuration.ifb_mode, change)),
+    ("pgm_limit", |configuration, change| set_number(&mut configuration.program_limit, change)),
+    ("cam", |configuration, change| set_list(&mut configuration.camera_array, change, integer_of)),
+    ("cam_flags", |configuration, change| set_list(&mut configuration.camera_flags, change, integer_of)),
+    ("iso", |configuration, change| set_list(&mut configuration.iso, change, integer_of)),
+    ("call", |configuration, change| set_list(&mut configuration.call, change, integers)),
+    // The EPC table takes any number of rows.
+    ("epc", |configuration, change| set_table(&mut configuration.epc, change, |row, _| epc_of(row))),
+    ("keys", |configuration, change| set_map(&mut configuration.keys, change, |item, field| list_of(item, field)?.iter().map(pair).collect())),
+    ("groups", |configuration, change| set_map(&mut configuration.groups, change, integers)),
+];
+
+/// Reads one entry of a map or a list; the second argument is the field's name, for the refusal.
+type EntryReader<Entry> = fn(&Value, &str) -> Result<Entry, String>;
+
+/// Replaces a number.
+fn set_number(setting: &mut i64, change: Change) -> Result<(), String> {
+    *setting = python_integer(change.value)?;
+    Ok(())
+}
+
+/// Merges {bus: value} into a map (null deletes), or replaces the map. The entries before a bad one stay changed.
+fn set_map<Entry>(map: &mut BTreeMap<i64, Entry>, change: Change, read: EntryReader<Entry>) -> Result<(), String> {
+    let field = change.field;
+    let entries = change.value.as_object().ok_or_else(|| format!("{field} must be an object of {{bus: value}}"))?;
+    if !change.merge {
+        map.clear();
+    }
+    for (key, item) in entries {
+        let number_key = python_integer_key(key)?;
+        if item.is_null() {
+            map.remove(&number_key);
+        } else {
+            map.insert(number_key, read(item, field)?);
+        }
+    }
+    Ok(())
+}
+
+/// Replaces a list whole. With `merge` the new list must have the old length.
+fn set_list<Entry>(list: &mut Vec<Entry>, change: Change, read: EntryReader<Entry>) -> Result<(), String> {
+    let length = list.len();
+    if change.merge && change.value.as_array().map(Vec::len) != Some(length) {
+        return Err(format!("{} must be a list of {length}", change.field));
+    }
+    set_table(list, change, read)
+}
+
+/// Replaces a list whole, of any length. With `merge`, a value that is not a list is refused with the old length.
+fn set_table<Entry>(table: &mut Vec<Entry>, change: Change, read: EntryReader<Entry>) -> Result<(), String> {
+    let field = change.field;
+    if change.merge && !change.value.is_array() {
+        return Err(format!("{field} must be a list of {}", table.len()));
+    }
+    *table = list_of(change.value, field)?.iter().map(|item| read(item, field)).collect::<Result<_, _>>()?;
+    Ok(())
+}
+
 impl FacilityConfiguration {
     /// Gives the configuration as JSON in FacilityJson order. Why: snapshots and microcom.json use this form.
     pub fn to_json(&self) -> Value {
@@ -275,79 +349,8 @@ impl FacilityConfiguration {
     ///
     /// Why: the `config` message of a client changes one field.
     pub fn set_field(&mut self, field: &str, value: &Value, merge: bool) -> Result<(), String> {
-        if MAPS.contains(&field) {
-            let changes = value.as_object().ok_or_else(|| format!("{field} must be an object of {{bus: value}}"))?;
-            macro_rules! update_map {
-                ($map:expr, $parse:expr) => {{
-                    if !merge {
-                        $map.clear();
-                    }
-                    for (key, item) in changes {
-                        let number_key = python_integer_key(key)?;
-                        if item.is_null() {
-                            $map.remove(&number_key);
-                        } else {
-                            $map.insert(number_key, $parse(item)?);
-                        }
-                    }
-                }};
-            }
-            match field {
-                "mnemonic" => update_map!(self.mnemonic, |item| string_of(item, field)),
-                "term" => update_map!(self.term, |item| string_of(item, field)),
-                "desc" => update_map!(self.description, |item| string_of(item, field)),
-                "overlay" => update_map!(self.overlay, |item| string_of(item, field)),
-                "attr" => update_map!(self.attribute, |item| integer_of(item, field)),
-                "groups" => update_map!(self.groups, |item| integers(item, field)),
-                _ => update_map!(self.keys, |item: &Value| list_of(item, field)?.iter().map(pair).collect::<Result<Vec<_>, _>>()),
-            }
-            return Ok(());
-        }
-        if LISTS.contains(&field) {
-            let old_length = match field {
-                "keypad" => self.keypad.len(),
-                "phantom" => self.phantom.len(),
-                "relay_out" => self.relay_out.len(),
-                "relay_mask" => self.relay_mask.len(),
-                "ifb_bus" => self.ifb_bus.len(),
-                "ifb_pgm" => self.ifb_program.len(),
-                "cam" => self.camera_array.len(),
-                "cam_flags" => self.camera_flags.len(),
-                "iso" => self.iso.len(),
-                "call" => self.call.len(),
-                _ => self.epc.len(),
-            };
-            let list = value.as_array();
-            if merge && (list.is_none() || (field != "epc" && list.map(Vec::len) != Some(old_length))) {
-                return Err(format!("{field} must be a list of {old_length}"));
-            }
-            let list = list.ok_or_else(|| format!("{field} must be a list"))?;
-            let strings = || list.iter().map(|item| string_of(item, field)).collect::<Result<Vec<_>, _>>();
-            match field {
-                "keypad" => self.keypad = strings()?,
-                "phantom" => self.phantom = strings()?,
-                "relay_mask" => self.relay_mask = strings()?,
-                "relay_out" => self.relay_out = integers(value, field)?,
-                "ifb_bus" => self.ifb_bus = integers(value, field)?,
-                "ifb_pgm" => self.ifb_program = integers(value, field)?,
-                "cam" => self.camera_array = integers(value, field)?,
-                "cam_flags" => self.camera_flags = integers(value, field)?,
-                "iso" => self.iso = integers(value, field)?,
-                "call" => self.call = list.iter().map(|item| integers(item, field)).collect::<Result<_, _>>()?,
-                _ => self.epc = list.iter().map(epc_of).collect::<Result<_, _>>()?,
-            }
-            return Ok(());
-        }
-        if SCALARS.contains(&field) {
-            let number = python_integer(value)?;
-            match field {
-                "size" => self.size = number,
-                "ifb_mode" => self.ifb_mode = number,
-                _ => self.program_limit = number,
-            }
-            return Ok(());
-        }
-        Err(format!("unknown configuration field '{field}'"))
+        let (_, setter) = FIELD_SETTERS.iter().find(|(known, _)| *known == field).ok_or_else(|| format!("unknown configuration field '{field}'"))?;
+        setter(self, Change { field, value, merge })
     }
 
     /// Gives true when bus `bus` is set in the input mask of relay `relay`. Why: the routing closes a relay only for
@@ -406,5 +409,85 @@ mod tests {
         assert_eq!(configuration.ifb_number_of(25), 7);
         let back = FacilityConfiguration::from_json(configuration.to_json().as_object().unwrap());
         assert_eq!(back.to_json(), configuration.to_json());
+    }
+
+    /// Each field name with a value for it, in the order of the JSON.
+    const EACH_FIELD: [(&str, &str); 21] = [
+        ("size", "3"),
+        ("mnemonic", r#"{"5": "PGM"}"#),
+        ("attr", r#"{"5": 193}"#),
+        ("term", r#"{"5": "1"}"#),
+        ("desc", r#"{"5": "Director"}"#),
+        ("overlay", r#"{"5": "OVER"}"#),
+        ("keypad", r#"["1234"]"#),
+        ("phantom", r#"["GRP1"]"#),
+        ("relay_out", "[4]"),
+        ("relay_mask", r#"["0f"]"#),
+        ("ifb_bus", "[6]"),
+        ("ifb_pgm", "[7]"),
+        ("ifb_mode", "1"),
+        ("pgm_limit", "2"),
+        ("cam", "[8]"),
+        ("cam_flags", "[9]"),
+        ("iso", "[10]"),
+        ("call", "[[11]]"),
+        ("epc", r#"[{"in": 1, "out": 2, "type": 3, "ext": 4, "comment": "door"}]"#),
+        ("keys", r#"{"5": [[1, 2]]}"#),
+        ("groups", r#"{"5": [1, 2]}"#),
+    ];
+
+    #[test]
+    fn each_field_name_sets_its_own_field() {
+        assert_eq!(EACH_FIELD.map(|(name, _)| name), FIELDS);
+        for (name, text) in EACH_FIELD {
+            let value: Value = serde_json::from_str(text).unwrap();
+            let mut configuration = FacilityConfiguration::default();
+            configuration.set_field(name, &value, false).unwrap();
+            let mut expected = FacilityConfiguration::default().to_json();
+            expected[name] = value;
+            assert_eq!(configuration.to_json(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn maps_merge_lists_keep_their_length_and_refusals_name_the_field() {
+        let refusal = |name: &str, value: Value, merge: bool| FacilityConfiguration::default().set_field(name, &value, merge).unwrap_err();
+        for name in ["mnemonic", "attr", "term", "desc", "overlay", "keys", "groups"] {
+            assert_eq!(refusal(name, json!(1), true), format!("{name} must be an object of {{bus: value}}"));
+            let mut configuration = FacilityConfiguration::default();
+            let (_, text) = EACH_FIELD.iter().find(|(known, _)| *known == name).unwrap();
+            let value: Value = serde_json::from_str(text).unwrap();
+            configuration.set_field(name, &value, true).unwrap();
+            configuration.set_field(name, &json!({}), true).unwrap();
+            assert_eq!(configuration.to_json()[name], value, "{name} merged");
+            configuration.set_field(name, &json!({"5": null}), true).unwrap();
+            assert_eq!(configuration.to_json()[name], json!({}), "{name} deleted");
+            configuration.set_field(name, &value, true).unwrap();
+            configuration.set_field(name, &json!({}), false).unwrap();
+            assert_eq!(configuration.to_json()[name], json!({}), "{name} replaced");
+        }
+        for (name, length) in [("keypad", 18), ("phantom", 60), ("relay_out", 12), ("relay_mask", 12), ("ifb_bus", 48), ("ifb_pgm", 48), ("cam", 96), ("cam_flags", 8), ("iso", 24), ("call", 12)] {
+            assert_eq!(refusal(name, json!([]), true), format!("{name} must be a list of {length}"));
+            assert_eq!(refusal(name, json!(1), true), format!("{name} must be a list of {length}"));
+            assert_eq!(refusal(name, json!(1), false), format!("{name} must be a list"));
+        }
+        assert_eq!(refusal("epc", json!(1), true), "epc must be a list of 0");
+        assert_eq!(refusal("epc", json!(1), false), "epc must be a list");
+        assert!(FacilityConfiguration::default().set_field("epc", &json!([{}]), true).is_ok(), "the EPC table takes any length");
+        for name in ["keypad", "phantom", "relay_mask"] {
+            assert_eq!(refusal(name, json!([1]), false), format!("{name} must be strings"));
+        }
+        for name in ["relay_out", "ifb_bus", "ifb_pgm", "cam", "cam_flags", "iso"] {
+            assert_eq!(refusal(name, json!(["x"]), false), format!("{name} must be whole numbers"));
+        }
+        assert_eq!(refusal("call", json!([1]), false), "call must be a list");
+        assert_eq!(refusal("mnemonic", json!({"1": 2}), true), "mnemonic must be strings");
+        assert_eq!(refusal("attr", json!({"1": "x"}), true), "attr must be whole numbers");
+        assert_eq!(refusal("groups", json!({"1": 2}), true), "groups must be a list");
+        assert_eq!(refusal("keys", json!({"1": [[1]]}), true), "keys must be lists of [code, attr] pairs");
+        for name in ["size", "ifb_mode", "pgm_limit"] {
+            assert_eq!(refusal(name, json!("x"), true), "invalid literal for int() with base 10: 'x'");
+        }
+        assert_eq!(refusal("nothing", json!(1), true), "unknown configuration field 'nothing'");
     }
 }
