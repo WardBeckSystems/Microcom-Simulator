@@ -407,4 +407,84 @@ mod tests {
         let back = FacilityConfiguration::from_json(configuration.to_json().as_object().unwrap());
         assert_eq!(back.to_json(), configuration.to_json());
     }
+
+    /// Each field name with a value for it, in the order of the JSON.
+    const EACH_FIELD: [(&str, &str); 21] = [
+        ("size", "3"),
+        ("mnemonic", r#"{"5": "PGM"}"#),
+        ("attr", r#"{"5": 193}"#),
+        ("term", r#"{"5": "1"}"#),
+        ("desc", r#"{"5": "Director"}"#),
+        ("overlay", r#"{"5": "OVER"}"#),
+        ("keypad", r#"["1234"]"#),
+        ("phantom", r#"["GRP1"]"#),
+        ("relay_out", "[4]"),
+        ("relay_mask", r#"["0f"]"#),
+        ("ifb_bus", "[6]"),
+        ("ifb_pgm", "[7]"),
+        ("ifb_mode", "1"),
+        ("pgm_limit", "2"),
+        ("cam", "[8]"),
+        ("cam_flags", "[9]"),
+        ("iso", "[10]"),
+        ("call", "[[11]]"),
+        ("epc", r#"[{"in": 1, "out": 2, "type": 3, "ext": 4, "comment": "door"}]"#),
+        ("keys", r#"{"5": [[1, 2]]}"#),
+        ("groups", r#"{"5": [1, 2]}"#),
+    ];
+
+    #[test]
+    fn each_field_name_sets_its_own_field() {
+        assert_eq!(EACH_FIELD.map(|(name, _)| name), FIELDS);
+        for (name, text) in EACH_FIELD {
+            let value: Value = serde_json::from_str(text).unwrap();
+            let mut configuration = FacilityConfiguration::default();
+            configuration.set_field(name, &value, false).unwrap();
+            let mut expected = FacilityConfiguration::default().to_json();
+            expected[name] = value;
+            assert_eq!(configuration.to_json(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn maps_merge_lists_keep_their_length_and_refusals_name_the_field() {
+        let refusal = |name: &str, value: Value, merge: bool| FacilityConfiguration::default().set_field(name, &value, merge).unwrap_err();
+        for name in ["mnemonic", "attr", "term", "desc", "overlay", "keys", "groups"] {
+            assert_eq!(refusal(name, json!(1), true), format!("{name} must be an object of {{bus: value}}"));
+            let mut configuration = FacilityConfiguration::default();
+            let (_, text) = EACH_FIELD.iter().find(|(known, _)| *known == name).unwrap();
+            let value: Value = serde_json::from_str(text).unwrap();
+            configuration.set_field(name, &value, true).unwrap();
+            configuration.set_field(name, &json!({}), true).unwrap();
+            assert_eq!(configuration.to_json()[name], value, "{name} merged");
+            configuration.set_field(name, &json!({"5": null}), true).unwrap();
+            assert_eq!(configuration.to_json()[name], json!({}), "{name} deleted");
+            configuration.set_field(name, &value, true).unwrap();
+            configuration.set_field(name, &json!({}), false).unwrap();
+            assert_eq!(configuration.to_json()[name], json!({}), "{name} replaced");
+        }
+        for (name, length) in [("keypad", 18), ("phantom", 60), ("relay_out", 12), ("relay_mask", 12), ("ifb_bus", 48), ("ifb_pgm", 48), ("cam", 96), ("cam_flags", 8), ("iso", 24), ("call", 12)] {
+            assert_eq!(refusal(name, json!([]), true), format!("{name} must be a list of {length}"));
+            assert_eq!(refusal(name, json!(1), true), format!("{name} must be a list of {length}"));
+            assert_eq!(refusal(name, json!(1), false), format!("{name} must be a list"));
+        }
+        assert_eq!(refusal("epc", json!(1), true), "epc must be a list of 0");
+        assert_eq!(refusal("epc", json!(1), false), "epc must be a list");
+        assert!(FacilityConfiguration::default().set_field("epc", &json!([{}]), true).is_ok(), "the EPC table takes any length");
+        for name in ["keypad", "phantom", "relay_mask"] {
+            assert_eq!(refusal(name, json!([1]), false), format!("{name} must be strings"));
+        }
+        for name in ["relay_out", "ifb_bus", "ifb_pgm", "cam", "cam_flags", "iso"] {
+            assert_eq!(refusal(name, json!(["x"]), false), format!("{name} must be whole numbers"));
+        }
+        assert_eq!(refusal("call", json!([1]), false), "call must be a list");
+        assert_eq!(refusal("mnemonic", json!({"1": 2}), true), "mnemonic must be strings");
+        assert_eq!(refusal("attr", json!({"1": "x"}), true), "attr must be whole numbers");
+        assert_eq!(refusal("groups", json!({"1": 2}), true), "groups must be a list");
+        assert_eq!(refusal("keys", json!({"1": [[1]]}), true), "keys must be lists of [code, attr] pairs");
+        for name in ["size", "ifb_mode", "pgm_limit"] {
+            assert_eq!(refusal(name, json!("x"), true), "invalid literal for int() with base 10: 'x'");
+        }
+        assert_eq!(refusal("nothing", json!(1), true), "unknown configuration field 'nothing'");
+    }
 }
