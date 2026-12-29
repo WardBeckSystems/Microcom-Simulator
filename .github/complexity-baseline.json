@@ -1,0 +1,8 @@
+{
+ "clippy::cognitive_complexity | rust/src/configuration.rs | set_field": [
+  26
+ ],
+ "clippy::cognitive_complexity | rust/src/routing.rs | compute": [
+  60
+ ]
+}
