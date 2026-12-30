@@ -19,6 +19,7 @@ import { keyLegend, keyTarget } from './labels';
 import { StationMap } from './map';
 import { SaidScreen } from './screen';
 import { clipSource } from '../local/mode';
+import { askText } from '../ask-text';
 
 /** The page hooks (the panel page sets them). `audioOn` gives true when the intercom audio of the station is live now. */
 export const microcomEnvironment = {
@@ -241,11 +242,11 @@ export class M2026View {
   }
 
   /** Asks for the name and the emoji of this panel and sends them. */
-  private editIdentity() {
+  private async editIdentity() {
     const person = this.store.personOf(this.globalPortId);
-    const name = prompt('Your name on this panel (shown on other stations’ keys and maps):', person.name ?? '');
+    const name = await askText('Your name on this panel (shown on other stations’ keys and maps):', person.name ?? '');
     if (name === null) return;
-    const emoji = prompt('Your emoji:', person.emoji ?? '🎧');
+    const emoji = await askText('Your emoji:', person.emoji ?? '🎧');
     if (emoji === null) return;
     this.client.send({ t: 'meta', gid: this.globalPortId, meta: { name: name.trim(), emoji: emoji.trim() } });
   }

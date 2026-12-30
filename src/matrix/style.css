@@ -351,7 +351,7 @@ button, input, select { font: inherit; color: inherit; }
 .wb-key.latch .wb-paddle-top, .wb-key.press .wb-paddle-top { fill: #2a2c2f; }
 .wb-key.fn.latch .wb-paddle-top, .wb-key.fn.press .wb-paddle-top { fill: #9a9ea2; }
 .wb-key.latch .wb-sled, .wb-key.press .wb-sled { fill: #39ff5c; filter: url(#wb-glow); }
-.wb-key.press .wb-sled { animation: wbflash .3s steps(1) infinite; }
+.wb-key.press .wb-sled { animation: wbflash 0.25s steps(1) infinite; }
 .wb-key.latch .wb-alnum, .wb-key.press .wb-alnum { fill: #ffd9cf; }
 @keyframes wbflash { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .wb-key.press .wb-sled { animation: none; } }
@@ -433,7 +433,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .m26-key.k-phantom .m26-name { fill: #ff8a3a; }
 .m26-key.latch .m26-win, .m26-key.press .m26-win { fill: #2a0806; }
 .m26-key.latch .m26-name, .m26-key.press .m26-name { fill: #ffe0d6; }
-.m26-key.calling .m26-win { stroke: #ffb21f; stroke-width: .7; animation: m26call .8s steps(1) infinite; }
+.m26-key.calling .m26-win { stroke: #ffb21f; stroke-width: .7; animation: m26call 0.5s steps(1) infinite; }
 .m26-key.calling .m26-name { fill: #ffd27a; }
 .m26-key.m26-hl .m26-bezel { fill: #39ff5c; }
 @keyframes m26call { 50% { stroke: #5a3a00; } }

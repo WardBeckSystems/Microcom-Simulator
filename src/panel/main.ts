@@ -20,6 +20,7 @@ import { LISTEN_KINDS, TALK_KINDS } from '../matrix/types';
 import { ProximityAgent } from '../m2026/proximity';
 import { microcomEnvironment } from '../m2026/view';
 import { isM2026 } from '../matrix/panelSvg';
+import { askText } from '../ask-text';
 
 /** The state of the page. Why: the views read it. */
 const store = new Store();
@@ -60,7 +61,7 @@ async function copyLink(control: HTMLButtonElement) {
     await navigator.clipboard.writeText(shareUrl());
     control.textContent = 'Link copied';
   } catch {
-    prompt('Copy this panel link:', shareUrl());
+    await askText('Copy this panel link:', shareUrl());
   }
   setTimeout(() => { control.textContent = 'Copy link'; }, 2000);
 }
