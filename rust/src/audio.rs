@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use wbs_mxl::MxlFlow;
-use wbs_rackio::{lock, Reader, MAX_BLOCK, RING_S};
+use wbs_rackio::{lock, Reader, MAXIMUM_BLOCK, RING_SECONDS};
 
 /// The rate of every intercom flow, in hertz. Why: the Tap's mix engine runs at 48 kHz.
 pub const RATE: u32 = 48000;
@@ -148,7 +148,7 @@ pub fn step(plan: &Plan, live: &[bool], scratch: &mut Scratch, start: u64, frame
     scratch.blocks.resize_with(plan.sources.len(), Vec::new);
     for (source_index, source) in plan.sources.iter().enumerate() {
         match (&source.reader, live.get(source_index).copied().unwrap_or(false)) {
-            (Some(reader), true) => reader.read_into((start % reader.len().max(1) as u64) as usize, frame_count, &mut scratch.blocks[source_index]),
+            (Some(reader), true) => reader.read_into((start % reader.ring_length().max(1) as u64) as usize, frame_count, &mut scratch.blocks[source_index]),
             _ => scratch.blocks[source_index].clear(),
         }
     }
@@ -170,13 +170,13 @@ pub fn step(plan: &Plan, live: &[bool], scratch: &mut Scratch, start: u64, frame
 ///
 /// Why: as the router (apps/router worker.rs), the ring position is the time; a dead source must not hold the mix.
 fn absolute_head(now_absolute: u64, reader: &Reader) -> Option<u64> {
-    let ring_length = reader.len().max(1) as u64;
+    let ring_length = reader.ring_length().max(1) as u64;
     let head = reader.head()? as u64;
     let behind = (now_absolute % ring_length + ring_length - head) % ring_length;
     if behind > ring_length / 2 {
         return Some(now_absolute); // a head ahead of the clock counts as now
     }
-    (behind <= MAX_BLOCK as u64).then(|| now_absolute - behind)
+    (behind <= MAXIMUM_BLOCK as u64).then(|| now_absolute - behind)
 }
 
 /// The plan that the mix thread runs. Why: the ticker swaps it; the thread clones the `Arc` once per pass.
@@ -221,7 +221,7 @@ pub fn publish(want: &Want) {
     let plan = build(want, sweep.as_ref(), Reader::open, |global_port_id, label| {
         let flow = kept.remove(&global_port_id).unwrap_or_else(|| {
             let engine = wbs_mxl::engine();
-            let flow = Arc::new(MxlFlow::new(&engine.shm_base_dir(), &engine.domain_id(), &output_flow_id(global_port_id), label, RATE, 1, RATE as usize * RING_S, 256, "microcom"));
+            let flow = Arc::new(MxlFlow::new(&engine.shared_memory_base_folder(), &engine.domain_id(), &output_flow_id(global_port_id), label, RATE, 1, RATE as usize * RING_SECONDS, 256, "microcom"));
             wbs_mxl::register_flow(flow.clone());
             flow
         });
@@ -233,7 +233,7 @@ pub fn publish(want: &Want) {
         flow.close();
     }
     if !same {
-        wbs_log::info("microcom", &format!("intercom mix: {} output(s), {} source(s) ({} open)", plan.outputs.len(), plan.sources.len(), plan.sources.iter().filter(|sources| sources.reader.is_some()).count()));
+        wbs_log::information("microcom", &format!("intercom mix: {} output(s), {} source(s) ({} open)", plan.outputs.len(), plan.sources.len(), plan.sources.iter().filter(|sources| sources.reader.is_some()).count()));
     }
     let any = !plan.outputs.is_empty();
     *lock(plan_slot()) = Arc::new(plan);
@@ -311,7 +311,7 @@ fn sweep_from_tap() -> Option<(String, usize)> {
 /// Why: one thread for every active venue (not one per venue), on the TAI sample clock as the router.
 fn run() {
     // Real-time first: a loop of 1 millisecond must not wait behind the load (Ward-Beck-Audio-Tap#34).
-    let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
+    let _ = wbs_rackio::real_time::promote(wbs_rackio::real_time::PRIORITY);
     let dropouts = wbs_rackio::dropouts::counter("microcom-mix");
     let mut scratch = Scratch::default();
     let mut next = 0u64;
@@ -332,7 +332,7 @@ fn run() {
             }
             continue;
         }
-        let now_absolute = ((wbs_common::current_tai_ns() as u128 * RATE as u128) / 1_000_000_000u128) as u64;
+        let now_absolute = ((wbs_common::current_tai_nanoseconds() as u128 * RATE as u128) / 1_000_000_000u128) as u64;
         live.clear();
         let mut end = now_absolute;
         for source in &plan.sources {
@@ -342,7 +342,7 @@ fn run() {
                 end = end.min(head);
             }
         }
-        if next == 0 || next > end || end - next > MAX_BLOCK as u64 {
+        if next == 0 || next > end || end - next > MAXIMUM_BLOCK as u64 {
             if next != 0 && next < end {
                 dropouts.jump(None);
             }

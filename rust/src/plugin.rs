@@ -5,7 +5,7 @@
 //! `lib.rs` re-exports `plug`; the Tap host calls it.
 
 use serde_json::{json, Value};
-use wbs_plugin::reply::{json_error, loads_obj, qs_first};
+use wbs_plugin::reply::{json_error, loads_object, query_value};
 use wbs_plugin::{Plugin, Reply, RouteResult};
 
 /// The plugin. Why: `wbs_plugin::register` needs one value that implements `Plugin`.
@@ -44,7 +44,7 @@ impl Plugin for Microcom {
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         match path {
             "/api/microcom" => Some(Ok(reply(&crate::host().status()))),
-            "/api/microcom/poll" => Some(Ok(match qs_first(query, "id").and_then(|text| text.trim().parse::<u64>().ok()) {
+            "/api/microcom/poll" => Some(Ok(match query_value(query, "id").and_then(|text| text.trim().parse::<u64>().ok()) {
                 None => json_error(400, "poll needs ?id=<connection>"),
                 Some(id) => match crate::host().poll(id) {
                     Some(messages) => reply(&json!({"msgs": messages})),
@@ -58,7 +58,7 @@ impl Plugin for Microcom {
         if !matches!(path, "/api/microcom/open" | "/api/microcom/send" | "/api/microcom/close") {
             return None;
         }
-        let fields = match loads_obj(body) {
+        let fields = match loads_object(body) {
             Ok(fields) => fields,
             Err(error) => return Some(Ok(json_error(400, &error))),
         };

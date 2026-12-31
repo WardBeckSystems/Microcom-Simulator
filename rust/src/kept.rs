@@ -67,7 +67,7 @@ pub fn restore_later() {
                 }
                 drop(host);
                 if !list.is_empty() {
-                    wbs_log::info("microcom", &format!("intercom DSP asked again for {} venue(s) kept in the STATEBASE", list.len()));
+                    wbs_log::information("microcom", &format!("intercom DSP asked again for {} venue(s) kept in the STATEBASE", list.len()));
                 }
                 RESTORED.store(true, Ordering::Release);
                 return;
