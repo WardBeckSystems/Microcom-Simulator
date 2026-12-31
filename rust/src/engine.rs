@@ -197,10 +197,33 @@ fn integer_map<Item>(value: Option<&Value>, read: impl Fn(&Value) -> Option<Item
     object_of(value).iter().filter_map(|(key, value)| Some((python_integer_key(key).ok()?, read(value)?))).collect()
 }
 
+/// The most characters of a label or of a text of a place. Why: a client sends them, and each of them is kept, saved and
+/// sent to every screen.
+const MOST_CHARACTERS: usize = 64;
+/// The most extended keys of one panel.
+const MOST_EXTENDED_KEYS: usize = 1024;
+
+/// Gives the first MOST_CHARACTERS characters of a text.
+fn short(text: &str) -> String {
+    text.chars().take(MOST_CHARACTERS).collect()
+}
+
+/// Gives a value of a place as it is kept: a short text, a number, or nothing. Why: a place has no lists or objects.
+fn place_value(value: Value) -> Result<Value, String> {
+    match normalise(value) {
+        Value::String(text) => Ok(Value::String(short(&text))),
+        Value::Array(_) | Value::Object(_) => Err("a place takes a text or a number".into()),
+        other => Ok(other),
+    }
+}
+
 /// Reads a list of extended keys from JSON (`{label, targets, talk?, listen?}` each).
 /// Why: the `extkeys` request and the saved state send them as JSON.
 pub fn extended_keys_of(value: &Value, ports: i64) -> Result<Vec<ExtendedKey>, String> {
     let list = value.as_array().ok_or("keys must be a list of {label, targets, talk, listen}")?;
+    if list.len() > MOST_EXTENDED_KEYS {
+        return Err(format!("a panel has at most {MOST_EXTENDED_KEYS} extended keys"));
+    }
     list.iter()
         .map(|key| {
             let object = key.as_object().ok_or("keys must be a list of {label, targets, talk, listen}")?;
@@ -212,6 +235,7 @@ pub fn extended_keys_of(value: &Value, ports: i64) -> Result<Vec<ExtendedKey>, S
             let targets = object
                 .get("targets")
                 .and_then(|target| target.as_array())
+                .filter(|targets| targets.len() as i64 <= ports)
                 .ok_or("an extended key needs targets: [port, ...]")?
                 .iter()
                 .map(|target| match target.as_i64() {
@@ -220,7 +244,7 @@ pub fn extended_keys_of(value: &Value, ports: i64) -> Result<Vec<ExtendedKey>, S
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let flag = |name: &str| object.get(name).filter(|value| !value.is_null()).map(crate::javascript::truthy);
-            Ok(ExtendedKey { label, targets, talk: flag("talk"), listen: flag("listen") })
+            Ok(ExtendedKey { label: short(&label), targets, talk: flag("talk"), listen: flag("listen") })
         })
         .collect()
 }
@@ -543,7 +567,7 @@ impl Engine {
                             if !LOCATION_FIELDS.contains(&location_key.as_str()) {
                                 return Err(format!("unknown location field '{location_key}'"));
                             }
-                            location.insert(location_key.clone(), normalise(location_value.clone()));
+                            location.insert(location_key.clone(), place_value(location_value.clone())?);
                         }
                     }
                     Value::String(text) if !text.is_empty() => return Err("unknown location field '0'".into()),
@@ -554,7 +578,7 @@ impl Engine {
             } else if value.is_null() || value.as_str() == Some("") {
                 current.shift_remove(&key);
             } else {
-                current.insert(key, Value::String(python_string(&value).chars().take(64).collect()));
+                current.insert(key, Value::String(short(&python_string(&value))));
             }
         }
         self.settings.meta.insert(global_port_id, current.clone());
@@ -574,7 +598,7 @@ impl Engine {
             if !FACILITY_FIELDS.contains(&key.as_str()) {
                 return Err(format!("unknown field '{key}'"));
             }
-            current.insert(key, normalise(value));
+            current.insert(key, place_value(value)?);
         }
         self.settings.facility_metadata.insert(production, current.clone());
         self.changed_production(production as usize);
@@ -661,6 +685,24 @@ mod tests {
         engine.save.save_due = now() - 1.0;
         assert!(engine.tick(), "the save is due");
         assert!(!engine.tick(), "one change gives one save");
+    }
+
+    #[test]
+    fn the_texts_of_a_client_are_short() {
+        let mut engine = engine();
+        let long = "é".repeat(100_000);
+        engine.set_meta(1, &json!({"name": long, "location": {"room": long, "x": 3.0}})).unwrap();
+        engine.set_facility_metadata(0, &json!({"name": long, "lat": 45.5})).unwrap();
+        let length = |value: &Value| value.as_str().unwrap().chars().count();
+        let (person, place) = (&engine.settings.meta[&1], &engine.settings.facility_metadata[&0]);
+        assert_eq!((length(&person["name"]), length(&person["location"]["room"]), length(&place["name"])), (64, 64, 64));
+        assert_eq!((&person["location"]["x"], &place["lat"]), (&json!(3), &json!(45.5)));
+        assert!(engine.set_meta(1, &json!({"location": {"room": {"a": [1]}}})).is_err());
+        assert!(engine.set_facility_metadata(0, &json!({"site": [long]})).is_err());
+        let key = |label: &str| json!({"label": label, "targets": [1, 2]});
+        assert_eq!(extended_keys_of(&json!([key(&long)]), 400).unwrap()[0].label.chars().count(), 64);
+        assert!(extended_keys_of(&Value::Array(vec![key("A"); 1025]), 400).is_err());
+        assert!(extended_keys_of(&json!([{"label": "A", "targets": vec![1; 401]}]), 400).is_err());
     }
 
     #[test]
