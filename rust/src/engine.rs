@@ -34,6 +34,8 @@ const LOCATION_FIELDS: [&str; 10] = ["site", "building", "floor", "room", "row",
 const FACILITY_FIELDS: [&str; 5] = ["name", "site", "building", "lat", "lon"];
 /// The delay of a save after a change, in seconds. Why: many changes in a short time give one save.
 const SAVE_DELAY_SECONDS: f64 = 1.0;
+/// The highest number of an external trigger: one byte, as in an EPC (Electronic Pegboard) row.
+const MOST_TRIGGER: i64 = 255;
 /// The most productions whose configuration a tick sends as `cfgdelta` messages; more changed productions send one
 /// whole snapshot. Why: a delta of one production is ~5 kilobytes (Microcom-Simulator#1), a snapshot of all 150 ~1.7 megabytes, but
 /// many deltas at once (a load) cost more than one snapshot.
@@ -412,6 +414,9 @@ impl Engine {
         }
         let key_place = (global_port_id, slot);
         let before = self.active.contains_key(&key_place);
+        if !before && !self.has_key(global_port_id, slot) {
+            return Ok(());
+        }
         match action {
             "press" if !before => self.active.set(key_place, "press"),
             "release" if self.active.get(&key_place) == Some(&"press") => {
@@ -436,8 +441,24 @@ impl Engine {
         Ok(())
     }
 
+    /// Tells if panel `global_port_id` can have key `slot`: 0 to 99 on the panel, and from 100 on one of its extended
+    /// keys. Why: a key that is nowhere must not stay in the list of the keys that are down.
+    fn has_key(&self, global_port_id: i64, slot: i64) -> bool {
+        match slot - 100 {
+            0.. => self.settings.extended_keys.get(&global_port_id).is_some_and(|keys| slot - 100 < keys.len() as i64),
+            _ => slot >= 0,
+        }
+    }
+
     /// Sets external trigger `number` of `production` on or off. Why: EPC (Electronic Pegboard) external routes follow the triggers.
-    pub fn set_external_trigger(&mut self, production: i64, number: i64, on: bool) {
+    /// Errors: there is no such production, or the number is over `MOST_TRIGGER`.
+    pub fn set_external_trigger(&mut self, production: i64, number: i64, on: bool) -> Result<(), String> {
+        if !(0..self.profile.facilities as i64).contains(&production) {
+            return Err("no such production".into());
+        }
+        if !(0..=MOST_TRIGGER).contains(&number) {
+            return Err(format!("an external trigger is 0 to {MOST_TRIGGER}"));
+        }
         let trigger = (production, number);
         if self.external_triggers.contains(&trigger) != on {
             if on {
@@ -448,6 +469,7 @@ impl Engine {
             self.notices.log("xt", &format!("external trigger XT{} {}", pad2(number), if on { "ON" } else { "off" }), Some(production));
             self.recompute(true);
         }
+        Ok(())
     }
 
     // ---- DSP chunks (Tap #17) -----------------------------------------------------------------
@@ -703,6 +725,24 @@ mod tests {
         assert_eq!(extended_keys_of(&json!([key(&long)]), 400).unwrap()[0].label.chars().count(), 64);
         assert!(extended_keys_of(&Value::Array(vec![key("A"); 1025]), 400).is_err());
         assert!(extended_keys_of(&json!([{"label": "A", "targets": vec![1; 401]}]), 400).is_err());
+    }
+
+    #[test]
+    fn a_key_or_a_trigger_that_is_nowhere_is_not_kept() {
+        let mut engine = engine();
+        for slot in [-1, 100, 5_000_000_000, i64::MAX, i64::MIN + 100] {
+            engine.key(1, slot, "toggle").unwrap();
+        }
+        assert_eq!(engine.active.keys().count(), 0);
+        engine.settings.extended_keys.insert(1, extended_keys_of(&json!([{"label": "A", "targets": [2]}]), 400).unwrap());
+        for slot in [0, 100, 101] {
+            engine.key(1, slot, "toggle").unwrap();
+        }
+        assert_eq!(engine.active.keys().copied().collect::<Vec<_>>(), [(1, 0), (1, 100)]);
+        assert!(engine.set_external_trigger(-1, 1, true).is_err() && engine.set_external_trigger(1_000_000, 1, true).is_err());
+        assert!(engine.set_external_trigger(0, -1, true).is_err() && engine.set_external_trigger(0, 1_000_000, true).is_err());
+        assert!(engine.set_external_trigger(0, 1, true).is_ok());
+        assert_eq!(engine.external_triggers.len(), 1);
     }
 
     #[test]

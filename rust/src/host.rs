@@ -366,7 +366,7 @@ impl Host {
             }
             "xt" => {
                 let (production, number) = (number_field("facility")?, number_field("n")?);
-                engine.set_external_trigger(production, number, truthy(need("on")?));
+                engine.set_external_trigger(production, number, truthy(need("on")?))?;
             }
             "clear" => engine.clear(),
             "extkeys" => {
