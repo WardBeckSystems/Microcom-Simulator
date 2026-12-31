@@ -16,6 +16,160 @@ The Ward-Beck Systems MicroCOM II intercom matrix (1988–93), running in a web 
 
 **Docs:** [Manual](Documentation/%F0%9F%A7%A9Manual%20and%20Artifacts/MANUAL.md) · [Contracts](Documentation/%F0%9F%A4%9DStandards%20and%20Protocols/CONTRACTS.md) · [Character](Documentation/%F0%9F%8F%9BPhilosophy/CHARACTER.md) · [Development ideas](Documentation/%F0%9F%92%A1Notes%20and%20Ideas/DEVELOPMENT-IDEAS.md)
 
+## Manual
+
+### Purpose
+
+This simulator lets you use a Ward-Beck MicroCOM II intercom of 1988 to 1993 in a web browser. An intercom connects the people of a production, so that they can talk to each other. Use it to learn the system, to try a setup, or to talk between browser tabs.
+
+### How it works
+
+The matrix is the centre. It connects each source to the destinations that hear it. A production has 64 ports, and the matrix has 150 productions. A port is the place of one panel, one talent position or one line.
+
+There are five pages, and all of them work on the same matrix:
+
+| Page | Use it to |
+|---|---|
+| `matrix.html` | see all connections, push the keys of any station and listen to any port |
+| `panel.html` | work as one person at one panel, with your own microphone |
+| `strip.html` | have the keys of one station in one small row |
+| `mc3.html` | change what each key does, in the program MicroCOM III |
+| `emu.html` | run the original DOS program MCOM.EXE, if you have a copy |
+
+All tabs of one browser share one matrix. The browser keeps the setup. On the public site, nothing leaves your browser.
+
+### Controls
+
+**Matrix page (`matrix.html`)**
+
+| Control | What it does |
+|---|---|
+| Lamp at the top | Shows `live` when the page has the matrix, and `reconnecting…` when it does not. |
+| Counts | Show the routes, the keys that are on, the closed relays and the MCOM links. |
+| Facility | Shows one production, or all of them. |
+| Clear all keys | Releases every latched key and every external trigger of the whole matrix. The page asks you first. |
+| Crosspoints | Shows the sources as rows and the destinations as columns. The wheel zooms, a drag moves the picture, and a click selects the source. |
+| Ports | Lists the ports. Type in the search field to find one by its label, its short name or its number. |
+| Keypanel | Shows the keys of the selected station. A click latches a key. A hold of more than 0.3 s talks only while you hold. The keys 1 to 9, 0 and A to D do the same. |
+| Panel model | Selects the type of panel for the station. |
+| Share link | Makes a link that opens only this panel. |
+| Open panel ↗ | Opens the station on its own page. |
+| Monitor | Lets you hear what a port hears: Enable audio, Vol, Mute, the default input, and a microphone for one port. |
+| Facility panel | Shows the relays, the IFB (interrupted foldback) lines and the serial link. The keys XT01 to XT24 are the external triggers. |
+| Extended keys | Gives a station more keys, with any port of the matrix as the target. |
+| Event log | Shows what happened, the newest at the top. |
+
+**Panel page (`panel.html`)**
+
+| Control | What it does |
+|---|---|
+| Filter panels | Finds a panel in the list by its production, its port or its short name. |
+| Keys | Work as on the Keypanel of the matrix page. |
+| COUGH | Is on a talent position only. It stops the microphone while you hold it. The space bar does the same. |
+| Join intercom audio | Opens your microphone and your sound. The key then shows Leave audio. |
+| Mute mic | Closes your microphone, but you still hear the others. |
+| Status | Shows MIC LIVE when somebody can hear you, and tells you when no talk key is on. |
+| Mic and Speaker | Show the level of your voice and of what you hear. |
+| Talking to and Hearing | Name the stations that you talk to and the stations that you hear. |
+| Copy link and Email link | Give the address of this panel to another person. |
+
+**Key strip (`strip.html`)**
+
+| Control | What it does |
+|---|---|
+| Lamp | Shows the connection to the matrix. |
+| Station list | Selects the panel of the keys. |
+| Keys | Click to latch, or hold to talk. |
+| 🎧 | Joins or leaves the intercom audio. |
+| ⤢ | Opens the full panel. |
+
+**MicroCOM III (`mc3.html`)**
+
+Click the screen first, so that it gets the keyboard. Alt with 1 to 0 is the same as F1 to F10.
+
+| Key | What it does |
+|---|---|
+| F1 | Shows help. |
+| F2 | Shows the list of choices for a field. |
+| F3 | Sets the attribute of a key: talk, listen, both, or listen with mute. |
+| F5 | Selects the production of the target. |
+| F9 | Applies the setup of this station only. |
+| F10 | Saves your work in a copy. The matrix does not change yet. |
+| ESC | Goes back and drops what you did not save. |
+| Page Up and Page Down | Show the other keys of the panel. |
+| Alt+P | Selects the production. |
+| Shift+F7 | Prints to a text file. |
+
+**Emulator (`emu.html`)**
+
+| Control | What it does |
+|---|---|
+| Choose files… | Loads MCOM.EXE, and MCOM.HLP and MCOMFILE files if you have them. You can also drop the files on the page. |
+| COM1 | Selects what the serial cable goes to: nothing, a simulated frame, or a production of the matrix in this browser. |
+| Function keys | Send F1 to F10 when the browser keeps those keys. |
+| ⌨ Type | Shows the keyboard of a telephone or a tablet. |
+| Add files… and Reset drive | Change the files on the emulated drive C:. |
+| Save log, Save and Clear | Keep the serial traffic or the printed text, or empty the printer. |
+| Restart PC | Starts the emulated computer again. |
+
+### How to talk between two panels
+
+1. Open `panel.html` and click a station.
+2. Open `panel.html` in a second tab and click another station of the same production.
+3. Put on a headset.
+4. Push **Join intercom audio** in each tab.
+5. Allow the microphone when the browser asks.
+6. Hold the key that has the name of the other station, and speak.
+
+Result: the status shows MIC LIVE, and the other tab gives your voice.
+
+### How to find out why a person does not hear another
+
+1. Open `matrix.html` and pick the production at **Facility**.
+2. Find the person who speaks in **Ports** and click the port.
+3. Look at the **Keypanel** and make sure that the talk key is on.
+4. Look along the row of that port in **Crosspoints**.
+5. Click the port of the person who listens.
+6. Push **Enable audio** in **Monitor**.
+
+Result: you hear what the listener hears. If there is no crosspoint, the key is off or has another target.
+
+### How to change what a key does
+
+1. Open `mc3.html` and click the screen.
+2. Push Alt+P and pick the production.
+3. Open **Terminal Assignments**, then **Assignment Edit**.
+4. Pick the station and go to the key.
+5. Push F2 and pick the target.
+6. Push F3 and set the attribute.
+7. Push F10 to save the copy.
+8. Open **Data Transfer** and pick **Whole Production**.
+9. Push Enter.
+
+Result: the key has its new target on every page.
+
+### How to run the original program
+
+1. Open `emu.html`.
+2. Drop your own copy of MCOM.EXE on the page.
+3. Pick **In-browser matrix** with your production at **COM1**.
+4. Use the program as on a DOS computer.
+5. Open `matrix.html` to see what the matrix received.
+
+Result: the 1993 program sets up the matrix of this browser.
+
+### Faults
+
+| What you see | Cause | What to do |
+|---|---|---|
+| The page stays at `Loading MicroCOM matrix…` | The program of the page did not load. | Load the page again. If you built the page, look at the address of the script in the HTML file. |
+| The lamp shows `reconnecting…` | The matrix does not answer. | Wait a few seconds, then load the page again. |
+| The status shows `Mic open — no talk key on.` | Your microphone works, but it goes nowhere. | Push a talk key. |
+| Two tabs do not hear each other | They are in different browsers or on different sites, so each has its own matrix. | Open the two tabs in one browser and from one site. |
+| You typed in MicroCOM III, but the panels did not change | F10 saves the copy only. | Use Data Transfer. The status shows `Pending: YES` until then. |
+| A function key does something in the browser | The browser takes the key first. | Use Alt with the digit. |
+| Your setup is gone | The window was private, so the browser kept nothing. | Use a normal window. |
+
 ## Where the engine runs
 
 Every page talks to a matrix engine over a WebSocket-shaped connection. `src/local/mode.ts` decides once per page load which engine:
