@@ -9,16 +9,16 @@ publish = false
 [lib]
 name = "wbs_microcom"
 
-# The shared crates come from Ward-Beck-Module-Core by tag, so that a clone of this repository builds alone; the
+# The shared crates come from Ward-Beck-Module-Core by commit (the same commit as the module repositories; moved on purpose, never by a branch name), so that a clone of this repository builds alone; the
 # Audio Tap patches that address to its SUB MODULE - core/ folder (WardBeckSystems/Ward-Beck-Audio-Tap#101).
 [dependencies]
 # exact floats in microcom.json (coordinates read back to the last bit)
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
-wbs-common = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "0df22941891050503d59756e6fcc47556fdf4607" }
-wbs-log = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "0df22941891050503d59756e6fcc47556fdf4607" }
-wbs-mxl = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "0df22941891050503d59756e6fcc47556fdf4607" }
-wbs-plugin = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "0df22941891050503d59756e6fcc47556fdf4607" }
-wbs-rackio = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "0df22941891050503d59756e6fcc47556fdf4607" }
+wbs-common = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
+wbs-log = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
+wbs-mxl = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
+wbs-plugin = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
+wbs-rackio = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
 
 [build-dependencies]
-wbs-plugin-build = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "0df22941891050503d59756e6fcc47556fdf4607" }
+wbs-plugin-build = { git = "https://github.com/WardBeckSystems/Ward-Beck-Module-Core", rev = "e88b753108a8e69bd66a179f7a374416c7c83bf7" }
