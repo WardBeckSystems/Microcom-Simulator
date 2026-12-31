@@ -1,7 +1,7 @@
 [package]
 name = "wbs-microcom"
 description = "MICROCOM: the MicroCOM intercom matrix engine (9600 ports, 150 productions, one a venue), sessions over HTTP"
-version = "26.12.30"
+version = "26.12.31"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
