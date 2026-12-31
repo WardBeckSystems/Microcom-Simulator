@@ -12,6 +12,12 @@ npm test            # vitest
 npm run typecheck   # tsc --noEmit
 ```
 
+The Rust crate tests alone too: the shared crates come from git. On Linux, first install `libasound2-dev libudev-dev pkg-config`.
+
+```sh
+cargo test --locked --manifest-path rust/Cargo.toml
+```
+
 In the Ward-Beck Audio Tap ([Ward-Beck-Audio-Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap)), which
 builds `rust/` as the crate `wbs-microcom`:
 
@@ -53,11 +59,3 @@ The skipped tests need MCOM.EXE or the original MCOMFILE.* files.
    which engine runs.
 
 Last test by hand: no record in this repository.
-
-## Test this repository alone
-
-A clone of this repository is enough: the shared crates come from git. On Linux, first install `libasound2-dev libudev-dev pkg-config`.
-
-```sh
-cargo test --locked --manifest-path rust/Cargo.toml
-```
