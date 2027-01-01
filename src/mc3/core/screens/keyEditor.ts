@@ -430,8 +430,8 @@ export async function keyEditor(context: ScreenContext, production: Production, 
         break;
       }
       case KEY.PAGE_DOWN: case KEY.PAGE_UP: {
-        const pg = (ed.pageOf(current) + (result.key === KEY.PAGE_DOWN ? 1 : ed.pages - 1)) % ed.pages;
-        current = ed.lay.banks.slice(pg * 2).find(bank => bank.cells.length)!.cells[0];
+        const nextPage = (ed.pageOf(current) + (result.key === KEY.PAGE_DOWN ? 1 : ed.pages - 1)) % ed.pages;
+        current = ed.lay.banks.slice(nextPage * 2).find(bank => bank.cells.length)!.cells[0];
         break;
       }
       case KEY.HOME: current = 0; break;

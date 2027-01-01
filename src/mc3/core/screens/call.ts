@@ -88,10 +88,10 @@ export async function callArray(context: ScreenContext) {
 async function printCall(context: ScreenContext, production: Production, call: number[][]) {
   await runPrint(context, 'Call Array Data', 'Printing Call Array Definition Data for current Production!',
     `${context.engine.facilityName(production.facility)}-call.txt`, pr => {
-      for (let pg = 1; pg <= 4; pg++) {
+      for (let printedPage = 1; printedPage <= 4; printedPage++) {
         let lines = 26;
         pr.header('Call Array Definitions');
-        for (let callArray = 3 * pg - 2; callArray <= 3 * pg; callArray++) {
+        for (let callArray = 3 * printedPage - 2; callArray <= 3 * printedPage; callArray++) {
           pr.write('\r\n\n');
           lines += 2;
           pr.write(`        Call Array: CA${String(callArray).padStart(2, '0')}       Overlay: ${(production.configuration.phantom[3 + callArray] ?? '').padEnd(4).slice(0, 4)}\r\n\n`);
